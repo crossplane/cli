@@ -55,6 +55,7 @@ const (
 type kclBuilder struct {
 	baseImage   string
 	transport   http.RoundTripper
+	keychain    authn.Keychain
 	configStore xpkg.ConfigStore
 }
 
@@ -87,7 +88,7 @@ func (b *kclBuilder) Build(ctx context.Context, c BuildContext) ([]v1.Image, err
 	eg, _ := errgroup.WithContext(ctx)
 	for i, arch := range c.Architectures {
 		eg.Go(func() error {
-			baseImg, err := baseImageForArch(ctx, baseRef, arch, b.transport, c.BaseImageCacheDir)
+			baseImg, err := baseImageForArch(ctx, baseRef, arch, b.transport, b.keychain, c.BaseImageCacheDir)
 			if err != nil {
 				return errors.Wrap(err, "failed to fetch KCL base image")
 			}
@@ -141,14 +142,14 @@ func (b *kclBuilder) Build(ctx context.Context, c BuildContext) ([]v1.Image, err
 // distroless base is over a hundred megabytes spread across dozens of small
 // requests. cacheDir, when set, backs those layers with a content-addressed
 // on-disk cache so a repeat build reads them locally instead.
-func baseImageForArch(ctx context.Context, ref name.Reference, arch string, transport http.RoundTripper, cacheDir string) (v1.Image, error) {
+func baseImageForArch(ctx context.Context, ref name.Reference, arch string, transport http.RoundTripper, keychain authn.Keychain, cacheDir string) (v1.Image, error) {
 	ctx, detach := fetchContext(ctx)
 	defer detach()
 
 	img, err := remote.Image(ref, remote.WithPlatform(v1.Platform{
 		OS:           "linux",
 		Architecture: arch,
-	}), remote.WithContext(ctx), remote.WithTransport(transport), remote.WithAuthFromKeychain(authn.DefaultKeychain))
+	}), remote.WithContext(ctx), remote.WithTransport(transport), remote.WithAuthFromKeychain(keychain))
 	if err = fetchError(ctx, err); err != nil {
 		return nil, errors.Wrap(err, "failed to pull image")
 	}
@@ -231,6 +232,7 @@ func newKCLBuilder(imageConfigs []v1beta1.ImageConfig) *kclBuilder {
 	return &kclBuilder{
 		baseImage:   images.Image(images.KCL, images.ImageBase),
 		transport:   registryTransport,
+		keychain:    authn.DefaultKeychain,
 		configStore: clixpkg.NewStaticImageConfigStore(imageConfigs),
 	}
 }

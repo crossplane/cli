@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
@@ -146,6 +147,7 @@ type rustBuilder struct {
 	buildImage   string
 	runtimeImage string
 	transport    http.RoundTripper
+	keychain     authn.Keychain
 	configStore  xpkg.ConfigStore
 }
 
@@ -196,7 +198,7 @@ func (b *rustBuilder) Build(ctx context.Context, c BuildContext) ([]v1.Image, er
 	eg, _ := errgroup.WithContext(ctx)
 	for i, arch := range c.Architectures {
 		eg.Go(func() error {
-			baseImg, err := baseImageForArch(ctx, runtimeRef, arch, b.transport, c.BaseImageCacheDir)
+			baseImg, err := baseImageForArch(ctx, runtimeRef, arch, b.transport, b.keychain, c.BaseImageCacheDir)
 			if err != nil {
 				return errors.Wrap(err, "failed to fetch rust runtime base image")
 			}
@@ -373,6 +375,7 @@ func newRustBuilder(imageConfigs []pkgv1beta1.ImageConfig) *rustBuilder {
 		buildImage:   images.Image(images.Rust, images.ImageBuild),
 		runtimeImage: images.Image(images.Rust, images.ImageRuntime),
 		transport:    registryTransport,
+		keychain:     authn.DefaultKeychain,
 		configStore:  clixpkg.NewStaticImageConfigStore(imageConfigs),
 	}
 }

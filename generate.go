@@ -29,4 +29,7 @@ limitations under the License.
 // Generate deepcopy methods for the dev API group.
 //go:generate controller-gen object:headerFile=./hack/boilerplate.go.txt paths=./apis/dev/v1alpha1
 
+// Generate deepcopy methods for the test API group.
+//go:generate controller-gen object:headerFile=./hack/boilerplate.go.txt paths=./apis/test/v1alpha1
+
 package generate

@@ -32,8 +32,8 @@ import (
 	"github.com/crossplane/cli/v2/cmd/crossplane/common"
 	"github.com/crossplane/cli/v2/internal/config"
 	"github.com/crossplane/cli/v2/internal/dependency"
+	"github.com/crossplane/cli/v2/internal/project"
 	"github.com/crossplane/cli/v2/internal/project/projectfile"
-	"github.com/crossplane/cli/v2/internal/schemas/generator"
 	"github.com/crossplane/cli/v2/internal/terminal"
 	clixpkg "github.com/crossplane/cli/v2/internal/xpkg"
 
@@ -87,14 +87,7 @@ func (c *AddCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter, cfg *con
 	opts := make([]dependency.ManagerOption, 0, 3+len(gitOpts))
 	opts = append(opts,
 		dependency.WithProjectFile(c.ProjectFile),
-		dependency.WithSchemaGenerators(generator.Filter(
-			generator.AllLanguages(
-				generator.WithGoModelAccessors(cfg.Features.GenerateGoModelAccessors),
-				generator.WithGoRuntimeObjects(cfg.Features.GenerateGoRuntimeObjects),
-				generator.WithGoRequiredObjectFields(cfg.Features.GenerateGoRequiredObjectFields),
-			),
-			proj.Spec.Schemas.GetLanguages(),
-		)),
+		dependency.WithSchemaGenerators(project.SchemaGenerators(proj, cfg)),
 		dependency.WithXpkgClient(client),
 	)
 	opts = append(opts, gitOpts...)

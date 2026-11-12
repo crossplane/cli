@@ -44,7 +44,6 @@ import (
 	internalproject "github.com/crossplane/cli/v2/internal/project"
 	"github.com/crossplane/cli/v2/internal/project/functions"
 	"github.com/crossplane/cli/v2/internal/project/projectfile"
-	"github.com/crossplane/cli/v2/internal/schemas/generator"
 	"github.com/crossplane/cli/v2/internal/schemas/manager"
 	"github.com/crossplane/cli/v2/internal/schemas/runner"
 	"github.com/crossplane/cli/v2/internal/terminal"
@@ -142,14 +141,7 @@ func Build(ctx context.Context, cfg *config.Config, proj *devv1alpha1.Project, p
 	}
 
 	schemasFS := afero.NewBasePathFs(projFS, proj.Spec.Paths.Schemas)
-	generators := generator.Filter(
-		generator.AllLanguages(
-			generator.WithGoModelAccessors(cfg.Features.GenerateGoModelAccessors),
-			generator.WithGoRuntimeObjects(cfg.Features.GenerateGoRuntimeObjects),
-			generator.WithGoRequiredObjectFields(cfg.Features.GenerateGoRequiredObjectFields),
-		),
-		proj.Spec.Schemas.GetLanguages(),
-	)
+	generators := internalproject.SchemaGenerators(proj, cfg)
 	schemaRunner := runner.NewRealSchemaRunner(runner.WithImageConfig(proj.Spec.ImageConfigs))
 	schemaMgr := manager.New(schemasFS, generators, schemaRunner)
 
@@ -273,13 +265,7 @@ func LoadFunctions(ctx context.Context, cfg *config.Config, proj *devv1alpha1.Pr
 		return nil, nil, errors.Wrap(err, "cannot create xpkg client")
 	}
 
-	generators := generator.Filter(
-		generator.AllLanguages(
-			generator.WithGoModelAccessors(cfg.Features.GenerateGoModelAccessors),
-			generator.WithGoRuntimeObjects(cfg.Features.GenerateGoRuntimeObjects),
-		),
-		proj.Spec.Schemas.GetLanguages(),
-	)
+	generators := internalproject.SchemaGenerators(proj, cfg)
 
 	opts := []dependency.ManagerOption{
 		dependency.WithProjectFile(FileName),
@@ -345,14 +331,7 @@ func UpdateSchemas(ctx context.Context, cfg *config.Config, proj *devv1alpha1.Pr
 		return errors.Wrap(err, "cannot create xpkg client")
 	}
 
-	generators := generator.Filter(
-		generator.AllLanguages(
-			generator.WithGoModelAccessors(cfg.Features.GenerateGoModelAccessors),
-			generator.WithGoRuntimeObjects(cfg.Features.GenerateGoRuntimeObjects),
-			generator.WithGoRequiredObjectFields(cfg.Features.GenerateGoRequiredObjectFields),
-		),
-		proj.Spec.Schemas.GetLanguages(),
-	)
+	generators := internalproject.SchemaGenerators(proj, cfg)
 
 	opts := []dependency.ManagerOption{
 		dependency.WithProjectFile(FileName),
@@ -421,14 +400,7 @@ const SchemaSourceTypeCRD = manager.SourceTypeCRD
 // models.
 func AddSchemas(ctx context.Context, cfg *config.Config, proj *devv1alpha1.Project, projFS afero.Fs, src SchemaSource) error {
 	schemasFS := afero.NewBasePathFs(projFS, proj.Spec.Paths.Schemas)
-	generators := generator.Filter(
-		generator.AllLanguages(
-			generator.WithGoModelAccessors(cfg.Features.GenerateGoModelAccessors),
-			generator.WithGoRuntimeObjects(cfg.Features.GenerateGoRuntimeObjects),
-			generator.WithGoRequiredObjectFields(cfg.Features.GenerateGoRequiredObjectFields),
-		),
-		proj.Spec.Schemas.GetLanguages(),
-	)
+	generators := internalproject.SchemaGenerators(proj, cfg)
 	schemaRunner := runner.NewRealSchemaRunner(runner.WithImageConfig(proj.Spec.ImageConfigs))
 
 	return manager.New(schemasFS, generators, schemaRunner).Add(ctx, src)

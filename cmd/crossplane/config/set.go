@@ -47,6 +47,9 @@ var boolKeys = map[string]boolSetter{
 	"features.generateGoModelAccessors":       func(c *config.Config, v bool) { c.Features.GenerateGoModelAccessors = v },
 	"features.generateGoRuntimeObjects":       func(c *config.Config, v bool) { c.Features.GenerateGoRuntimeObjects = v },
 	"features.generateGoRequiredObjectFields": func(c *config.Config, v bool) { c.Features.GenerateGoRequiredObjectFields = v },
+	"features.enablePipelineOCIReferences": func(c *config.Config, v bool) {
+		c.Features.EnablePipelineOCIReferences = v
+	},
 }
 
 func (c *setCmd) AfterApply() error {

@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/afero"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
@@ -27,13 +28,13 @@ import (
 	apiextv1 "github.com/crossplane/crossplane/apis/v2/apiextensions/v1"
 )
 
-func addStepToComposition(fs afero.Fs, path, stepName, functionRef string) error {
+func addStepToComposition(fs afero.Fs, path string, step apiextv1.PipelineStep) error {
 	comp, err := readAndUnmarshalComposition(fs, path)
 	if err != nil {
 		return err
 	}
 
-	if err := addCompositionStep(comp, stepName, functionRef); err != nil {
+	if err := addCompositionStep(comp, step); err != nil {
 		return err
 	}
 
@@ -45,18 +46,11 @@ func addStepToComposition(fs afero.Fs, path, stepName, functionRef string) error
 	return afero.WriteFile(fs, path, data, 0o644)
 }
 
-func addCompositionStep(comp *apiextv1.Composition, stepName, functionRef string) error {
-	for _, step := range comp.Spec.Pipeline {
-		if step.Step == stepName && step.FunctionRef.Name == functionRef {
+func addCompositionStep(comp *apiextv1.Composition, step apiextv1.PipelineStep) error {
+	for _, s := range comp.Spec.Pipeline {
+		if s.Step == step.Step && s.Function == step.Function && ptr.Equal(s.FunctionRef, step.FunctionRef) {
 			return nil // already exists
 		}
-	}
-
-	step := apiextv1.PipelineStep{
-		Step: stepName,
-		FunctionRef: &apiextv1.FunctionReference{
-			Name: functionRef,
-		},
 	}
 
 	comp.Spec.Pipeline = append([]apiextv1.PipelineStep{step}, comp.Spec.Pipeline...)

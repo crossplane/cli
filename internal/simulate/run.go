@@ -516,7 +516,7 @@ func (c *Runner) notes() []string {
 // renderReport does.
 func (c *Runner) renderXRReport(k *kong.Context, logger logging.Logger, r *dt.XRReport, runErr error) (outcome, error) {
 	plans := c.providerPlans()
-	return c.renderReport(k, logger, runErr, FromXRReport(r, plans, c.keep), r.HasChanges(), dt.XRDryRunWarnings(r.Groups), func(opts renderer.DiffOptions) error {
+	return c.renderReport(k, logger, runErr, FromXRReport(r, plans, c.keep), nil, r.HasChanges(), dt.XRDryRunWarnings(r.Groups), func(opts renderer.DiffOptions) error {
 		// Annotated even without plans, so a Secret's values are redacted.
 		r = AnnotateXRReport(r, plans)
 		return renderer.NewDiffRenderer(logger, opts).RenderDiffs(r.Groups, r.Errors, r.Warnings)
@@ -527,7 +527,11 @@ func (c *Runner) renderXRReport(k *kong.Context, logger logging.Logger, r *dt.XR
 // selects, as renderReport does.
 func (c *Runner) renderCompReport(k *kong.Context, logger logging.Logger, o *dt.CompDiffOutput, runErr error) (outcome, error) {
 	plans := c.providerPlans()
-	return c.renderReport(k, logger, runErr, FromCompReport(o, plans, c.keep), o.HasChanges(), dt.CompDryRunWarnings(o), func(opts renderer.DiffOptions) error {
+	var hints []string
+	if c.hintNewCompositions {
+		hints = newCompositionNotes(o)
+	}
+	return c.renderReport(k, logger, runErr, FromCompReport(o, plans, c.keep), hints, o.HasChanges(), dt.CompDryRunWarnings(o), func(opts renderer.DiffOptions) error {
 		opts.MinimizeComposition = c.sel.MinimizeComposition
 		// Annotated even without plans, so a Secret's values are redacted.
 		o = AnnotateCompReport(o, plans)
@@ -540,8 +544,9 @@ func (c *Runner) renderCompReport(k *kong.Context, logger logging.Logger, o *dt.
 // the run's outcome: whether it changed anything, provider plans included,
 // and whether anything was failing; and runErr with any render failure
 // joined to it, so neither is lost. changed is whether the report itself
-// has changes.
-func (c *Runner) renderReport(k *kong.Context, logger logging.Logger, runErr error, res Result, changed bool, warnings []dt.OutputWarning, renderDiff func(renderer.DiffOptions) error) (outcome, error) {
+// has changes. hints are notes appended after the result's own; -o diff,
+// which has no notes, prints them to stderr.
+func (c *Runner) renderReport(k *kong.Context, logger logging.Logger, runErr error, res Result, hints []string, changed bool, warnings []dt.OutputWarning, renderDiff func(renderer.DiffOptions) error) (outcome, error) {
 	opts := c.diffOptions(k)
 	plans := c.providerPlans()
 	if plans != nil {
@@ -552,6 +557,12 @@ func (c *Runner) renderReport(k *kong.Context, logger logging.Logger, runErr err
 		res.Notes = n
 	}
 	c.noteNoServers(k, n)
+	res.Notes = append(res.Notes, hints...)
+	if c.Output == string(renderer.OutputFormatDiff) {
+		for _, h := range hints {
+			_, _ = fmt.Fprintln(k.Stderr, h)
+		}
+	}
 	o := outcome{changed: changed || (plans != nil && res.Summary.Changes() > 0), failing: res.Failing()}
 
 	var err error
@@ -625,6 +636,9 @@ type Runner struct {
 	noServersNoted bool
 	// sel is Inputs.Selection, which run copies in; zero without one.
 	sel CompositionFlags
+	// hintNewCompositions is set for project simulate without
+	// --resource-file, to note each new Composition nothing would render.
+	hintNewCompositions bool
 }
 
 // NewRunner returns a Runner configured by f.
@@ -641,6 +655,7 @@ func (c *Runner) Run(sigCtx context.Context, k *kong.Context, logger logging.Log
 		c.sel = *in.Selection
 	}
 	project := in.Build != nil
+	c.hintNewCompositions = hintsNewCompositions(in)
 	warnIgnoredFlags(k.Stderr, SetFlags(k), c.Output, c.SkipPlan, project, in.Composites != nil)
 
 	if err := docker.Check(sigCtx); err != nil {
@@ -784,6 +799,13 @@ func WarnIgnoredFullMessages(stderr io.Writer, set map[string]bool, output strin
 	if set["full-messages"] && (output == plan.FormatJSON || output == plan.FormatYAML) {
 		_, _ = fmt.Fprintf(stderr, "Warning: ignoring --full-messages; -o %s always prints messages in full.\n", output)
 	}
+}
+
+// hintsNewCompositions reports whether a run of in notes each new
+// Composition nothing would render: only project simulate, and only without
+// --resource-file, which renders them.
+func hintsNewCompositions(in *Inputs) bool {
+	return in.Build != nil && len(in.ResourceFile) == 0
 }
 
 // Built is a built project: what Inputs.Build returns.

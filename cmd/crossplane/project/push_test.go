@@ -274,6 +274,9 @@ spec:
 				OutputDir:      "_output",
 				Tag:            tc.args.tag,
 				MaxConcurrency: 2,
+				// An empty multi-keychain resolves to anonymous; nil here
+				// means authn.DefaultKeychain.
+				keychain: authn.NewMultiKeychain(),
 			}
 			if tc.args.repository != "" {
 				c.Repository = expand(tc.args.repository)

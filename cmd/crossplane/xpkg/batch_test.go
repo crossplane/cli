@@ -215,7 +215,13 @@ func testBaseImgMap(t *testing.T, platforms []string) map[string]v1.Image {
 	return m
 }
 
-func TestBatchProcessService(t *testing.T) {
+func TestBatchProcessService(t *testing.T) { //nolint:paralleltest // Mutates defaultPushKeychain.
+	// batch pushes with no options, so it reads defaultPushKeychain; a nil
+	// keychain is anonymous instead of the host's docker config.
+	origKeychain := defaultPushKeychain
+	defaultPushKeychain = nil
+	t.Cleanup(func() { defaultPushKeychain = origKeychain })
+
 	host := newTestRegistry(t, nil)
 	platforms := []string{"linux_amd64", "linux_arm64"}
 
@@ -346,7 +352,13 @@ func TestBatchProcessServiceErrors(t *testing.T) {
 	}
 }
 
-func TestBatchPushWithRetry(t *testing.T) {
+func TestBatchPushWithRetry(t *testing.T) { //nolint:paralleltest // Mutates defaultPushKeychain.
+	// batch pushes with no options, so it reads defaultPushKeychain; a nil
+	// keychain is anonymous instead of the host's docker config.
+	origKeychain := defaultPushKeychain
+	defaultPushKeychain = nil
+	t.Cleanup(func() { defaultPushKeychain = origKeychain })
+
 	type args struct {
 		failures int32
 		retries  uint

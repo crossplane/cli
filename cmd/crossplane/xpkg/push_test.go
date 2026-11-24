@@ -524,7 +524,14 @@ func TestPushCmdRun(t *testing.T) {
 			}
 
 			ref := host + "/org/" + strings.ToLower(name) + ":v1"
-			c := &pushCmd{Package: ref, PackageFiles: tc.args.packageArgs, OCIAnnotation: tc.args.annotations}
+			c := &pushCmd{
+				Package:       ref,
+				PackageFiles:  tc.args.packageArgs,
+				OCIAnnotation: tc.args.annotations,
+				// An empty multi-keychain resolves to anonymous; nil here
+				// means authn.DefaultKeychain.
+				keychain: authn.NewMultiKeychain(),
+			}
 			if err := c.AfterApply(); err != nil {
 				t.Fatal(err)
 			}

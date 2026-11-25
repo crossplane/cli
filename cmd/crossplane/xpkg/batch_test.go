@@ -149,7 +149,6 @@ func TestBatchParserBackend(t *testing.T) {
 	}
 }
 
-
 // newBatchFixture copies the family provider source tree in
 // testdata/batch/provider to a temp dir: a metadata template and CRDs for the
 // ec2 and s3 services. It adds an ec2 provider binary for each platform. It returns a batchCmd rooted there.
@@ -232,8 +231,8 @@ func TestBatchProcessService(t *testing.T) { //nolint:paralleltest // Mutates de
 			reason: "With --build-only and --store-packages the package should be written per platform and not pushed.",
 			args:   args{buildOnly: true, store: true},
 			want: want{stored: []string{
-				"linux_amd64/provider-test-ec2-v1.xpkg",
-				"linux_arm64/provider-test-ec2-v1.xpkg",
+				filepath.Join("linux_amd64", "provider-test-ec2-v1.xpkg"),
+				filepath.Join("linux_arm64", "provider-test-ec2-v1.xpkg"),
 			}},
 		},
 	}

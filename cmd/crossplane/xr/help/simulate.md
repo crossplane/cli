@@ -23,6 +23,11 @@ directly, use `crossplane resource simulate`. The command simulates a claim as
 its composite resource, and lists its result under the claim's name. It
 simulates a claim or namespaced composite resource with no `metadata.namespace`
 in the current context's namespace, as `kubectl apply` would.
+
+The command renders each one with the Composition Crossplane would select for
+it: its XRD's `enforcedCompositionRef`, then its `compositionRef`, its
+`compositionSelector`, its XRD's `defaultCompositionRef`, then the only
+Composition of its type.
 Functions come from the cluster. `--cache-dir` sets where the CLI caches
 provider package contents.
 

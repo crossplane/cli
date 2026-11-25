@@ -336,7 +336,7 @@ Summary: 2 resources unchanged
 
 === Impact Analysis ===
 
-All composite resources are up-to-date. No downstream resource changes detected.
+No downstream resource changes detected, but 1 XR(s) could not be evaluated.
 
 XR: XBucket/p
   Unhealthy resources without changes:

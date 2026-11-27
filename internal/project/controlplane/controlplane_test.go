@@ -17,8 +17,10 @@ limitations under the License.
 package controlplane
 
 import (
+	"maps"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 )
 
@@ -61,4 +63,136 @@ func TestMountCustomCABundle(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestCrossplaneHelmValues(t *testing.T) {
+	dist := currentDistribution()
+	defaults := func() map[string]any { return maps.Clone(dist.Values) }
+
+	type args struct {
+		defaultMRAP bool
+		extraValues map[string]any
+		extraFlags  []string
+	}
+	type want struct {
+		values func() map[string]any
+		err    bool
+	}
+
+	tcs := map[string]struct {
+		reason string
+		args   args
+		want   want
+	}{
+		"Defaults": {
+			reason: "With no extra configuration the default values should be returned.",
+			args:   args{defaultMRAP: true},
+			want:   want{values: defaults},
+		},
+		"NoDefaultMRAP": {
+			reason: "Disabling the default MRAP should null out the default activations.",
+			args:   args{defaultMRAP: false},
+			want: want{values: func() map[string]any {
+				v := defaults()
+				v["provider"] = map[string]any{"defaultActivations": nil}
+				return v
+			}},
+		},
+		"ExtraFlags": {
+			reason: "Extra flags should be appended to the default args.",
+			args: args{
+				defaultMRAP: true,
+				extraFlags:  []string{"--debug", "--enable-realtime-compositions"},
+			},
+			want: want{values: func() map[string]any {
+				v := defaults()
+				v["args"] = []any{"--enable-dependency-version-upgrades", "--debug", "--enable-realtime-compositions"}
+				return v
+			}},
+		},
+		"ExtraValuesDeepMerge": {
+			reason: "Extra values should be deep-merged over the defaults, overriding them where they conflict.",
+			args: args{
+				defaultMRAP: false,
+				extraValues: map[string]any{
+					"rbac": map[string]any{
+						"clusterAdmin": false,
+					},
+					"provider": map[string]any{
+						"defaultActivations": []any{"*.example.org"},
+					},
+					"replicas": float64(2),
+				},
+			},
+			want: want{values: func() map[string]any {
+				v := defaults()
+				v["rbac"] = map[string]any{"clusterAdmin": false}
+				v["provider"] = map[string]any{"defaultActivations": []any{"*.example.org"}}
+				v["replicas"] = float64(2)
+				return v
+			}},
+		},
+		"ExtraValuesReplaceArgs": {
+			reason: "Args in extra values should replace the default args, and extra flags should be appended to them.",
+			args: args{
+				defaultMRAP: true,
+				extraValues: map[string]any{
+					"args": []any{"--debug"},
+				},
+				extraFlags: []string{"--poll-interval=1m"},
+			},
+			want: want{values: func() map[string]any {
+				v := defaults()
+				v["args"] = []any{"--debug", "--poll-interval=1m"}
+				return v
+			}},
+		},
+		"ExtraValuesNullArgs": {
+			reason: "Extra flags should still be added when extra values null out the default args.",
+			args: args{
+				defaultMRAP: true,
+				extraValues: map[string]any{
+					"args": nil,
+				},
+				extraFlags: []string{"--debug"},
+			},
+			want: want{values: func() map[string]any {
+				v := defaults()
+				v["args"] = []any{"--debug"}
+				return v
+			}},
+		},
+		"ExtraValuesInvalidArgs": {
+			reason: "Extra flags cannot be added when extra values set args to a non-list.",
+			args: args{
+				defaultMRAP: true,
+				extraValues: map[string]any{
+					"args": "--debug",
+				},
+				extraFlags: []string{"--poll-interval=1m"},
+			},
+			want: want{err: true},
+		},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			got, err := crossplaneHelmValues(dist, "ca", config{
+				extraHelmValues: tc.args.extraValues,
+				extraFlags:      tc.args.extraFlags,
+			})
+			if tc.want.err {
+				if err == nil {
+					t.Errorf("\n%s\ncrossplaneHelmValues(...): expected error, got nil", tc.reason)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("\n%s\ncrossplaneHelmValues(...): unexpected error: %v", tc.reason, err)
+			}
+			if diff := cmp.Diff(tc.want.values(), got); diff != "" {
+				t.Errorf("\n%s\ncrossplaneHelmValues(...): -want, +got:\n%s", tc.reason, diff)
+			}
+		})
+	}
 }

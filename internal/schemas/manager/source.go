@@ -612,6 +612,11 @@ func extractImageDir(img v1.Image, dir string, to afero.Fs) error {
 		}
 
 		cleaned := strings.TrimPrefix(path.Clean(hdr.Name), "/")
+		// The Dir check below can't match an entry that traverses out of
+		// the archive root, but reject such entries outright anyway.
+		if !filepath.IsLocal(filepath.FromSlash(cleaned)) {
+			continue
+		}
 		if hdr.Typeflag != tar.TypeReg || path.Dir(cleaned) != dir {
 			continue
 		}

@@ -365,3 +365,84 @@ func TestUpdate(t *testing.T) {
 		t.Errorf("on-disk contents (-want +got):\n%s", diff)
 	}
 }
+
+// TestExtensionsRoundTrip verifies the promise spec.extensions makes to host
+// CLIs: entries crossplane doesn't recognize survive a parse-mutate-write
+// cycle (here Update, the path dependency management rewrites the file
+// through) byte-for-byte in content, alongside spec.ignore.
+func TestExtensionsRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	const projYAML = `apiVersion: dev.crossplane.io/v1alpha1
+kind: Project
+metadata:
+  name: example
+spec:
+  repository: xpkg.example.org/example
+  ignore:
+    - examples/wip/
+    - "*.bak"
+  extensions:
+    - apiVersion: ext.example.org/v1
+      kind: HostSettings
+      devControlPlane:
+        flavor: large
+      additionalMetadata:
+        team: platform
+`
+
+	fs := afero.NewMemMapFs()
+	if err := afero.WriteFile(fs, "crossplane-project.yaml", []byte(projYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	proj, err := Parse(fs, "crossplane-project.yaml")
+	if err != nil {
+		t.Fatalf("Parse() failed: %v", err)
+	}
+	if diff := cmp.Diff([]string{"examples/wip/", "*.bak"}, proj.Spec.Ignore); diff != "" {
+		t.Errorf("Parse() spec.ignore: -want, +got:\n%s", diff)
+	}
+	if len(proj.Spec.Extensions) != 1 {
+		t.Fatalf("Parse() returned %d extensions, want 1", len(proj.Spec.Extensions))
+	}
+
+	// Crossplane rewrites the file, e.g. to record a new dependency.
+	if err := Update(fs, "crossplane-project.yaml", func(p *v1alpha1.Project) {
+		p.Spec.Dependencies = append(p.Spec.Dependencies, v1alpha1.Dependency{
+			Type: v1alpha1.DependencyTypeXpkg,
+			Xpkg: &v1alpha1.XpkgDependency{Package: "xpkg.example.org/function-extra", Version: ">=v0.0.0"},
+		})
+	}); err != nil {
+		t.Fatalf("Update() failed: %v", err)
+	}
+
+	bs, err := afero.ReadFile(fs, "crossplane-project.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Spec struct {
+			Ignore     []string         `json:"ignore"`
+			Extensions []map[string]any `json:"extensions"`
+		} `json:"spec"`
+	}
+	if err := yaml.Unmarshal(bs, &doc); err != nil {
+		t.Fatalf("rewritten project file is invalid yaml: %v", err)
+	}
+
+	if diff := cmp.Diff([]string{"examples/wip/", "*.bak"}, doc.Spec.Ignore); diff != "" {
+		t.Errorf("spec.ignore after Update(): -want, +got:\n%s", diff)
+	}
+	want := []map[string]any{{
+		"apiVersion":      "ext.example.org/v1",
+		"kind":            "HostSettings",
+		"devControlPlane": map[string]any{"flavor": "large"},
+		"additionalMetadata": map[string]any{
+			"team": "platform",
+		},
+	}}
+	if diff := cmp.Diff(want, doc.Spec.Extensions); diff != "" {
+		t.Errorf("spec.extensions after Update(): -want, +got:\n%s", diff)
+	}
+}

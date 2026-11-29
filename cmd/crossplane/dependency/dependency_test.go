@@ -158,3 +158,42 @@ func TestBuildDependencyLocalPrefixesAreNotXpkgRefs(t *testing.T) {
 		t.Errorf("got %+v, want an xpkg dependency", dep)
 	}
 }
+
+func TestBuildDependencyCrossplane(t *testing.T) {
+	t.Parallel()
+
+	tcs := map[string]struct {
+		pkg     string
+		apiOnly bool
+		want    string
+		wantErr bool
+	}{
+		"Version":         {pkg: "crossplane:v2.1.4", want: "v2.1.4"},
+		"MissingVersion":  {pkg: "crossplane:", wantErr: true},
+		"APIOnlyRejected": {pkg: "crossplane:v2.1.4", apiOnly: true, wantErr: true},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			c := &AddCmd{Package: tc.pkg, APIOnly: tc.apiOnly}
+			dep, err := c.buildDependency(t.TempDir())
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected an error, got %+v", dep)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dep.Type != v1alpha1.DependencyTypeCrossplane || dep.Crossplane == nil || dep.Crossplane.Version != tc.want {
+				t.Errorf("got %+v, want a crossplane dependency at %q", dep, tc.want)
+			}
+			if err := dep.Validate(); err != nil {
+				t.Errorf("dependency is invalid: %v", err)
+			}
+		})
+	}
+}

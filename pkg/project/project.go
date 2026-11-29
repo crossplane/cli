@@ -407,6 +407,8 @@ func DependencySchemas(ctx context.Context, proj *devv1alpha1.Project, o Depende
 			src = manager.NewHTTPSource(dep)
 		case dep.K8s != nil:
 			src = manager.NewK8sSource(dep)
+		case dep.Crossplane != nil:
+			src = manager.NewCrossplaneSource(dep)
 		default:
 			continue
 		}

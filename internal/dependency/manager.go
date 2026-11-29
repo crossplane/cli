@@ -394,6 +394,8 @@ func (m *Manager) addDependencyNoWrite(ctx context.Context, dep *v1alpha1.Depend
 		return nil, m.schemas.Add(ctx, smanager.NewLocalSource(*dep, m.projFS))
 	case dep.K8s != nil:
 		return nil, m.schemas.Add(ctx, smanager.NewK8sSource(*dep))
+	case dep.Crossplane != nil:
+		return nil, m.schemas.Add(ctx, smanager.NewCrossplaneSource(*dep))
 	default:
 		return nil, errors.New("dependency has no source configured")
 	}
@@ -452,6 +454,8 @@ func GetSourceDescription(dep v1alpha1.Dependency) string {
 		return dep.Local.Path
 	case dep.K8s != nil:
 		return "Kubernetes API " + dep.K8s.Version
+	case dep.Crossplane != nil:
+		return "Crossplane API " + dep.Crossplane.Version
 	default:
 		return "unknown source"
 	}
@@ -483,6 +487,8 @@ func matchesDependency(a, b v1alpha1.Dependency) bool {
 		return filepath.Clean(a.Local.Path) == filepath.Clean(b.Local.Path)
 	case a.K8s != nil && b.K8s != nil:
 		return true // Only one k8s dep makes sense.
+	case a.Crossplane != nil && b.Crossplane != nil:
+		return true // Only one crossplane dep makes sense.
 	}
 	return false
 }

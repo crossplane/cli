@@ -14,6 +14,7 @@ languages:
     buildImage: "docker.io/library/rust:1-trixie"
     runtimeImage: "gcr.io/distroless/cc-debian13:nonroot"
 tools:
+  crossplane: "xpkg.crossplane.io/crossplane/crossplane"
   functionAutoReady: "xpkg.crossplane.io/crossplane-contrib/function-auto-ready"
   devRegistry: "ghcr.io/olareg/olareg:edge"
   devRegistryConfigurator: "docker.io/library/alpine:3"

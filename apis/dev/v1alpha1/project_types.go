@@ -31,6 +31,9 @@ const (
 	DependencyTypeCRD = "crd"
 	// DependencyTypeXpkg represents Crossplane package dependencies.
 	DependencyTypeXpkg = "xpkg"
+	// DependencyTypeCrossplane represents a dependency on the Crossplane
+	// core APIs at a given Crossplane version.
+	DependencyTypeCrossplane = "crossplane"
 )
 
 // Function source constants.
@@ -249,7 +252,7 @@ type ProjectPaths struct {
 // determines which sub-fields are relevant.
 type Dependency struct {
 	// Type defines the type of dependency.
-	// +kubebuilder:validation:Enum=k8s;crd;xpkg
+	// +kubebuilder:validation:Enum=k8s;crd;xpkg;crossplane
 	Type string `json:"type"`
 
 	// Xpkg defines the Crossplane package reference for the dependency.
@@ -276,6 +279,11 @@ type Dependency struct {
 	// Only used when Type is "k8s".
 	// +optional
 	K8s *K8sDependency `json:"k8s,omitempty"`
+
+	// Crossplane defines the Crossplane version for the dependency.
+	// Only used when Type is "crossplane".
+	// +optional
+	Crossplane *CrossplaneDependency `json:"crossplane,omitempty"`
 }
 
 // XpkgDependency defines the xpkg-specific fields for a package dependency.
@@ -332,6 +340,15 @@ type LocalDependency struct {
 // K8sDependency defines a Kubernetes API version reference.
 type K8sDependency struct {
 	// Version is the Kubernetes API version (e.g., "v1.33.0").
+	Version string `json:"version"`
+}
+
+// CrossplaneDependency defines a dependency on the Crossplane core APIs. The
+// CRDs are taken from the Crossplane image of the given version, so schemas
+// generate for everything the running Crossplane serves, e.g. Compositions
+// and CompositeResourceDefinitions.
+type CrossplaneDependency struct {
+	// Version is the Crossplane version (e.g., "v2.1.4").
 	Version string `json:"version"`
 }
 

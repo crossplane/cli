@@ -34,8 +34,12 @@ func TestDistributionOverride(t *testing.T) {
 	if d.Chart != "crossplane" || d.RepoURL != "https://charts.crossplane.io/stable" {
 		t.Errorf("default distribution should install upstream Crossplane, got %+v", d)
 	}
-	if d.PostInstall != nil || d.Values != nil {
-		t.Errorf("default distribution should have no values or post-install setup, got %+v", d)
+	if d.PostInstall != nil {
+		t.Errorf("default distribution should have no post-install setup, got %+v", d)
+	}
+	// The distribution owns its default args.
+	if args, ok := d.Values["args"].([]any); !ok || len(args) != 1 || args[0] != "--enable-dependency-version-upgrades" {
+		t.Errorf("default distribution should carry the default args, got %+v", d.Values)
 	}
 
 	OverrideDistribution(Distribution{

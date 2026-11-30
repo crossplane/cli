@@ -682,13 +682,11 @@ func ensureCrossplane(ctx context.Context, restConfig *rest.Config, cl client.Cl
 	}
 
 	// The provider's values are merged over the distribution's, so the
-	// provider's flags keep working regardless of the distribution.
+	// provider's flags keep working regardless of the distribution. The
+	// distribution owns its own args, including the defaults.
 	values := dist.Values
 	if values == nil {
 		values = map[string]any{}
-	}
-	values["args"] = []string{
-		"--enable-dependency-version-upgrades",
 	}
 	values["registryCaBundleConfig"] = map[string]string{
 		"name": caConfigMap,

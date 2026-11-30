@@ -32,10 +32,11 @@ type Distribution struct {
 	Chart string
 	// RepoURL is the helm repository holding the chart.
 	RepoURL string
-	// Values are chart values the distribution needs. The provider's own
-	// values - registry CA trust, RBAC, default activation policy - are
-	// merged over them, so the provider's flags keep working regardless of
-	// the distribution. The chart must accept the upstream chart's keys for
+	// Values are chart values the distribution needs, including its default
+	// args - a distribution owns its own flags. The provider's own values -
+	// registry CA trust, RBAC, default activation policy - are merged over
+	// them, so the provider's flags keep working regardless of the
+	// distribution. The chart must accept the upstream chart's keys for
 	// those fields.
 	Values map[string]any
 	// PostInstall, if set, runs against the control plane after the chart
@@ -55,6 +56,11 @@ func DefaultDistribution() Distribution {
 	return Distribution{
 		Chart:   "crossplane",
 		RepoURL: "https://charts.crossplane.io/stable",
+		Values: map[string]any{
+			"args": []any{
+				"--enable-dependency-version-upgrades",
+			},
+		},
 	}
 }
 

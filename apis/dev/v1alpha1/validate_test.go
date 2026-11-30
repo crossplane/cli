@@ -599,6 +599,7 @@ func TestValidate(t *testing.T) {
 							Config: RuntimeConfig{
 								Path: "/tmp/kind.yaml",
 							},
+							CABundlePath: "/etc/ssl/certs/proxy-ca.pem",
 						},
 						Registry: RegistryConfig{
 							Storage: StorageConfig{
@@ -611,6 +612,7 @@ func TestValidate(t *testing.T) {
 			expectedErrors: []string{
 				fmt.Sprintf(`"invalid" is not a supported storage type; set it to one of %v`, SupportedStorageTypes()),
 				"runtime kind config path must be relative",
+				"runtime kind CA bundle path must be relative",
 			},
 		},
 	}

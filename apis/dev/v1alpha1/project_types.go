@@ -176,6 +176,11 @@ type Runtime struct {
 type RuntimeKind struct {
 	// The KinD configuration to use for local development cluster.
 	Config RuntimeConfig `json:"config,omitempty"`
+	// CABundlePath is the path, relative to the project root, of a
+	// PEM-encoded CA bundle the dev control plane trusts in addition to its
+	// defaults, such as the certificate of a TLS-intercepting proxy. The
+	// --ca-bundle flag overrides it.
+	CABundlePath string `json:"caBundlePath,omitempty"`
 	// Use internal addresses in the exported kubeconfig.
 	// Enable if running crossplane project in a container.
 	Internal bool `json:"internal,omitempty"`

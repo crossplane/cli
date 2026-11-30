@@ -74,18 +74,34 @@ type RunCmd struct {
 	Internal          *bool         `help:"Use internal addresses in the exported kubeconfig. Enable if running crossplane project in a container. This overrides the corresponding configuration in the project file."`
 	KindConfig        string        `help:"The path to the KinD configuration which should be used to create the local development cluster. This overrides the corresponding configuration in the project file."`
 	RegistryDir       string        `help:"Directory for local registry images."`
-	ClusterAdmin      bool          `default:"true"                                                                                                                                                                     help:"Grant Crossplane the cluster-admin role."                                               negatable:""`
-	DefaultMRAP       bool          `default:"true"                                                                                                                                                                     help:"Install the default wildcard ManagedResourceActivationPolicy in the dev control plane." negatable:""`
+	CABundle          string        `env:"CROSSPLANE_CA_BUNDLE"                                                                                                                                                         help:"Path to a PEM-encoded CA bundle the dev control plane trusts in addition to its defaults, such as the certificate of a TLS-intercepting proxy. Overrides the project's runtime configuration." name:"ca-bundle" type:"existingfile"`
+	ClusterAdmin      bool          `default:"true"                                                                                                                                                                     help:"Grant Crossplane the cluster-admin role."                                                                                                                                                      negatable:""`
+	DefaultMRAP       bool          `default:"true"                                                                                                                                                                     help:"Install the default wildcard ManagedResourceActivationPolicy in the dev control plane."                                                                                                        negatable:""`
 	Timeout           time.Duration `default:"5m"                                                                                                                                                                       help:"Max wait for project readiness."`
 	InitResources     []string      `help:"Resources to apply before installing."                                                                                                                                       type:"path"`
 	ExtraResources    []string      `help:"Resources to apply after installing."                                                                                                                                        type:"path"`
 
-	proj   *devv1alpha1.Project
-	projFS afero.Fs
+	proj    *devv1alpha1.Project
+	projFS  afero.Fs
+	projDir string
 
 	initResources  []runtime.RawExtension
 	extraResources []runtime.RawExtension
 	kindConfig     *v1alpha4.Cluster
+}
+
+// caBundlePath resolves the CA bundle to trust: the flag, or the project's
+// runtime configuration with its project-relative path resolved against the
+// project root. Validation rejects absolute paths in the project file.
+func (c *RunCmd) caBundlePath() string {
+	if c.CABundle != "" {
+		return c.CABundle
+	}
+	fromProject := c.proj.Spec.Runtime.Kind.CABundlePath
+	if fromProject == "" {
+		return ""
+	}
+	return filepath.Join(c.projDir, fromProject)
 }
 
 // Help returns help for the run command.
@@ -100,6 +116,7 @@ func (c *RunCmd) AfterApply() error {
 		return err
 	}
 	projDirPath := filepath.Dir(projFilePath)
+	c.projDir = projDirPath
 	c.projFS = afero.NewBasePathFs(afero.NewOsFs(), projDirPath)
 
 	projFileName := filepath.Base(c.ProjectFile)
@@ -254,6 +271,7 @@ func (c *RunCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter, cfg *con
 				controlplane.WithInternal(*c.Internal),
 				controlplane.WithKindConfig(c.kindConfig),
 				controlplane.WithStorageType(devv1alpha1.StorageType(c.proj.Spec.Runtime.Registry.Storage.Type)),
+				controlplane.WithCustomCABundle(c.caBundlePath()),
 			)
 			if ctpErr != nil {
 				ch.SendEvent("Setting up control plane", async.EventStatusFailure)

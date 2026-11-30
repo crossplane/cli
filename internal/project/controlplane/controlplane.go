@@ -227,6 +227,8 @@ type config struct {
 	internal          bool
 	attachContainers  []string
 	storageType       v1alpha1.StorageType
+	caBundlePath      string
+	caBundle          []byte
 }
 
 // WithName sets the name of the local dev control plane.
@@ -303,6 +305,17 @@ func WithStorageType(storageType v1alpha1.StorageType) Option {
 	}
 }
 
+// WithCustomCABundle makes the dev control plane trust an additional
+// PEM-encoded CA bundle, such as the certificate of a TLS-intercepting
+// proxy: the bundle is mounted into the kind node's trust store and added to
+// the CA bundle Crossplane uses when pulling packages. The node's trust
+// store is configured only when a cluster is created.
+func WithCustomCABundle(path string) Option {
+	return func(c *config) {
+		c.caBundlePath = path
+	}
+}
+
 const (
 	certDirName string = ".certs"
 )
@@ -332,6 +345,10 @@ func EnsureLocalDevControlPlane(ctx context.Context, opts ...Option) (DevControl
 	cfg.name = cfg.name[:nameLen]
 
 	cfg.log.Debug("Ensuring kind cluster", "name", cfg.name, "internal", cfg.internal)
+	if err := loadCustomCABundle(cfg); err != nil {
+		return nil, err
+	}
+
 	kubeconfig, err := ensureKindCluster(*cfg)
 	if err != nil {
 		return nil, err
@@ -367,7 +384,7 @@ func EnsureLocalDevControlPlane(ctx context.Context, opts ...Option) (DevControl
 	// Generate a CA and certificate for the local registry.
 	regName := cfg.name + "-registry"
 	cfg.log.Debug("Ensuring local registry certificate")
-	certSecret, ca, err := ensureLocalRegistryCertificate(ctx, cl, regName)
+	certSecret, ca, err := ensureLocalRegistryCertificate(ctx, cl, regName, cfg.caBundle)
 	if err != nil {
 		return nil, errors.Wrap(err, "cannot generate certificate for registry")
 	}
@@ -382,35 +399,8 @@ func EnsureLocalDevControlPlane(ctx context.Context, opts ...Option) (DevControl
 		return nil, err
 	}
 
-	// Write the TLS cert and key files.
-	certDir := filepath.Join(registryDir, certDirName)
-	if err := os.MkdirAll(certDir, 0o755); err != nil { //nolint:gosec // Container needs to read the dir.
-		return nil, errors.Wrap(err, "failed to create cert directory")
-	}
-	// Check the persisted CA before replacing it. A registry initialized with a
-	// different CA must be recreated so its storage and the cluster trust agree.
-	existing, found, err := docker.GetContainerIDByName(ctx, regName, true)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to look up existing registry container")
-	}
-	if found {
-		//nolint:gosec // We don't do anything dangerous with the CA data.
-		caData, err := os.ReadFile(filepath.Join(certDir, "ca.crt"))
-		if err != nil || !bytes.Equal(caData, certSecret.Data[certs.SecretKeyCACert]) {
-			if err := teardownLocalRegistry(ctx, existing); err != nil {
-				return nil, errors.Wrap(err, "failed to tear down outdated registry")
-			}
-		}
-	}
-
-	if err := os.WriteFile(filepath.Join(certDir, "ca.crt"), certSecret.Data[certs.SecretKeyCACert], 0o644); err != nil { //nolint:gosec // Container needs to read the file.
-		return nil, errors.New("failed to write ca cert")
-	}
-	if err := os.WriteFile(filepath.Join(certDir, "tls.crt"), certSecret.Data[corev1.TLSCertKey], 0o644); err != nil { //nolint:gosec // Container needs to read the file.
-		return nil, errors.New("failed to write tls cert")
-	}
-	if err := os.WriteFile(filepath.Join(certDir, "tls.key"), certSecret.Data[corev1.TLSPrivateKeyKey], 0o644); err != nil { //nolint:gosec // Container needs to read the file.
-		return nil, errors.New("failed to write tls key")
+	if err := writeRegistryCerts(ctx, registryDir, regName, certSecret); err != nil {
+		return nil, err
 	}
 
 	// Create docker registry storage of the specified type (bind-mount or volume).
@@ -551,6 +541,8 @@ func createNewKindCluster(provider *kind.Provider, c config, kubeconfigPath stri
 		cfg = c.kindConfig
 	}
 
+	mountCustomCABundle(cfg, c.caBundlePath)
+
 	cfgBytes, err := yaml.Marshal(cfg)
 	if err != nil {
 		return errors.Wrap(err, "failed to marshal kind config")
@@ -583,6 +575,84 @@ func createKindClusterConfig() *v1alpha4.Cluster {
 		ContainerdConfigPatches: []string{
 			"[plugins.\"io.containerd.grpc.v1.cri\".registry]\nconfig_path = \"/etc/containerd/certs.d\"\n",
 		},
+	}
+}
+
+// writeRegistryCerts writes the registry's TLS material under the registry
+// directory, recreating a registry whose persisted CA no longer matches so
+// its storage and the cluster trust agree.
+func writeRegistryCerts(ctx context.Context, registryDir, regName string, certSecret *corev1.Secret) error {
+	certDir := filepath.Join(registryDir, certDirName)
+	if err := os.MkdirAll(certDir, 0o755); err != nil { //nolint:gosec // Container needs to read the dir.
+		return errors.Wrap(err, "failed to create cert directory")
+	}
+	// Check the persisted CA before replacing it. A registry initialized with a
+	// different CA must be recreated so its storage and the cluster trust agree.
+	existing, found, err := docker.GetContainerIDByName(ctx, regName, true)
+	if err != nil {
+		return errors.Wrap(err, "failed to look up existing registry container")
+	}
+	if found {
+		//nolint:gosec // We don't do anything dangerous with the CA data.
+		caData, err := os.ReadFile(filepath.Join(certDir, "ca.crt"))
+		if err != nil || !bytes.Equal(caData, certSecret.Data[certs.SecretKeyCACert]) {
+			if err := teardownLocalRegistry(ctx, existing); err != nil {
+				return errors.Wrap(err, "failed to tear down outdated registry")
+			}
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(certDir, "ca.crt"), certSecret.Data[certs.SecretKeyCACert], 0o644); err != nil { //nolint:gosec // Container needs to read the file.
+		return errors.New("failed to write ca cert")
+	}
+	if err := os.WriteFile(filepath.Join(certDir, "tls.crt"), certSecret.Data[corev1.TLSCertKey], 0o644); err != nil { //nolint:gosec // Container needs to read the file.
+		return errors.New("failed to write tls cert")
+	}
+	if err := os.WriteFile(filepath.Join(certDir, "tls.key"), certSecret.Data[corev1.TLSPrivateKeyKey], 0o644); err != nil { //nolint:gosec // Container needs to read the file.
+		return errors.New("failed to write tls key")
+	}
+
+	return nil
+}
+
+// loadCustomCABundle loads and validates the configured custom CA bundle,
+// if any, before anything is created. The path is bind-mounted into the
+// kind node container, which requires an absolute path.
+func loadCustomCABundle(cfg *config) error {
+	if cfg.caBundlePath == "" {
+		return nil
+	}
+
+	abs, err := filepath.Abs(cfg.caBundlePath)
+	if err != nil {
+		return errors.Wrap(err, "failed to resolve CA bundle path")
+	}
+	cfg.caBundlePath = abs
+	cfg.caBundle, err = certs.LoadCABundle(abs)
+
+	return err
+}
+
+// nodeCustomCACertPath is where a custom CA bundle is mounted in kind
+// nodes. Go programs, including containerd, load all certificates in
+// /etc/ssl/certs in addition to the distribution bundle, so mounting the
+// file there adds the custom CAs to the nodes' trust store without
+// replacing anything.
+const nodeCustomCACertPath = "/etc/ssl/certs/crossplane-custom-ca.pem"
+
+// mountCustomCABundle mounts the CA bundle at path into every node's trust
+// store, so containerd trusts it when pulling images, e.g. through a
+// TLS-intercepting proxy. An empty path mounts nothing.
+func mountCustomCABundle(cfg *v1alpha4.Cluster, path string) {
+	if path == "" {
+		return
+	}
+	for i := range cfg.Nodes {
+		cfg.Nodes[i].ExtraMounts = append(cfg.Nodes[i].ExtraMounts, v1alpha4.Mount{
+			HostPath:      path,
+			ContainerPath: nodeCustomCACertPath,
+			Readonly:      true,
+		})
 	}
 }
 
@@ -714,7 +784,7 @@ func teardownLocalRegistry(ctx context.Context, cid string) error {
 	return errors.Wrap(docker.StopContainerByID(ctx, cid), "failed to stop registry container")
 }
 
-func ensureLocalRegistryCertificate(ctx context.Context, cl client.Client, hostname string) (*corev1.Secret, *corev1.ConfigMap, error) {
+func ensureLocalRegistryCertificate(ctx context.Context, cl client.Client, hostname string, customCABundle []byte) (*corev1.Secret, *corev1.ConfigMap, error) {
 	const secretName = "local-registry-tls"
 
 	gen := certs.NewTLSCertificateGenerator(crossplaneNamespace, certs.RootCACertSecretName,
@@ -730,11 +800,13 @@ func ensureLocalRegistryCertificate(ctx context.Context, cl client.Client, hostn
 		return nil, nil, errors.Wrap(err, "failed to retrieve local registry certificate")
 	}
 
+	// The custom CA bundle rides along in the configmap Crossplane reads
+	// its registry CA trust from, so package pulls trust it too.
 	cm := &corev1.ConfigMap{
 		Name:      "local-registry-cert",
 		Namespace: crossplaneNamespace,
 		BinaryData: map[string][]byte{
-			certs.SecretKeyCACert: s.Data[certs.SecretKeyCACert],
+			certs.SecretKeyCACert: certs.MergeCABundles(s.Data[certs.SecretKeyCACert], customCABundle),
 		},
 	}
 	if err := cl.Create(ctx, cm); err != nil && !kerrors.IsAlreadyExists(err) {

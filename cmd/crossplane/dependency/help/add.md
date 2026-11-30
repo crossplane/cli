@@ -59,6 +59,14 @@ the project as a build-time dependency:
 crossplane dependency add k8s:v1.33.0
 ```
 
+Generate schemas for the Crossplane core APIs from Crossplane v2.1.4, for
+example Compositions and CompositeResourceDefinitions, and add it to the
+project as a build-time dependency:
+
+```shell
+crossplane dependency add crossplane:v2.1.4
+```
+
 Generate schemas for a specific CRD from an HTTP URL and add it to the project
 as a build-time dependency:
 

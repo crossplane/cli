@@ -17,6 +17,7 @@ limitations under the License.
 package manager
 
 import (
+	"archive/tar"
 	"context"
 	"crypto/sha256"
 	"fmt"
@@ -35,6 +36,11 @@ import (
 	"github.com/go-git/go-billy/v5/helper/iofs"
 	"github.com/go-git/go-billy/v5/memfs"
 	"github.com/go-git/go-git/v5/storage/memory"
+	"github.com/google/go-containerregistry/pkg/authn"
+	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/spf13/afero"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
@@ -42,6 +48,7 @@ import (
 	"github.com/crossplane/cli/v2/apis/dev/v1alpha1"
 	"github.com/crossplane/cli/v2/internal/filesystem"
 	"github.com/crossplane/cli/v2/internal/git"
+	"github.com/crossplane/cli/v2/pkg/images"
 )
 
 // SourceType represents the type of source.
@@ -541,6 +548,99 @@ func k8sAsGitDependency(dep v1alpha1.Dependency) v1alpha1.Dependency {
 			Repository: "https://github.com/kubernetes/kubernetes",
 			Ref:        version,
 			Path:       "api/openapi-spec",
+		},
+	}
+}
+
+// crossplaneSource is a source for the CRDs of the Crossplane core APIs at a
+// given Crossplane version, e.g. Compositions and
+// CompositeResourceDefinitions. The CRDs are taken from the /crds directory
+// of the Crossplane image, which ships them for its init container. The
+// image fetch is an implementation detail of Resources: the source keeps its
+// crossplane:// identity and its configured version, so schema lock entries
+// are stable and comparing against the lock needs no network access.
+type crossplaneSource struct {
+	version string
+	// fetch fetches the image for ref. Tests inject a fake; the default
+	// pulls from the registry with the default keychain.
+	fetch func(ctx context.Context, ref name.Reference) (v1.Image, error)
+}
+
+func (c *crossplaneSource) ID() string {
+	return fmt.Sprintf("crossplane://%s", c.version)
+}
+
+func (c *crossplaneSource) Version(_ context.Context) (string, error) {
+	return c.version, nil
+}
+
+func (c *crossplaneSource) Resources(ctx context.Context) (afero.Fs, error) {
+	repo := images.ToolImage(images.ToolCrossplane)
+	ref, err := name.ParseReference(repo + ":" + c.version)
+	if err != nil {
+		return nil, errors.Wrapf(err, "invalid crossplane image reference %q", repo+":"+c.version)
+	}
+
+	img, err := c.fetch(ctx, ref)
+	if err != nil {
+		return nil, errors.Wrapf(err, "cannot fetch crossplane image %s", ref)
+	}
+
+	fs := afero.NewMemMapFs()
+	if err := extractImageDir(img, "crds", fs); err != nil {
+		return nil, errors.Wrapf(err, "cannot extract CRDs from crossplane image %s", ref)
+	}
+
+	return fs, nil
+}
+
+func (c *crossplaneSource) Type() SourceType {
+	return SourceTypeCRD
+}
+
+// extractImageDir copies the regular yaml files directly under dir in the
+// image's flattened filesystem into the root of to.
+func extractImageDir(img v1.Image, dir string, to afero.Fs) error {
+	tr := tar.NewReader(mutate.Extract(img))
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+
+		cleaned := strings.TrimPrefix(path.Clean(hdr.Name), "/")
+		// The Dir check below can't match an entry that traverses out of
+		// the archive root, but reject such entries outright anyway.
+		if !filepath.IsLocal(filepath.FromSlash(cleaned)) {
+			continue
+		}
+		if hdr.Typeflag != tar.TypeReg || path.Dir(cleaned) != dir {
+			continue
+		}
+		if ext := path.Ext(cleaned); ext != ".yaml" && ext != ".yml" {
+			continue
+		}
+
+		bs, err := io.ReadAll(tr)
+		if err != nil {
+			return err
+		}
+		if err := afero.WriteFile(to, path.Base(cleaned), bs, 0o644); err != nil {
+			return err
+		}
+	}
+}
+
+// NewCrossplaneSource returns a source for the Crossplane core APIs at the
+// dependency's version.
+func NewCrossplaneSource(dep v1alpha1.Dependency) Source {
+	return &crossplaneSource{
+		version: dep.Crossplane.Version,
+		fetch: func(ctx context.Context, ref name.Reference) (v1.Image, error) {
+			return remote.Image(ref, remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain))
 		},
 	}
 }

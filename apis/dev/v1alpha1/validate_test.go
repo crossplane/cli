@@ -333,7 +333,7 @@ func TestValidate(t *testing.T) {
 				},
 			},
 			expectedErrors: []string{
-				"dependency 0: exactly one source (xpkg, git, http, local, or k8s) must be specified",
+				"dependency 0: exactly one source (xpkg, git, http, local, k8s, or crossplane) must be specified",
 			},
 		},
 		"InvalidAPIDependencyMultipleSources": {
@@ -355,7 +355,7 @@ func TestValidate(t *testing.T) {
 				},
 			},
 			expectedErrors: []string{
-				"dependency 0: exactly one source (xpkg, git, http, local, or k8s) must be specified",
+				"dependency 0: exactly one source (xpkg, git, http, local, k8s, or crossplane) must be specified",
 			},
 		},
 		"InvalidAPIDependencyGitEmptyRepository": {

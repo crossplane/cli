@@ -70,6 +70,9 @@ type Tool string
 
 // Supported tools.
 const (
+	// ToolCrossplane is the Crossplane image whose /crds directory backs
+	// schema generation for crossplane-type dependencies.
+	ToolCrossplane Tool = "crossplane"
 	// ToolFunctionAutoReady is the function package composition generate
 	// adds as the default auto-ready pipeline step.
 	ToolFunctionAutoReady Tool = "functionAutoReady"

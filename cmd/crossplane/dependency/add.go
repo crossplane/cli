@@ -129,6 +129,22 @@ func (c *AddCmd) buildDependency(projDir string) (v1alpha1.Dependency, error) {
 		}, nil
 	}
 
+	// Crossplane core APIs dependency: crossplane:vX.Y.Z
+	if version, found := strings.CutPrefix(c.Package, "crossplane:"); found {
+		if version == "" {
+			return v1alpha1.Dependency{}, errors.New("crossplane version is required (e.g., crossplane:v2.1.4)")
+		}
+		if c.APIOnly {
+			return v1alpha1.Dependency{}, errors.New("--api-only is only valid for xpkg dependencies")
+		}
+		return v1alpha1.Dependency{
+			Type: v1alpha1.DependencyTypeCrossplane,
+			Crossplane: &v1alpha1.CrossplaneDependency{
+				Version: version,
+			},
+		}, nil
+	}
+
 	// CRD dependency via git ref.
 	if c.GitRef != "" {
 		if c.Package == "" {

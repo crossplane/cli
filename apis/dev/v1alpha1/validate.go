@@ -188,8 +188,15 @@ func (d *Dependency) Validate() error {
 		}
 	}
 
+	if d.Crossplane != nil {
+		sourceCount++
+		if err := d.Crossplane.Validate(); err != nil {
+			errs = append(errs, fmt.Errorf("crossplane: %w", err))
+		}
+	}
+
 	if sourceCount != 1 {
-		errs = append(errs, errors.New("exactly one source (xpkg, git, http, local, or k8s) must be specified"))
+		errs = append(errs, errors.New("exactly one source (xpkg, git, http, local, k8s, or crossplane) must be specified"))
 	}
 
 	return errors.Join(errs...)
@@ -256,6 +263,17 @@ func (k *K8sDependency) Validate() error {
 	var errs []error
 
 	if k.Version == "" {
+		errs = append(errs, errors.New("version must not be empty"))
+	}
+
+	return errors.Join(errs...)
+}
+
+// Validate validates a crossplane dependency.
+func (c *CrossplaneDependency) Validate() error {
+	var errs []error
+
+	if c.Version == "" {
 		errs = append(errs, errors.New("version must not be empty"))
 	}
 

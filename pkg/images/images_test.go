@@ -47,14 +47,14 @@ func TestCatalogComplete(t *testing.T) {
 		}
 	}
 
-	for _, tool := range []Tool{ToolFunctionAutoReady, ToolDevRegistry, ToolDevRegistryConfigurator} {
+	for _, tool := range []Tool{ToolCrossplane, ToolFunctionAutoReady, ToolDevRegistry, ToolDevRegistryConfigurator} {
 		if img := ToolImage(tool); img == "" {
 			t.Errorf("ToolImage(%s) is empty", tool)
 		}
 	}
 
 	all := All()
-	if want, got := len(keys)+3, len(all); got != want {
+	if want, got := len(keys)+4, len(all); got != want {
 		t.Errorf("All() returned %d entries, want %d: %v", got, want, all)
 	}
 	for k, img := range all {

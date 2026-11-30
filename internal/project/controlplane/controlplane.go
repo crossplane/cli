@@ -429,7 +429,7 @@ func EnsureLocalDevControlPlane(ctx context.Context, opts ...Option) (DevControl
 	}
 
 	cfg.log.Debug("Ensuring Crossplane is installed")
-	if err := ensureCrossplane(restConfig, cfg.crossplaneVersion, ca.Name, cfg.clusterAdmin, cfg.defaultMRAP); err != nil {
+	if err := ensureCrossplane(ctx, restConfig, cl, cfg.crossplaneVersion, ca.Name, cfg.clusterAdmin, cfg.defaultMRAP); err != nil {
 		return nil, err
 	}
 
@@ -656,10 +656,12 @@ func mountCustomCABundle(cfg *v1alpha4.Cluster, path string) {
 	}
 }
 
-func ensureCrossplane(restConfig *rest.Config, version, caConfigMap string, clusterAdmin, defaultMRAP bool) error {
+func ensureCrossplane(ctx context.Context, restConfig *rest.Config, cl client.Client, version, caConfigMap string, clusterAdmin, defaultMRAP bool) error {
+	dist := currentDistribution()
+
 	mgr, err := helm.NewManager(restConfig,
-		"crossplane",
-		"https://charts.crossplane.io/stable",
+		dist.Chart,
+		dist.RepoURL,
 		crossplaneNamespace,
 		helm.Wait(),
 	)
@@ -667,7 +669,7 @@ func ensureCrossplane(restConfig *rest.Config, version, caConfigMap string, clus
 		return errors.Wrap(err, "failed to build new helm manager")
 	}
 
-	// If crossplane is already installed, check the version.
+	// If the distribution is already installed, check the version.
 	if v, err := mgr.GetCurrentVersion(); err == nil {
 		if version != "" && v != version {
 			return errors.Errorf("existing cluster has wrong crossplane version installed: got %s, want %s", v, version)
@@ -675,17 +677,21 @@ func ensureCrossplane(restConfig *rest.Config, version, caConfigMap string, clus
 		return nil
 	}
 
-	values := map[string]any{
-		"args": []string{
-			"--enable-dependency-version-upgrades",
-		},
-		"registryCaBundleConfig": map[string]string{
-			"name": caConfigMap,
-			"key":  certs.SecretKeyCACert,
-		},
-		"rbac": map[string]any{
-			"clusterAdmin": clusterAdmin,
-		},
+	// The provider's values are merged over the distribution's, so the
+	// provider's flags keep working regardless of the distribution.
+	values := dist.Values
+	if values == nil {
+		values = map[string]any{}
+	}
+	values["args"] = []string{
+		"--enable-dependency-version-upgrades",
+	}
+	values["registryCaBundleConfig"] = map[string]string{
+		"name": caConfigMap,
+		"key":  certs.SecretKeyCACert,
+	}
+	values["rbac"] = map[string]any{
+		"clusterAdmin": clusterAdmin,
 	}
 	if !defaultMRAP {
 		// The chart defaults provider.defaultActivations to ["*"], which makes
@@ -697,7 +703,13 @@ func ensureCrossplane(restConfig *rest.Config, version, caConfigMap string, clus
 		}
 	}
 	if err = mgr.Install(version, values); err != nil {
-		return errors.Wrap(err, "failed to install crossplane")
+		return errors.Wrapf(err, "failed to install %s", dist.Chart)
+	}
+
+	if dist.PostInstall != nil {
+		if err := dist.PostInstall(ctx, cl); err != nil {
+			return errors.Wrapf(err, "failed to complete the %s distribution's post-install setup", dist.Chart)
+		}
 	}
 
 	return nil

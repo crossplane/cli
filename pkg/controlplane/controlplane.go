@@ -44,3 +44,19 @@ const DefaultProvider = controlplane.DefaultProvider
 func RegisterProvider(name string, p Provider) {
 	controlplane.RegisterProvider(name, p)
 }
+
+// Distribution is the Crossplane distribution the kind provider installs on
+// new dev control planes: a helm chart plus any post-install setup.
+type Distribution = controlplane.Distribution
+
+// DefaultDistribution is the upstream Crossplane distribution.
+func DefaultDistribution() Distribution {
+	return controlplane.DefaultDistribution()
+}
+
+// OverrideDistribution replaces the Crossplane distribution the kind
+// provider installs. For host CLIs shipping their own distribution; call it
+// at startup, before any command runs.
+func OverrideDistribution(d Distribution) {
+	controlplane.OverrideDistribution(d)
+}

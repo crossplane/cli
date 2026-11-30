@@ -61,6 +61,10 @@ type EnsureOptions struct {
 	DefaultMRAP bool
 	// Logger for provider progress.
 	Logger logging.Logger
+	// Project is the project the control plane is for, when the command has
+	// one; stop without a project directory leaves it nil. Providers read
+	// their own configuration from it, e.g. from its spec.extensions.
+	Project *v1alpha1.Project
 
 	// Kind-provider options.
 

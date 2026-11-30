@@ -281,6 +281,7 @@ func (c *RunCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter, cfg *con
 				RegistryDir:       c.RegistryDir,
 				Internal:          *c.Internal,
 				KindConfig:        c.kindConfig,
+				Project:           c.proj,
 				AttachContainers:  c.proj.Spec.Runtime.Kind.Network.AttachContainers,
 				StorageType:       devv1alpha1.StorageType(c.proj.Spec.Runtime.Registry.Storage.Type),
 				CABundlePath:      c.caBundlePath(),

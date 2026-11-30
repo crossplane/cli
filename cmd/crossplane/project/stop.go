@@ -26,6 +26,7 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 
+	"github.com/crossplane/cli/v2/apis/dev/v1alpha1"
 	"github.com/crossplane/cli/v2/internal/project/controlplane"
 	"github.com/crossplane/cli/v2/internal/project/projectfile"
 	"github.com/crossplane/cli/v2/internal/terminal"
@@ -53,6 +54,7 @@ func (c *StopCmd) Help() string {
 func (c *StopCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter) error {
 	ctx := context.Background()
 
+	var proj *v1alpha1.Project
 	name := c.ControlPlaneName
 	providerName := c.Provider
 	if name == "" || providerName == "" {
@@ -67,6 +69,7 @@ func (c *StopCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter) error {
 		prj, err := projectfile.Parse(projFS, projFileName)
 		switch {
 		case err == nil:
+			proj = prj
 			if name == "" {
 				name = "crossplane-" + prj.Name
 			}
@@ -85,7 +88,7 @@ func (c *StopCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter) error {
 
 	logger.Debug("Tearing down dev control plane", "name", name)
 	if err := sp.WrapWithSuccessSpinner("Tearing down control plane", func() error {
-		return provider.Teardown(ctx, controlplane.EnsureOptions{Name: name, Logger: logger, RegistryDir: c.RegistryDir})
+		return provider.Teardown(ctx, controlplane.EnsureOptions{Name: name, Logger: logger, RegistryDir: c.RegistryDir, Project: proj})
 	}); err != nil {
 		return err
 	}

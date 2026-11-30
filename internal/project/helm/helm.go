@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/spf13/afero"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"
@@ -47,15 +48,19 @@ const (
 
 // Manager installs and manages Helm charts in a Kubernetes cluster.
 type Manager struct {
-	repoURL     string
-	chartRef    string
-	chartName   string
-	releaseName string
-	namespace   string
-	cacheDir    string
-	wait        bool
-	log         logging.Logger
-	fs          afero.Fs
+	repoURL       string
+	chartRef      string
+	chartName     string
+	releaseName   string
+	namespace     string
+	cacheDir      string
+	wait          bool
+	versionFilter func(version string) bool
+	// listVersions lists the chart's available versions; tests inject a
+	// fake, the default reads OCI registry tags.
+	listVersions func(chartRef string) ([]string, error)
+	log          logging.Logger
+	fs           afero.Fs
 
 	pullClient    *puller
 	getClient     helmGetter
@@ -73,6 +78,17 @@ type helmInstaller interface {
 // ManagerOption configures a Manager.
 type ManagerOption func(*Manager)
 
+// WithVersionFilter limits which chart versions may be installed when no
+// explicit version is given: the latest version passing the filter is
+// installed instead of the repository's latest. Useful for distributions
+// whose repositories also carry pre-release builds. Only supported for OCI
+// repositories.
+func WithVersionFilter(f func(version string) bool) ManagerOption {
+	return func(m *Manager) {
+		m.versionFilter = f
+	}
+}
+
 // Wait configures the manager to wait for operations to complete.
 func Wait() ManagerOption {
 	return func(m *Manager) {
@@ -89,6 +105,22 @@ func WithLogger(l logging.Logger) ManagerOption {
 
 type puller struct {
 	*action.Pull
+
+	regClient *registry.Client
+}
+
+// listVersions returns the versions available for the chart. Only OCI
+// repositories are supported; a classic repository returns an error.
+func (p *puller) listVersions(chartRef string) ([]string, error) {
+	if !registry.IsOCI(chartRef) {
+		return nil, errors.New("listing chart versions is only supported for OCI repositories")
+	}
+
+	tags, err := p.regClient.Tags(strings.TrimPrefix(chartRef, "oci://"))
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to list tags from OCI registry")
+	}
+	return tags, nil
 }
 
 // NewManager builds a helm install manager.
@@ -143,7 +175,8 @@ func NewManager(config *rest.Config, chartName, repoURL, namespace string, opts 
 	p.Devel = true
 	p.Settings = &cli.EnvSettings{}
 	p.RepoURL, m.chartRef = chartLocation(chartName, repoURL)
-	m.pullClient = &puller{Pull: p}
+	m.pullClient = &puller{Pull: p, regClient: rc}
+	m.listVersions = m.pullClient.listVersions
 
 	// Get Client
 	m.getClient = action.NewGet(actionConfig)
@@ -195,6 +228,13 @@ func (m *Manager) Install(version string, parameters map[string]any) error {
 		// the release wasn't found.
 		if !strings.Contains(err.Error(), "not found") {
 			return errors.Wrap(err, "could not verify that chart is not already installed")
+		}
+	}
+
+	if version == "" && m.versionFilter != nil {
+		version, err = m.latestFilteredVersion()
+		if err != nil {
+			return err
 		}
 	}
 
@@ -251,4 +291,33 @@ func (m *Manager) pullAndLoad(version string) (*chart.Chart, error) {
 		return nil, errors.Wrap(err, "could not move latest pulled chart to cache")
 	}
 	return c, nil
+}
+
+// latestFilteredVersion returns the highest semver version of the chart
+// that passes the manager's version filter.
+func (m *Manager) latestFilteredVersion() (string, error) {
+	versions, err := m.listVersions(m.chartRef)
+	if err != nil {
+		return "", errors.Wrap(err, "failed to list chart versions")
+	}
+
+	var latest *semver.Version
+	for _, v := range versions {
+		if !m.versionFilter(v) {
+			continue
+		}
+		sv, err := semver.NewVersion(v)
+		if err != nil {
+			// Ignore non-semver tags.
+			continue
+		}
+		if latest == nil || sv.GreaterThan(latest) {
+			latest = sv
+		}
+	}
+	if latest == nil {
+		return "", errors.Errorf("no version of chart %s passes the version filter", m.chartName)
+	}
+
+	return latest.Original(), nil
 }

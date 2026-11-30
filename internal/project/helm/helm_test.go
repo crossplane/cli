@@ -16,7 +16,10 @@ limitations under the License.
 
 package helm
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestChartLocation pins how charts are located per repository flavor: a
 // classic repository by URL plus chart name, an OCI repository by the
@@ -60,6 +63,67 @@ func TestChartLocation(t *testing.T) {
 			}
 			if gotRef != tc.wantRef {
 				t.Errorf("chartLocation() chartRef = %q, want %q", gotRef, tc.wantRef)
+			}
+		})
+	}
+}
+
+// TestLatestFilteredVersion pins how a version filter selects the installed
+// version when none is given: the highest semver version passing the
+// filter, ignoring non-semver tags, and an error when nothing passes.
+func TestLatestFilteredVersion(t *testing.T) {
+	t.Parallel()
+
+	stable := func(v string) bool {
+		return !strings.Contains(v, "rc")
+	}
+
+	cases := map[string]struct {
+		versions []string
+		filter   func(string) bool
+		want     string
+		wantErr  bool
+	}{
+		"PicksHighestPassing": {
+			versions: []string{"2.0.0-up.1", "2.1.0-up.3", "2.1.0-up.2", "2.2.0-rc.0.up.1"},
+			filter:   stable,
+			want:     "2.1.0-up.3",
+		},
+		"IgnoresNonSemverTags": {
+			versions: []string{"latest", "2.1.0-up.1"},
+			filter:   stable,
+			want:     "2.1.0-up.1",
+		},
+		"NothingPasses": {
+			versions: []string{"2.2.0-rc.0.up.1"},
+			filter:   stable,
+			wantErr:  true,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			m := &Manager{
+				chartName:     "crossplane",
+				chartRef:      "oci://xpkg.example.org/charts/crossplane",
+				versionFilter: tc.filter,
+				listVersions:  func(string) ([]string, error) { return tc.versions, nil },
+			}
+
+			got, err := m.latestFilteredVersion()
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("latestFilteredVersion() = %q, want error", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("latestFilteredVersion() failed: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("latestFilteredVersion() = %q, want %q", got, tc.want)
 			}
 		})
 	}

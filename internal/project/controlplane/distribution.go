@@ -43,6 +43,11 @@ type Distribution struct {
 	// only when the chart was installed, not when an existing install is
 	// reused.
 	PostInstall func(ctx context.Context, c client.Client) error
+	// VersionFilter, if set, limits which chart versions may be installed
+	// when the user doesn't pin one: the latest version passing the filter
+	// is installed instead of the repository's latest. Useful for
+	// distributions whose repositories also carry pre-release builds.
+	VersionFilter func(version string) bool
 }
 
 // DefaultDistribution is the upstream Crossplane distribution.

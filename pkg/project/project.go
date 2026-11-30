@@ -194,8 +194,13 @@ func Build(ctx context.Context, cfg *config.Config, proj *devv1alpha1.Project, p
 	if len(o.ExtraPackageAnnotations) > 0 {
 		buildOpts = append(buildOpts, internalproject.BuildWithExtraAnnotations(o.ExtraPackageAnnotations))
 	}
-	if len(o.Ignore) > 0 {
-		buildOpts = append(buildOpts, internalproject.BuildWithIgnore(o.Ignore))
+	// The project's own ignore patterns always apply; option patterns are
+	// the caller's additions on top.
+	if len(proj.Spec.Ignore)+len(o.Ignore) > 0 {
+		ignore := make([]string, 0, len(proj.Spec.Ignore)+len(o.Ignore))
+		ignore = append(ignore, proj.Spec.Ignore...)
+		ignore = append(ignore, o.Ignore...)
+		buildOpts = append(buildOpts, internalproject.BuildWithIgnore(ignore))
 	}
 
 	imgMap, deps, err := b.Build(ctx, proj, projFS, buildOpts...)

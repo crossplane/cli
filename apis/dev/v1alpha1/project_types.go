@@ -18,6 +18,7 @@ package v1alpha1
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	pkgmetav1 "github.com/crossplane/crossplane/apis/v2/pkg/meta/v1"
 	pkgv1beta1 "github.com/crossplane/crossplane/apis/v2/pkg/v1beta1"
@@ -148,6 +149,18 @@ type ProjectSpec struct {
 
 	// Runtime configures the local development cluster.
 	Runtime *Runtime `json:"runtime,omitempty"`
+
+	// Ignore specifies patterns of files to ignore when building the
+	// project. Patterns are evaluated relative to the project root with the
+	// same semantics as gitignore.
+	Ignore []string `json:"ignore,omitempty"`
+
+	// Extensions holds configuration for tools that extend the project,
+	// keyed by the apiVersion and kind of each entry. Crossplane preserves
+	// extensions when it rewrites the project file but otherwise ignores
+	// them; host CLIs embedding the project commands read their own entries
+	// and must tolerate entries they don't recognize.
+	Extensions []runtime.RawExtension `json:"extensions,omitempty"`
 }
 
 // Runtime is the spec for project runtime configuration.

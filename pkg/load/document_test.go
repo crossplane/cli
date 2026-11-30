@@ -46,6 +46,8 @@ func TestSplitDocuments(t *testing.T) {
 		err  error
 	}
 
+	longLine := "k: " + strings.Repeat("x", 5000) + "\n"
+
 	cases := map[string]struct {
 		reason string
 		args   args
@@ -71,6 +73,11 @@ func TestSplitDocuments(t *testing.T) {
 			args:   args{input: "a: 1\n--- # next\nb: 2\n"},
 			want:   want{docs: []doc{{StartLine: 1, Raw: "a: 1\n"}, {StartLine: 3, Raw: "b: 2\n"}}},
 		},
+		"SeparatorWithWhitespace": {
+			reason: "A separator may carry trailing whitespace.",
+			args:   args{input: "a: 1\n--- \t\nb: 2\n"},
+			want:   want{docs: []doc{{StartLine: 1, Raw: "a: 1\n"}, {StartLine: 3, Raw: "b: 2\n"}}},
+		},
 		"LeadingComment": {
 			reason: "Comments before the first document belong to it and keep its start at line 1.",
 			args:   args{input: "# header\n# more\na: 1\n"},
@@ -80,6 +87,11 @@ func TestSplitDocuments(t *testing.T) {
 			reason: "Comments after a separator belong to the next document.",
 			args:   args{input: "a: 1\n---\n# about b\nb: 2\n"},
 			want:   want{docs: []doc{{StartLine: 1, Raw: "a: 1\n"}, {StartLine: 3, Raw: "# about b\nb: 2\n"}}},
+		},
+		"CommentOnlyDocument": {
+			reason: "A document holding only a comment is returned, though Load drops it when decoding.",
+			args:   args{input: "a: 1\n---\n# only\n---\nc: 3\n"},
+			want:   want{docs: []doc{{StartLine: 1, Raw: "a: 1\n"}, {StartLine: 3, Raw: "# only\n"}, {StartLine: 5, Raw: "c: 3\n"}}},
 		},
 		"EmptyDocuments": {
 			reason: "Back-to-back separators yield what YamlStream yields: a separator-only document and no empty ones.",
@@ -91,6 +103,11 @@ func TestSplitDocuments(t *testing.T) {
 			args:   args{input: "a: 1\n---\n"},
 			want:   want{docs: []doc{{StartLine: 1, Raw: "a: 1\n"}}},
 		},
+		"TrailingSeparatorNoNewline": {
+			reason: "A trailing separator without a newline adds no document.",
+			args:   args{input: "a: 1\n---"},
+			want:   want{docs: []doc{{StartLine: 1, Raw: "a: 1\n"}}},
+		},
 		"NoTrailingNewline": {
 			reason: "A final line without a newline is normalised to end in one.",
 			args:   args{input: "a: 1\n---\nb: 2"},
@@ -100,6 +117,16 @@ func TestSplitDocuments(t *testing.T) {
 			reason: "Windows line endings are normalised as YamlStream normalises them, and lines still count.",
 			args:   args{input: "a: 1\r\n---\r\nb: 2\r\n"},
 			want:   want{docs: []doc{{StartLine: 1, Raw: "a: 1\n"}, {StartLine: 3, Raw: "b: 2\n"}}},
+		},
+		"LongLine": {
+			reason: "A line longer than the read buffer is kept whole and counts as one line.",
+			args:   args{input: longLine + "---\nb: 2\n"},
+			want:   want{docs: []doc{{StartLine: 1, Raw: longLine}, {StartLine: 3, Raw: "b: 2\n"}}},
+		},
+		"ByteOrderMark": {
+			reason: "A byte order mark stays in Raw, and a first line of BOM and --- is not a separator, as for YamlStream.",
+			args:   args{input: "\ufeff---\na: 1\n---\nb: 2\n"},
+			want:   want{docs: []doc{{StartLine: 1, Raw: "\ufeff---\na: 1\n"}, {StartLine: 4, Raw: "b: 2\n"}}},
 		},
 		"Empty": {
 			reason: "An empty stream has no documents.",
@@ -143,11 +170,41 @@ func TestSplitDocuments(t *testing.T) {
 			for _, d := range docs {
 				raws = append(raws, d.Raw)
 			}
-			if diff := cmp.Diff(stream, raws, cmp.Comparer(bytes.Equal)); diff != "" && len(stream)+len(raws) > 0 {
+			if diff := cmp.Diff(stream, raws, cmp.Comparer(bytes.Equal)); diff != "" {
 				t.Errorf("\n%s\nSplitDocuments() and YamlStream() disagree: -YamlStream, +SplitDocuments:\n%s", tc.reason, diff)
 			}
 		})
 	}
+}
+
+func FuzzSplitDocumentsMatchesYamlStream(f *testing.F) {
+	for _, s := range []string{
+		"a: 1\n---\nb: 2\n",
+		"---\n---\n",
+		"a\r\n--- #x\r\nb",
+		"a: 1\n--- b\n",
+		"\ufeff---\na: 1\n",
+		"a: 1\n---",
+	} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		docs, err := SplitDocuments("x", strings.NewReader(in))
+		stream, streamErr := YamlStream(strings.NewReader(in))
+		if (err == nil) != (streamErr == nil) {
+			t.Fatalf("errors disagree: SplitDocuments %v, YamlStream %v", err, streamErr)
+		}
+		if err != nil {
+			return
+		}
+		raws := make([][]byte, 0, len(docs))
+		for _, d := range docs {
+			raws = append(raws, d.Raw)
+		}
+		if diff := cmp.Diff(stream, raws, cmp.Comparer(bytes.Equal)); diff != "" {
+			t.Errorf("SplitDocuments() and YamlStream() disagree: -YamlStream, +SplitDocuments:\n%s", diff)
+		}
+	})
 }
 
 func TestSplitDocumentsErrors(t *testing.T) {
@@ -210,80 +267,66 @@ func TestSplitDocumentsErrors(t *testing.T) {
 	}
 }
 
+const documentsDir = "testdata/documents/valid"
+
+var (
+	docA1 = Document{Source: documentsDir + "/a.yaml", StartLine: 1, Raw: []byte("a: 1\n")}
+	docA2 = Document{Source: documentsDir + "/a.yaml", StartLine: 3, Raw: []byte("b: 2\n")}
+	docX  = Document{Source: documentsDir + "/tree/x/one.yaml", StartLine: 1, Raw: []byte("x: 1\n")}
+	docY  = Document{Source: documentsDir + "/tree/y/two.yml", StartLine: 1, Raw: []byte("y: 1\n")}
+
+	stdinInput = "a: 1\n---\nb: 2\n"
+	stdin1     = Document{Source: StdinSource, StartLine: 1, Raw: []byte("a: 1\n")}
+	stdin2     = Document{Source: StdinSource, StartLine: 3, Raw: []byte("b: 2\n")}
+)
+
 func TestNewDocumentLoader(t *testing.T) {
-	dir := t.TempDir()
-	write := func(rel, data string) string {
-		p := filepath.Join(dir, rel)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	a := write("a.yaml", "a: 1\n---\nb: 2\n")
-	write("tree/x/one.yaml", "x: 1\n")
-	write("tree/y/two.yml", "y: 1\n")
-	write("tree/notes.txt", "not yaml\n")
-
-	type loaded struct {
-		Source    string
-		StartLine int
-	}
-
-	l, err := NewDocumentLoader(a + "," + filepath.Join(dir, "tree"))
-	if err != nil {
-		t.Fatalf("NewDocumentLoader(): %v", err)
-	}
-	docs, err := l.Load()
-	if err != nil {
-		t.Fatalf("Load(): %v", err)
-	}
-	got := make([]loaded, 0, len(docs))
-	for _, d := range docs {
-		got = append(got, loaded{Source: d.Source, StartLine: d.StartLine})
-	}
-	want := []loaded{
-		{Source: a, StartLine: 1},
-		{Source: a, StartLine: 3},
-		{Source: filepath.Join(dir, "tree/x/one.yaml"), StartLine: 1},
-		{Source: filepath.Join(dir, "tree/y/two.yml"), StartLine: 1},
-	}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("Load(): -want, +got:\n%s", diff)
-	}
-}
-
-func TestNewDocumentLoaderStdin(t *testing.T) {
 	t.Parallel()
+
+	type args struct {
+		input string
+	}
+
+	type want struct {
+		docs []Document
+	}
 
 	cases := map[string]struct {
 		reason string
-		input  string
-		want   []Document
+		args   args
+		want   want
 	}{
+		"File": {
+			reason: "A file's documents are returned with the line each starts on.",
+			args:   args{input: documentsDir + "/a.yaml"},
+			want:   want{docs: []Document{docA1, docA2}},
+		},
+		"Directory": {
+			reason: "A directory is searched recursively for .yaml and .yml files; other files are skipped.",
+			args:   args{input: documentsDir + "/tree"},
+			want:   want{docs: []Document{docX, docY}},
+		},
+		"List": {
+			reason: "A comma-separated list returns each source's documents in order.",
+			args:   args{input: documentsDir + "/a.yaml," + documentsDir + "/tree"},
+			want:   want{docs: []Document{docA1, docA2, docX, docY}},
+		},
 		"Stdin": {
 			reason: "The source - reads the reader WithStdin supplies.",
-			input:  "-",
-			want: []Document{
-				{Source: StdinSource, StartLine: 1, Raw: []byte("a: 1\n")},
-				{Source: StdinSource, StartLine: 3, Raw: []byte("b: 2\n")},
-			},
+			args:   args{input: "-"},
+			want:   want{docs: []Document{stdin1, stdin2}},
 		},
 		"StdinInList": {
-			reason: "- works in a comma-separated list; a second - finds the reader already drained, as with os.Stdin.",
-			input:  "-,-",
-			want: []Document{
-				{Source: StdinSource, StartLine: 1, Raw: []byte("a: 1\n")},
-				{Source: StdinSource, StartLine: 3, Raw: []byte("b: 2\n")},
-			},
+			reason: "A repeated - in a comma-separated list is read once.",
+			args:   args{input: "-," + documentsDir + "/a.yaml,-"},
+			want:   want{docs: []Document{stdin1, stdin2, docA1, docA2}},
 		},
 	}
+
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			l, err := NewDocumentLoader(tc.input, WithStdin(strings.NewReader("a: 1\n---\nb: 2\n")))
+			l, err := NewDocumentLoader(tc.args.input, WithStdin(strings.NewReader(stdinInput)))
 			if err != nil {
 				t.Fatalf("\n%s\nNewDocumentLoader(): %v", tc.reason, err)
 			}
@@ -291,7 +334,65 @@ func TestNewDocumentLoaderStdin(t *testing.T) {
 			if err != nil {
 				t.Fatalf("\n%s\nLoad(): %v", tc.reason, err)
 			}
-			if diff := cmp.Diff(tc.want, got); diff != "" {
+			if diff := cmp.Diff(tc.want.docs, got); diff != "" {
+				t.Errorf("\n%s\nLoad(): -want, +got:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}
+
+func TestNewExactDocumentLoader(t *testing.T) {
+	t.Parallel()
+
+	type args struct {
+		sources []string
+	}
+
+	type want struct {
+		docs []Document
+	}
+
+	cases := map[string]struct {
+		reason string
+		args   args
+		want   want
+	}{
+		"CommaInPath": {
+			reason: "A comma is part of the path, not a separator.",
+			args:   args{sources: []string{documentsDir + "/with,comma.yaml"}},
+			want: want{docs: []Document{
+				{Source: documentsDir + "/with,comma.yaml", StartLine: 1, Raw: []byte("c: 1\n")},
+			}},
+		},
+		"Sources": {
+			reason: "Each source's documents are returned in order.",
+			args:   args{sources: []string{documentsDir + "/tree", documentsDir + "/a.yaml"}},
+			want:   want{docs: []Document{docX, docY, docA1, docA2}},
+		},
+		"RepeatedStdin": {
+			reason: "A repeated - is read once.",
+			args:   args{sources: []string{"-", "-"}},
+			want:   want{docs: []Document{stdin1, stdin2}},
+		},
+		"NoSources": {
+			reason: "No sources load no documents.",
+			args:   args{},
+			want:   want{},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l, err := NewExactDocumentLoader(tc.args.sources, WithStdin(strings.NewReader(stdinInput)))
+			if err != nil {
+				t.Fatalf("\n%s\nNewExactDocumentLoader(): %v", tc.reason, err)
+			}
+			got, err := l.Load()
+			if err != nil {
+				t.Fatalf("\n%s\nLoad(): %v", tc.reason, err)
+			}
+			if diff := cmp.Diff(tc.want.docs, got); diff != "" {
 				t.Errorf("\n%s\nLoad(): -want, +got:\n%s", tc.reason, diff)
 			}
 		})
@@ -315,15 +416,20 @@ func TestNewDocumentLoaderDefaultStdin(t *testing.T) {
 func TestDocumentLoaderErrors(t *testing.T) {
 	t.Parallel()
 
+	const bad = "testdata/documents/invalid/bad.yaml"
+
 	type args struct {
-		// setup returns the loader input, and a func run between creating the
-		// loader and calling Load.
+		input string
+
+		// setup, if set, builds the input under dir and returns it, and a
+		// func run between creating the loader and calling Load.
 		setup func(t *testing.T, dir string) (string, func())
 	}
 
 	type want struct {
-		newErr  error
-		loadErr error
+		newErr     error
+		loadErr    error
+		loadErrMsg string
 	}
 
 	cases := map[string]struct {
@@ -333,50 +439,34 @@ func TestDocumentLoaderErrors(t *testing.T) {
 	}{
 		"Missing": {
 			reason: "A missing source fails loader creation.",
-			args: args{setup: func(t *testing.T, dir string) (string, func()) {
-				t.Helper()
-				return filepath.Join(dir, "missing.yaml"), nil
-			}},
-			want: want{newErr: fs.ErrNotExist},
+			args:   args{input: "testdata/documents/missing.yaml"},
+			want:   want{newErr: fs.ErrNotExist},
 		},
 		"MissingInList": {
 			reason: "A missing source in a comma-separated list fails loader creation.",
-			args: args{setup: func(t *testing.T, dir string) (string, func()) {
-				t.Helper()
-				good := filepath.Join(dir, "good.yaml")
-				if err := os.WriteFile(good, []byte("a: 1\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				return good + "," + filepath.Join(dir, "missing.yaml"), nil
-			}},
-			want: want{newErr: fs.ErrNotExist},
+			args:   args{input: documentsDir + "/a.yaml,testdata/documents/missing.yaml"},
+			want:   want{newErr: fs.ErrNotExist},
+		},
+		"CommaInPath": {
+			reason: "NewDocumentLoader splits a path containing a comma, so the halves are missing.",
+			args:   args{input: documentsDir + "/with,comma.yaml"},
+			want:   want{newErr: fs.ErrNotExist},
 		},
 		"InvalidFile": {
-			reason: "An invalid document in one of several sources fails Load.",
-			args: args{setup: func(t *testing.T, dir string) (string, func()) {
-				t.Helper()
-				good := filepath.Join(dir, "good.yaml")
-				bad := filepath.Join(dir, "bad.yaml")
-				if err := os.WriteFile(good, []byte("a: 1\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(bad, []byte("a: 1\n--- b\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				return good + "," + bad, nil
-			}},
-			want: want{loadErr: cmpopts.AnyError},
+			reason: "An invalid document in one of several sources fails Load, naming the file and line.",
+			args:   args{input: documentsDir + "/a.yaml," + bad},
+			want: want{
+				loadErr:    cmpopts.AnyError,
+				loadErrMsg: `cannot read file: cannot parse YAML stream: invalid document separator "--- b" on line 2 of ` + bad + `: "---" may be followed only by whitespace or a comment`,
+			},
 		},
 		"InvalidFileInDir": {
-			reason: "An invalid document in a directory fails Load.",
-			args: args{setup: func(t *testing.T, dir string) (string, func()) {
-				t.Helper()
-				if err := os.WriteFile(filepath.Join(dir, "bad.yaml"), []byte("a: 1\n--- b\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				return dir, nil
-			}},
-			want: want{loadErr: cmpopts.AnyError},
+			reason: "An invalid document in a directory fails Load, naming the file and line.",
+			args:   args{input: filepath.Dir(bad)},
+			want: want{
+				loadErr:    cmpopts.AnyError,
+				loadErrMsg: `cannot read folder: cannot parse YAML stream: invalid document separator "--- b" on line 2 of ` + bad + `: "---" may be followed only by whitespace or a comment`,
+			},
 		},
 		"DirRemoved": {
 			reason: "A directory removed after the loader is created fails Load.",
@@ -415,7 +505,10 @@ func TestDocumentLoaderErrors(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			input, between := tc.args.setup(t, t.TempDir())
+			input, between := tc.args.input, func() {}
+			if tc.args.setup != nil {
+				input, between = tc.args.setup(t, t.TempDir())
+			}
 
 			l, err := NewDocumentLoader(input)
 			if diff := cmp.Diff(tc.want.newErr, err, cmpopts.EquateErrors()); diff != "" {
@@ -424,12 +517,15 @@ func TestDocumentLoaderErrors(t *testing.T) {
 			if err != nil {
 				return
 			}
-			if between != nil {
-				between()
-			}
+			between()
 			_, err = l.Load()
 			if diff := cmp.Diff(tc.want.loadErr, err, cmpopts.EquateErrors()); diff != "" {
 				t.Errorf("\n%s\nLoad(): -want error, +got error:\n%s", tc.reason, diff)
+			}
+			if err != nil && tc.want.loadErrMsg != "" {
+				if diff := cmp.Diff(tc.want.loadErrMsg, err.Error()); diff != "" {
+					t.Errorf("\n%s\nLoad(): -want message, +got message:\n%s", tc.reason, diff)
+				}
 			}
 		})
 	}

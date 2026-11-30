@@ -19,6 +19,7 @@ package load
 import (
 	"bufio"
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -175,9 +176,11 @@ func readDocuments(path string) ([]Document, error) {
 	return SplitDocuments(path, f)
 }
 
-// SplitDocuments splits a YAML stream into documents exactly as YamlStream
-// does, and records the line each one starts on. Lines are normalised as
-// YamlStream normalises them: each ends in a single newline.
+// SplitDocuments splits a YAML stream into documents as k8s.io/apimachinery's
+// YAMLReader does, and records the line each one starts on. Lines are
+// normalised as YAMLReader normalises them: each ends in a single newline.
+// No document is empty. Source names the stream in each Document and in
+// errors; it may be empty.
 func SplitDocuments(source string, r io.Reader) ([]Document, error) {
 	br := bufio.NewReader(r)
 	var (
@@ -198,12 +201,11 @@ func SplitDocuments(source string, r io.Reader) ([]Document, error) {
 		}
 		lineNo++
 
-		// The separator rules mirror k8s.io/apimachinery's YAMLReader, which
-		// YamlStream uses, so both split a stream into the same documents.
+		// The separator rules mirror k8s.io/apimachinery's YAMLReader.
 		if rest, ok := bytes.CutPrefix(line, []byte("---")); ok {
 			trimmed := strings.TrimSpace(string(rest))
 			if trimmed != "" && trimmed[0] != '#' {
-				return nil, errors.Errorf("cannot parse YAML stream: invalid document separator %q on line %d of %s: \"---\" may be followed only by whitespace or a comment", strings.TrimSpace(string(line)), lineNo, sourceName(source))
+				return nil, errors.Errorf("cannot parse YAML stream: invalid document separator %q on %s: \"---\" may be followed only by whitespace or a comment", strings.TrimSpace(string(line)), location(source, lineNo))
 			}
 			if buf.Len() != 0 {
 				emit()
@@ -223,11 +225,15 @@ func SplitDocuments(source string, r io.Reader) ([]Document, error) {
 	}
 }
 
-func sourceName(source string) string {
-	if source == StdinSource {
-		return "stdin"
+func location(source string, line int) string {
+	switch source {
+	case "":
+		return fmt.Sprintf("line %d", line)
+	case StdinSource:
+		return fmt.Sprintf("line %d of stdin", line)
+	default:
+		return fmt.Sprintf("line %d of %s", line, source)
 	}
-	return source
 }
 
 // readLine reads one line, of any length, and returns it with a single

@@ -17,6 +17,7 @@ limitations under the License.
 package load
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"io"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	"k8s.io/apimachinery/pkg/util/yaml"
 )
 
 func TestSplitDocuments(t *testing.T) {
@@ -146,9 +148,9 @@ func TestSplitDocuments(t *testing.T) {
 			if diff := cmp.Diff(tc.want.err, err, cmpopts.EquateErrors()); diff != "" {
 				t.Errorf("\n%s\nSplitDocuments(): -want error, +got error:\n%s", tc.reason, diff)
 			}
-			stream, streamErr := YamlStream(strings.NewReader(tc.args.input))
+			stream, streamErr := yamlReaderStream(strings.NewReader(tc.args.input))
 			if diff := cmp.Diff(tc.want.err, streamErr, cmpopts.EquateErrors()); diff != "" {
-				t.Errorf("\n%s\nYamlStream(): -want error, +got error:\n%s", tc.reason, diff)
+				t.Errorf("\n%s\nYAMLReader: -want error, +got error:\n%s", tc.reason, diff)
 			}
 			if err != nil || streamErr != nil {
 				return
@@ -165,19 +167,34 @@ func TestSplitDocuments(t *testing.T) {
 				t.Errorf("\n%s\nSplitDocuments(): -want, +got:\n%s", tc.reason, diff)
 			}
 
-			// The documents must be exactly those YamlStream returns.
-			raws := make([][]byte, 0, len(docs))
-			for _, d := range docs {
-				raws = append(raws, d.Raw)
-			}
-			if diff := cmp.Diff(stream, raws, cmp.Comparer(bytes.Equal)); diff != "" {
-				t.Errorf("\n%s\nSplitDocuments() and YamlStream() disagree: -YamlStream, +SplitDocuments:\n%s", tc.reason, diff)
+			// The documents must be exactly those YAMLReader returns.
+			if diff := cmp.Diff(stream, raws(docs), cmp.Comparer(bytes.Equal)); diff != "" {
+				t.Errorf("\n%s\nSplitDocuments() and YAMLReader disagree: -YAMLReader, +SplitDocuments:\n%s", tc.reason, diff)
 			}
 		})
 	}
 }
 
-func FuzzSplitDocumentsMatchesYamlStream(f *testing.F) {
+// yamlReaderStream splits r with k8s.io/apimachinery's YAMLReader, dropping
+// empty documents: the split SplitDocuments must match.
+func yamlReaderStream(r io.Reader) ([][]byte, error) {
+	stream := make([][]byte, 0)
+	yr := yaml.NewYAMLReader(bufio.NewReader(r))
+	for {
+		b, err := yr.Read()
+		if errors.Is(err, io.EOF) {
+			return stream, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if len(b) != 0 {
+			stream = append(stream, b)
+		}
+	}
+}
+
+func FuzzSplitDocumentsMatchesYAMLReader(f *testing.F) {
 	for _, s := range []string{
 		"a: 1\n---\nb: 2\n",
 		"---\n---\n",
@@ -190,19 +207,15 @@ func FuzzSplitDocumentsMatchesYamlStream(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, in string) {
 		docs, err := SplitDocuments("x", strings.NewReader(in))
-		stream, streamErr := YamlStream(strings.NewReader(in))
+		stream, streamErr := yamlReaderStream(strings.NewReader(in))
 		if (err == nil) != (streamErr == nil) {
-			t.Fatalf("errors disagree: SplitDocuments %v, YamlStream %v", err, streamErr)
+			t.Fatalf("errors disagree: SplitDocuments %v, YAMLReader %v", err, streamErr)
 		}
 		if err != nil {
 			return
 		}
-		raws := make([][]byte, 0, len(docs))
-		for _, d := range docs {
-			raws = append(raws, d.Raw)
-		}
-		if diff := cmp.Diff(stream, raws, cmp.Comparer(bytes.Equal)); diff != "" {
-			t.Errorf("SplitDocuments() and YamlStream() disagree: -YamlStream, +SplitDocuments:\n%s", diff)
+		if diff := cmp.Diff(stream, raws(docs), cmp.Comparer(bytes.Equal)); diff != "" {
+			t.Errorf("SplitDocuments() and YAMLReader disagree: -YAMLReader, +SplitDocuments:\n%s", diff)
 		}
 	})
 }
@@ -239,6 +252,14 @@ func TestSplitDocumentsErrors(t *testing.T) {
 			want: want{
 				err: cmpopts.AnyError,
 				msg: `cannot parse YAML stream: invalid document separator "--- b" on line 2 of in.yaml: "---" may be followed only by whitespace or a comment`,
+			},
+		},
+		"InvalidSeparatorUnnamed": {
+			reason: "An invalid separator error from an unnamed stream gives only the line.",
+			args:   args{source: "", r: strings.NewReader("a: 1\n--- b\n")},
+			want: want{
+				err: cmpopts.AnyError,
+				msg: `cannot parse YAML stream: invalid document separator "--- b" on line 2: "---" may be followed only by whitespace or a comment`,
 			},
 		},
 		"InvalidSeparatorOnStdin": {

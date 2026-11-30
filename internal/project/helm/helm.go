@@ -29,6 +29,7 @@ import (
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/cli"
+	"helm.sh/helm/v3/pkg/registry"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
 	"k8s.io/client-go/rest"
@@ -127,12 +128,21 @@ func NewManager(config *rest.Config, chartName, repoURL, namespace string, opts 
 		}
 	}
 
-	// Pull Client
-	p := action.NewPullWithOpts(action.WithConfig(&action.Configuration{}))
+	// Pull Client. For a classic chart repository the chart is located by
+	// repository URL and chart name; for an OCI repository (oci://) the
+	// chart ref is the full OCI reference and a registry client resolves
+	// it, with helm's usual credential resolution.
+	rc, err := registry.NewClient()
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to build helm registry client")
+	}
+	p := action.NewPullWithOpts(action.WithConfig(&action.Configuration{
+		RegistryClient: rc,
+	}))
 	p.DestDir = m.cacheDir
 	p.Devel = true
 	p.Settings = &cli.EnvSettings{}
-	p.RepoURL = repoURL
+	p.RepoURL, m.chartRef = chartLocation(chartName, repoURL)
 	m.pullClient = &puller{Pull: p}
 
 	// Get Client
@@ -148,6 +158,17 @@ func NewManager(config *rest.Config, chartName, repoURL, namespace string, opts 
 	m.installClient = ic
 
 	return m, nil
+}
+
+// chartLocation returns the pull client's repository URL and the chart ref
+// for a chart in the given repository. A classic repository locates charts
+// by repository URL and chart name; an OCI repository (oci://) wants no
+// repository URL and a chart ref that is the chart's full OCI reference.
+func chartLocation(chartName, repoURL string) (pullRepoURL, chartRef string) {
+	if registry.IsOCI(repoURL) {
+		return "", strings.TrimSuffix(repoURL, "/") + "/" + chartName
+	}
+	return repoURL, chartName
 }
 
 // GetCurrentVersion gets the current version of the chart in the cluster.

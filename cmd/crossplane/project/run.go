@@ -70,7 +70,7 @@ type RunCmd struct {
 	CacheDir       string `env:"CROSSPLANE_XPKG_CACHE"     help:"Directory for cached xpkg package contents." name:"cache-dir"`
 
 	ControlPlaneName  string        `help:"Name of the dev control plane. Defaults to project name."`
-	Provider          string        `help:"Dev control plane provider to run the project on. Defaults to the provider in the project's runtime configuration, or \"kind\"."`
+	Provider          string        `help:"Dev control plane provider to run the project on. Defaults to the provider in the project's runtime configuration, or the built-in kind provider."`
 	CrossplaneVersion string        `help:"Version of Crossplane to install."`
 	Internal          *bool         `help:"Use internal addresses in the exported kubeconfig. Enable if running crossplane project in a container. This overrides the corresponding configuration in the project file."`
 	KindConfig        string        `help:"The path to the KinD configuration which should be used to create the local development cluster. This overrides the corresponding configuration in the project file."`

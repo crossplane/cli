@@ -70,6 +70,7 @@ type RunCmd struct {
 	CacheDir       string `env:"CROSSPLANE_XPKG_CACHE"     help:"Directory for cached xpkg package contents." name:"cache-dir"`
 
 	ControlPlaneName  string        `help:"Name of the dev control plane. Defaults to project name."`
+	Provider          string        `help:"Dev control plane provider to run the project on. Defaults to the provider in the project's runtime spec, or \"kind\"."`
 	CrossplaneVersion string        `help:"Version of Crossplane to install."`
 	Internal          *bool         `help:"Use internal addresses in the exported kubeconfig. Enable if running crossplane project in a container. This overrides the corresponding configuration in the project file."`
 	KindConfig        string        `help:"The path to the KinD configuration which should be used to create the local development cluster. This overrides the corresponding configuration in the project file."`
@@ -253,6 +254,17 @@ func (c *RunCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter, cfg *con
 		devCtp controlplane.DevControlPlane
 	)
 
+	// The project selects the provider that runs its dev control plane; the
+	// flag overrides it.
+	providerName := c.proj.Spec.Runtime.Provider
+	if c.Provider != "" {
+		providerName = c.Provider
+	}
+	provider, err := controlplane.LookupProvider(providerName)
+	if err != nil {
+		return err
+	}
+
 	// Parallel build + control plane setup with async spinners.
 	err = sp.WrapAsyncWithSuccessSpinners(func(ch async.EventChannel) error {
 		eg, egCtx := errgroup.WithContext(ctx)
@@ -260,19 +272,19 @@ func (c *RunCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter, cfg *con
 		eg.Go(func() error {
 			ch.SendEvent("Setting up control plane", async.EventStatusStarted)
 			var ctpErr error
-			devCtp, ctpErr = controlplane.EnsureLocalDevControlPlane(egCtx,
-				controlplane.WithName(c.ControlPlaneName),
-				controlplane.WithCrossplaneVersion(c.CrossplaneVersion),
-				controlplane.WithRegistryDir(c.RegistryDir),
-				controlplane.WithClusterAdmin(c.ClusterAdmin),
-				controlplane.WithDefaultMRAP(c.DefaultMRAP),
-				controlplane.WithLogger(logger),
-				controlplane.WithAttachContainers(c.proj.Spec.Runtime.Kind.Network.AttachContainers),
-				controlplane.WithInternal(*c.Internal),
-				controlplane.WithKindConfig(c.kindConfig),
-				controlplane.WithStorageType(devv1alpha1.StorageType(c.proj.Spec.Runtime.Registry.Storage.Type)),
-				controlplane.WithCustomCABundle(c.caBundlePath()),
-			)
+			devCtp, ctpErr = provider.Ensure(egCtx, controlplane.EnsureOptions{
+				Name:              c.ControlPlaneName,
+				CrossplaneVersion: c.CrossplaneVersion,
+				ClusterAdmin:      c.ClusterAdmin,
+				DefaultMRAP:       c.DefaultMRAP,
+				Logger:            logger,
+				RegistryDir:       c.RegistryDir,
+				Internal:          *c.Internal,
+				KindConfig:        c.kindConfig,
+				AttachContainers:  c.proj.Spec.Runtime.Kind.Network.AttachContainers,
+				StorageType:       devv1alpha1.StorageType(c.proj.Spec.Runtime.Registry.Storage.Type),
+				CABundlePath:      c.caBundlePath(),
+			})
 			if ctpErr != nil {
 				ch.SendEvent("Setting up control plane", async.EventStatusFailure)
 				return ctpErr

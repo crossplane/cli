@@ -1,0 +1,46 @@
+/*
+Copyright 2026 The Crossplane Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+// Package controlplane exposes the dev control plane provider mechanism to
+// host CLIs embedding the project commands. A host registers its own
+// Provider at startup, before any command runs; projects select it by name
+// through spec.runtime.provider or the --provider flag.
+package controlplane
+
+import (
+	"github.com/crossplane/cli/v2/internal/project/controlplane"
+)
+
+// DevControlPlane is a running dev control plane, however provided.
+type DevControlPlane = controlplane.DevControlPlane
+
+// Provider provides dev control planes for projects.
+type Provider = controlplane.Provider
+
+// EnsureOptions carry what a Provider needs to create or find a project's
+// dev control plane.
+type EnsureOptions = controlplane.EnsureOptions
+
+// DefaultProvider is the provider used when neither the project's runtime
+// spec nor the command line selects one.
+const DefaultProvider = controlplane.DefaultProvider
+
+// RegisterProvider registers a dev control plane provider under the given
+// name, replacing any provider already registered under it. Call it at
+// startup, before any command runs.
+func RegisterProvider(name string, p Provider) {
+	controlplane.RegisterProvider(name, p)
+}

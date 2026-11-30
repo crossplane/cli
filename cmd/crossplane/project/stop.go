@@ -38,8 +38,9 @@ var stopHelp string
 
 // StopCmd tears down a local dev control plane.
 type StopCmd struct {
-	ProjectFile      string `default:"${project_file}"                                       help:"Path to project definition." short:"f"`
+	ProjectFile      string `default:"${project_file}"                                                                                                   help:"Path to project definition." short:"f"`
 	ControlPlaneName string `help:"Name of the dev control plane. Defaults to project name."`
+	Provider         string `help:"Dev control plane provider the project runs on. Defaults to the provider in the project's runtime spec, or \"kind\"."`
 	RegistryDir      string `help:"Directory for local registry images."`
 }
 
@@ -53,7 +54,8 @@ func (c *StopCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter) error {
 	ctx := context.Background()
 
 	name := c.ControlPlaneName
-	if name == "" {
+	providerName := c.Provider
+	if name == "" || providerName == "" {
 		projFilePath, err := filepath.Abs(c.ProjectFile)
 		if err != nil {
 			return err
@@ -63,19 +65,31 @@ func (c *StopCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter) error {
 
 		projFileName := filepath.Base(c.ProjectFile)
 		prj, err := projectfile.Parse(projFS, projFileName)
-		if err != nil {
+		switch {
+		case err == nil:
+			if name == "" {
+				name = "crossplane-" + prj.Name
+			}
+			if providerName == "" && prj.Spec.Runtime != nil {
+				providerName = prj.Spec.Runtime.Provider
+			}
+		case name == "":
 			return errors.New("this is not a project directory; use --control-plane-name to specify the control plane name")
 		}
-		name = "crossplane-" + prj.Name
 	}
 
-	logger.Debug("Tearing down local dev control plane", "name", name)
+	provider, err := controlplane.LookupProvider(providerName)
+	if err != nil {
+		return err
+	}
+
+	logger.Debug("Tearing down dev control plane", "name", name)
 	if err := sp.WrapWithSuccessSpinner("Tearing down control plane", func() error {
-		return controlplane.TeardownLocalDevControlPlane(ctx, name, c.RegistryDir)
+		return provider.Teardown(ctx, controlplane.EnsureOptions{Name: name, Logger: logger, RegistryDir: c.RegistryDir})
 	}); err != nil {
 		return err
 	}
 
-	fmt.Printf("Local dev control plane %q has been torn down.\n", name) //nolint:forbidigo // CLI output.
+	fmt.Printf("Dev control plane %q has been torn down.\n", name) //nolint:forbidigo // CLI output.
 	return nil
 }

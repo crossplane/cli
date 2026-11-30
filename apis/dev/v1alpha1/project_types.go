@@ -168,6 +168,10 @@ type ProjectSpec struct {
 
 // Runtime is the spec for project runtime configuration.
 type Runtime struct {
+	// Provider names the dev control plane provider that runs the project,
+	// e.g. with `crossplane project run`. Defaults to "kind", the built-in
+	// provider; other names must be registered by the CLI in use.
+	Provider string         `json:"provider,omitempty"`
 	Kind     RuntimeKind    `json:"kind,omitempty"`
 	Registry RegistryConfig `json:"registry,omitempty"`
 }

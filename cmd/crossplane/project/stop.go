@@ -39,9 +39,9 @@ var stopHelp string
 
 // StopCmd tears down a local dev control plane.
 type StopCmd struct {
-	ProjectFile      string `default:"${project_file}"                                                                                                   help:"Path to project definition." short:"f"`
+	ProjectFile      string `default:"${project_file}"                                                                                                            help:"Path to project definition." short:"f"`
 	ControlPlaneName string `help:"Name of the dev control plane. Defaults to project name."`
-	Provider         string `help:"Dev control plane provider the project runs on. Defaults to the provider in the project's runtime spec, or \"kind\"."`
+	Provider         string `help:"Dev control plane provider the project runs on. Defaults to the provider in the project's runtime configuration, or \"kind\"."`
 	RegistryDir      string `help:"Directory for local registry images."`
 }
 

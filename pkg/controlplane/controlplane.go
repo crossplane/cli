@@ -60,3 +60,11 @@ func DefaultDistribution() Distribution {
 func OverrideDistribution(d Distribution) {
 	controlplane.OverrideDistribution(d)
 }
+
+// LookupProvider returns the provider registered under the given name, or
+// the default provider for the empty name. For host CLIs that run projects
+// outside the embedded commands, e.g. test harnesses provisioning the same
+// control planes.
+func LookupProvider(name string) (Provider, error) {
+	return controlplane.LookupProvider(name)
+}

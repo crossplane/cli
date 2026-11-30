@@ -65,9 +65,22 @@ const (
 	Kind       = devv1alpha1.Kind
 )
 
+// RegisterRepositoryEnsurer registers the repository ensurer pushes call
+// before pushing, replacing any previously registered one. For host CLIs
+// whose registries require repositories to exist before the first push;
+// call it at startup, before any command runs.
+func RegisterRepositoryEnsurer(e RepositoryEnsurer) {
+	internalproject.RegisterRepositoryEnsurer(e)
+}
+
 // ImageTagMap maps image tags to the images that should be pushed to them,
 // as produced by a project build.
 type ImageTagMap = internalproject.ImageTagMap
+
+// RepositoryEnsurer makes sure the repositories a push targets exist before
+// anything is pushed to them, for registries that require repositories to
+// be created up front rather than on first push.
+type RepositoryEnsurer = internalproject.RepositoryEnsurer
 
 // ParseProject reads, validates, and defaults the project file at
 // projFilePath within projFS.

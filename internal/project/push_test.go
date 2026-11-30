@@ -17,9 +17,12 @@ limitations under the License.
 package project
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -203,5 +206,53 @@ func TestNewPusherTransport(t *testing.T) {
 				t.Errorf("\n%s\nHTTP2: want SendPingTimeout %s, got %+v", tc.reason, tc.want.sendPingTimeout, tr.HTTP2)
 			}
 		})
+	}
+}
+
+type recordingEnsurer struct {
+	mu    sync.Mutex
+	repos []string
+}
+
+func (r *recordingEnsurer) EnsureRepository(_ context.Context, repo name.Repository) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.repos = append(r.repos, repo.String())
+	return nil
+}
+
+// TestPusherPushEnsuresRepositories verifies a registered repository ensurer
+// sees every repository a push targets - the configuration's and each
+// embedded function's - before images land in them.
+func TestPusherPushEnsuresRepositories(t *testing.T) {
+	regSrv, err := registry.TLS("localhost")
+	if err != nil {
+		t.Fatalf("failed to start test registry: %v", err)
+	}
+	t.Cleanup(regSrv.Close)
+	regHost := strings.TrimPrefix(regSrv.URL, "https://")
+	repo := regHost + "/unittest/ensure-repos"
+
+	ensurer := &recordingEnsurer{}
+	RegisterRepositoryEnsurer(ensurer)
+	t.Cleanup(func() { RegisterRepositoryEnsurer(nil) })
+
+	imgMap := make(ImageTagMap)
+	imgMap[mustTag(t, repo+":"+ConfigurationTag)] = mustRandomImage(t, "amd64", "linux")
+	imgMap[mustTag(t, repo+"_fn:amd64")] = mustRandomImage(t, "amd64", "linux")
+
+	proj := &devv1alpha1.Project{}
+	proj.Spec.Repository = repo
+
+	pusher := NewPusher(PushWithTransport(regSrv.Client().Transport))
+	if _, err := pusher.Push(t.Context(), proj, imgMap); err != nil {
+		t.Fatalf("Push() failed: %v", err)
+	}
+
+	want := []string{repo, repo + "_fn"}
+	got := append([]string(nil), ensurer.repos...)
+	sort.Strings(got)
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("ensured repositories: -want, +got:\n%s", diff)
 	}
 }

@@ -116,6 +116,12 @@ func (p *realPusher) Push(ctx context.Context, project *devv1alpha1.Project, img
 		return imgTag, err
 	}
 
+	// A registered repository ensurer creates repositories on registries
+	// that require them to exist before the first push.
+	if err := ensureRepository(ctx, imgTag.Repository); err != nil {
+		return imgTag, errors.Wrapf(err, "failed to ensure repository %q exists", imgTag.Repository)
+	}
+
 	// Push all the function packages in parallel.
 	eg, egCtx := errgroup.WithContext(ctx)
 	sem := make(chan struct{}, p.maxConcurrency)
@@ -128,6 +134,11 @@ func (p *realPusher) Push(ctx context.Context, project *devv1alpha1.Project, img
 
 			stage := fmt.Sprintf("Pushing function package %s", repo)
 			os.eventChan.SendEvent(stage, async.EventStatusStarted)
+
+			if err := ensureRepository(egCtx, repo); err != nil {
+				os.eventChan.SendEvent(stage, async.EventStatusFailure)
+				return errors.Wrapf(err, "failed to ensure repository %q exists", repo)
+			}
 
 			tag := repo.Tag(os.tag)
 			if err := p.pushIndex(egCtx, tag, images...); err != nil {

@@ -30,7 +30,7 @@ import (
 // StdinSource is the Source of a Document read from stdin.
 const StdinSource = "-"
 
-// A Document is one YAML document as it appears in its source.
+// A Document is one YAML document read from a source.
 type Document struct {
 	// Source is the file the document was read from, or StdinSource.
 	Source string
@@ -38,7 +38,9 @@ type Document struct {
 	// StartLine is the 1-based line in Source where Raw starts.
 	StartLine int
 
-	// Raw is the document's bytes, comments included.
+	// Raw is the document's bytes, comments included. Line endings are
+	// normalised to a single "\n", so lines in Raw map 1:1 to lines in Source
+	// starting at StartLine.
 	Raw []byte
 }
 
@@ -67,6 +69,13 @@ func WithStdin(r io.Reader) DocumentLoaderOption {
 // as Load splits them, but are not decoded, so empty documents and documents
 // that are not Kubernetes objects are returned too.
 func NewDocumentLoader(input string, opts ...DocumentLoaderOption) (DocumentLoader, error) {
+	return NewExactDocumentLoader(strings.Split(input, ","), opts...)
+}
+
+// NewExactDocumentLoader is NewDocumentLoader, except each source is exactly
+// one path or "-": commas are part of the path, not separators. A repeated "-"
+// is read once.
+func NewExactDocumentLoader(sources []string, opts ...DocumentLoaderOption) (DocumentLoader, error) {
 	o := &documentLoaderOptions{stdin: os.Stdin}
 	for _, fn := range opts {
 		fn(o)
@@ -75,9 +84,15 @@ func NewDocumentLoader(input string, opts ...DocumentLoaderOption) (DocumentLoad
 		o.stdin = os.Stdin
 	}
 
-	sources := strings.Split(input, ",")
 	loaders := make([]*documentLoader, 0, len(sources))
+	stdinUsed := false
 	for _, source := range sources {
+		if source == StdinSource {
+			if stdinUsed {
+				continue
+			}
+			stdinUsed = true
+		}
 		l, err := newDocumentLoader(source, o.stdin)
 		if err != nil {
 			if len(sources) == 1 {

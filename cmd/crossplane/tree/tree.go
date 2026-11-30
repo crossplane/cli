@@ -162,8 +162,8 @@ func (c *TreeFlags) getTarget(ctx context.Context, logger logging.Logger) (*targ
 	if nameDisplay == "" {
 		nameDisplay = "<all>"
 	}
-	if err := resourceList.Error; err != nil {
-		return nil, errors.Wrapf(err, errFmtGetResource, mapping.GroupVersionKind.Kind, nameDisplay, rootRef.Namespace)
+	if resourceList.Error != nil {
+		return nil, errors.Wrapf(resourceList.Error, errFmtGetResource, mapping.GroupVersionKind.Kind, nameDisplay, rootRef.Namespace)
 	}
 
 	t := &target{client: client, mapping: mapping, rmapper: rmapper, printer: p, list: resourceList, asList: asList}

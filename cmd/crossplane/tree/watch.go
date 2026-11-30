@@ -108,7 +108,7 @@ func renderTreeToString(p printer.Printer, tree *resource.Resource) (string, err
 }
 
 // watchResourceTree watches the resource tree until it's deleted.
-func (c *TraceCmd) watchResourceTree(ctx context.Context, k *kong.Context, logger logging.Logger, kClient client.Client, root *resource.Resource, mapping *meta.RESTMapping, rmapper meta.RESTMapper, p printer.Printer) error {
+func (c *TreeFlags) watchResourceTree(ctx context.Context, k *kong.Context, logger logging.Logger, kClient client.Client, root *resource.Resource, mapping *meta.RESTMapping, rmapper meta.RESTMapper, p printer.Printer) error {
 	// Create a watch for the specific resource
 	opts := &client.ListOptions{
 		Namespace:     root.Unstructured.GetNamespace(),
@@ -145,7 +145,7 @@ func (c *TraceCmd) watchResourceTree(ctx context.Context, k *kong.Context, logge
 }
 
 // watchProducer runs the watch loop and sends updates to Bubble Tea.
-func (c *TraceCmd) watchProducer(ctx context.Context, logger logging.Logger, kClient client.Client, root *resource.Resource, mapping *meta.RESTMapping, rmapper meta.RESTMapper, p printer.Printer, prog *tea.Program, w watch.Interface) {
+func (c *TreeFlags) watchProducer(ctx context.Context, logger logging.Logger, kClient client.Client, root *resource.Resource, mapping *meta.RESTMapping, rmapper meta.RESTMapper, p printer.Printer, prog *tea.Program, w watch.Interface) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 
@@ -213,7 +213,7 @@ func (c *TraceCmd) watchProducer(ctx context.Context, logger logging.Logger, kCl
 
 // renderCurrentTree re-fetches the resource tree and renders it, returning an
 // empty string once the resource is deleted.
-func (c *TraceCmd) renderCurrentTree(ctx context.Context, logger logging.Logger, kClient client.Client, root *resource.Resource, mapping *meta.RESTMapping, rmapper meta.RESTMapper, p printer.Printer) (string, error) {
+func (c *TreeFlags) renderCurrentTree(ctx context.Context, logger logging.Logger, kClient client.Client, root *resource.Resource, mapping *meta.RESTMapping, rmapper meta.RESTMapper, p printer.Printer) (string, error) {
 	current := resource.GetResource(ctx, kClient, &v1.ObjectReference{
 		Kind:       root.Unstructured.GetKind(),
 		APIVersion: root.Unstructured.GetAPIVersion(),
@@ -258,7 +258,7 @@ func (c *TraceCmd) renderCurrentTree(ctx context.Context, logger logging.Logger,
 }
 
 // handleProducerError handles errors from the watch producer.
-func (c *TraceCmd) handleProducerError(prog *tea.Program, err error) {
+func (c *TreeFlags) handleProducerError(prog *tea.Program, err error) {
 	if apierrors.IsNotFound(err) {
 		prog.Send(treeQuitMsg{})
 		return

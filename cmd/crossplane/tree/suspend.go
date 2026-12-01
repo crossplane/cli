@@ -35,7 +35,7 @@ var helpSuspendDetail string
 
 // SuspendCmd pauses reconciliation of a Crossplane resource.
 type SuspendCmd struct {
-	TreeFlags
+	Flags
 
 	Cascade bool `help:"Recursively apply to the resource tree." name:"cascade"`
 }

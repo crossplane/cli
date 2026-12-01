@@ -36,7 +36,7 @@ var helpResumeDetail string
 
 // ResumeCmd resumes reconciliation of a suspended Crossplane resource.
 type ResumeCmd struct {
-	TreeFlags
+	Flags
 
 	Cascade bool `help:"Recursively apply to the resource tree." name:"cascade"`
 }

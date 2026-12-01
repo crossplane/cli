@@ -43,10 +43,10 @@ import (
 	"github.com/crossplane/cli/v2/pkg/resource/xrm"
 )
 
-// TreeFlags holds the flags and helpers shared by the commands that operate on
+// Flags holds the flags and helpers shared by the commands that operate on
 // a Crossplane resource and its tree of children. Commands embed it and
 // implement their own Run.
-type TreeFlags struct {
+type Flags struct {
 	Resource string `arg:"" help:"Kind of the Crossplane resource, accepts the 'TYPE[.VERSION][.GROUP][/NAME]' format." predictor:"k8s_resource"`
 	Name     string `arg:"" help:"Name of the Crossplane resource, if not passed as part of the resource."              optional:""              predictor:"k8s_resource_name"`
 
@@ -96,7 +96,7 @@ type target struct {
 
 // getTarget resolves the requested resource and fetches it, or every resource
 // of its kind if no name was supplied. It does not build the resource trees.
-func (c *TreeFlags) getTarget(ctx context.Context, logger logging.Logger) (*target, error) {
+func (c *Flags) getTarget(ctx context.Context, logger logging.Logger) (*target, error) {
 	p, err := printer.New(c.Output)
 	if err != nil {
 		return nil, errors.Wrap(err, errInitPrinter)
@@ -176,7 +176,7 @@ func (c *TreeFlags) getTarget(ctx context.Context, logger logging.Logger) (*targ
 
 // print prints the target's resources, or watches the resource tree if watch
 // mode was requested for a single resource.
-func (c *TreeFlags) print(ctx context.Context, k *kong.Context, logger logging.Logger, t *target) error {
+func (c *Flags) print(ctx context.Context, k *kong.Context, logger logging.Logger, t *target) error {
 	if c.Watch && t.requested != nil {
 		return c.watchResourceTree(ctx, k, logger, t.client, t.requested, t.mapping, t.rmapper, t.printer)
 	}
@@ -184,7 +184,7 @@ func (c *TreeFlags) print(ctx context.Context, k *kong.Context, logger logging.L
 	return printResources(k.Stdout, t.printer, t.list, t.asList, c.Watch)
 }
 
-func (c *TreeFlags) setupKubeClient(logger logging.Logger) (clientcmd.ClientConfig, client.WithWatch, meta.RESTMapper, error) {
+func (c *Flags) setupKubeClient(logger logging.Logger) (clientcmd.ClientConfig, client.WithWatch, meta.RESTMapper, error) {
 	clientconfig := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
 		clientcmd.NewDefaultClientConfigLoadingRules(),
 		&clientcmd.ConfigOverrides{CurrentContext: c.Context},
@@ -234,7 +234,7 @@ func (c *TreeFlags) setupKubeClient(logger logging.Logger) (clientcmd.ClientConf
 	return clientconfig, cl, rmapper, nil
 }
 
-func (c *TreeFlags) getResourceAndName() (string, string, error) {
+func (c *Flags) getResourceAndName() (string, string, error) {
 	// If no resource was provided, error out (should never happen as it's
 	// required by Kong)
 	if c.Resource == "" {
@@ -266,7 +266,7 @@ func (c *TreeFlags) getResourceAndName() (string, string, error) {
 
 // buildResourceTrees builds the resource tree of each resource in the list in
 // place. It does not attach related operations.
-func (c *TreeFlags) buildResourceTrees(ctx context.Context, resourceList *resource.ResourceList, mapping *meta.RESTMapping, client client.Client, logger logging.Logger) error {
+func (c *Flags) buildResourceTrees(ctx context.Context, resourceList *resource.ResourceList, mapping *meta.RESTMapping, client client.Client, logger logging.Logger) error {
 	for i := range resourceList.Items {
 		root := resourceList.Items[i]
 		itemKind, itemName, itemNamespace := root.Unstructured.GetKind(), root.Unstructured.GetName(), root.Unstructured.GetNamespace()
@@ -287,7 +287,7 @@ func (c *TreeFlags) buildResourceTrees(ctx context.Context, resourceList *resour
 // getResourceTrees builds the resource tree of each resource in the list in
 // place, re-rooting each tree at its topmost ancestor and attaching the
 // related operations, if requested.
-func (c *TreeFlags) getResourceTrees(ctx context.Context, resourceList *resource.ResourceList, mapping *meta.RESTMapping, client client.Client, rmapper meta.RESTMapper, logger logging.Logger) error {
+func (c *Flags) getResourceTrees(ctx context.Context, resourceList *resource.ResourceList, mapping *meta.RESTMapping, client client.Client, rmapper meta.RESTMapper, logger logging.Logger) error {
 	if err := c.buildResourceTrees(ctx, resourceList, mapping, client, logger); err != nil {
 		return err
 	}
@@ -317,7 +317,7 @@ func (c *TreeFlags) getResourceTrees(ctx context.Context, resourceList *resource
 
 // enrichOperations attaches the operations related to each resource in the
 // given trees, per the --show-operations flag.
-func (c *TreeFlags) enrichOperations(ctx context.Context, client client.Client, roots ...*resource.Resource) error {
+func (c *Flags) enrichOperations(ctx context.Context, client client.Client, roots ...*resource.Resource) error {
 	mode := ops.Mode(c.ShowOperations)
 	if mode == ops.ModeNone {
 		return nil
@@ -326,7 +326,7 @@ func (c *TreeFlags) enrichOperations(ctx context.Context, client client.Client, 
 	return ops.NewEnricher(client, mode).Enrich(ctx, roots...)
 }
 
-func (c *TreeFlags) getResourceTree(ctx context.Context, root *resource.Resource, mapping *meta.RESTMapping, client client.Client, logger logging.Logger) (*resource.Resource, error) {
+func (c *Flags) getResourceTree(ctx context.Context, root *resource.Resource, mapping *meta.RESTMapping, client client.Client, logger logging.Logger) (*resource.Resource, error) {
 	var treeClient resource.TreeClient
 	var err error
 	switch {

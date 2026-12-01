@@ -52,7 +52,7 @@ const (
 
 // TraceCmd builds the trace tree for a Crossplane resource.
 type TraceCmd struct {
-	TreeFlags
+	Flags
 }
 
 // Help returns help message for the trace command.

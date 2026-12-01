@@ -37,7 +37,7 @@ var helpReconcileDetail string
 
 // ReconcileCmd triggers an immediate reconciliation of a Crossplane resource.
 type ReconcileCmd struct {
-	TreeFlags
+	Flags
 
 	Cascade bool `help:"Recursively apply to the resource tree." name:"cascade"`
 }

@@ -743,14 +743,9 @@ func collectResources(toFS afero.Fs, projFS afero.Fs, root string, gvks []string
 			return nil
 		}
 
-		var u metav1.TypeMeta
-		bs, err := afero.ReadFile(projFS, path)
+		u, bs, err := filesystem.ReadTypeMeta(projFS, path)
 		if err != nil {
-			return errors.Wrapf(err, "failed to read file %q", path)
-		}
-		err = yaml.Unmarshal(bs, &u)
-		if err != nil {
-			return errors.Wrapf(err, "failed to parse file %q", path)
+			return err
 		}
 
 		if !slices.Contains(gvks, u.GroupVersionKind().String()) {

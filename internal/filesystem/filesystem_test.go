@@ -22,11 +22,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/spf13/afero"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 )
@@ -827,6 +829,51 @@ func TestIsYAML(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if got := IsYAML(name); got != want {
 				t.Errorf("IsYAML(%q) = %t, want %t", name, got, want)
+			}
+		})
+	}
+}
+
+func TestReadTypeMeta(t *testing.T) {
+	fs := afero.NewMemMapFs()
+	_ = afero.WriteFile(fs, "ok.yaml", []byte("apiVersion: example.org/v1\nkind: Thing\nmetadata:\n  name: a\n"), 0o644)
+	_ = afero.WriteFile(fs, "empty.yaml", nil, 0o644)
+	_ = afero.WriteFile(fs, "broken.yaml", []byte("not: valid: yaml: ["), 0o644)
+
+	cases := map[string]struct {
+		path    string
+		want    metav1.TypeMeta
+		wantErr string
+	}{
+		"Valid":   {path: "ok.yaml", want: metav1.TypeMeta{APIVersion: "example.org/v1", Kind: "Thing"}},
+		"Empty":   {path: "empty.yaml"},
+		"Broken":  {path: "broken.yaml", wantErr: `failed to parse file "broken.yaml"`},
+		"Missing": {path: "nope.yaml", wantErr: `failed to read file "nope.yaml"`},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got, data, err := ReadTypeMeta(fs, tc.path)
+
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("ReadTypeMeta(%q): want an error containing %q, got %v", tc.path, tc.wantErr, err)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("ReadTypeMeta(%q): %v", tc.path, err)
+			}
+
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("ReadTypeMeta(%q): -want, +got:\n%s", tc.path, diff)
+			}
+
+			want, _ := afero.ReadFile(fs, tc.path)
+			if !bytes.Equal(data, want) {
+				t.Errorf("ReadTypeMeta(%q): data = %q, want the content of the file", tc.path, data)
 			}
 		})
 	}

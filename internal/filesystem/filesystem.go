@@ -29,6 +29,8 @@ import (
 	"time"
 
 	"github.com/spf13/afero"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/yaml"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 )
@@ -93,6 +95,23 @@ func IsYAML(name string) bool {
 	ext := filepath.Ext(name)
 
 	return ext == ".yaml" || ext == ".yml"
+}
+
+// ReadTypeMeta reads the file at path and returns its apiVersion and kind, with
+// the content of the file. It is an error if the file cannot be read or is not
+// YAML.
+func ReadTypeMeta(fs afero.Fs, path string) (metav1.TypeMeta, []byte, error) {
+	data, err := afero.ReadFile(fs, path)
+	if err != nil {
+		return metav1.TypeMeta{}, nil, errors.Wrapf(err, "failed to read file %q", path)
+	}
+
+	var tm metav1.TypeMeta
+	if err := yaml.Unmarshal(data, &tm); err != nil {
+		return metav1.TypeMeta{}, nil, errors.Wrapf(err, "failed to parse file %q", path)
+	}
+
+	return tm, data, nil
 }
 
 // Walk is a replacement for afero.Walk that ensures paths are normalized for

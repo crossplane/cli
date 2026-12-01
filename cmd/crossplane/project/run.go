@@ -89,6 +89,7 @@ type RunCmd struct {
 	initResources  []runtime.RawExtension
 	extraResources []runtime.RawExtension
 	kindConfig     *v1alpha4.Cluster
+	xpHelmValues   map[string]any
 }
 
 // caBundlePath resolves the CA bundle to trust: the flag, or the project's
@@ -170,6 +171,12 @@ func (c *RunCmd) AfterApply() error {
 		}
 
 		c.kindConfig = kindCfg
+	}
+
+	if v := c.proj.Spec.Runtime.Crossplane.ExtraHelmValues; len(v) > 0 {
+		if err := yaml.Unmarshal(v, &c.xpHelmValues); err != nil {
+			return errors.Wrap(err, "failed to parse crossplane extraHelmValues")
+		}
 	}
 
 	return nil
@@ -292,6 +299,8 @@ func (c *RunCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter, cfg *con
 				DefaultMRAP:       c.DefaultMRAP,
 				Logger:            logger,
 				Project:           c.proj,
+				ExtraHelmValues:   c.xpHelmValues,
+				ExtraFlags:        c.proj.Spec.Runtime.Crossplane.ExtraFlags,
 			}, po)
 			if ctpErr != nil {
 				ch.SendEvent("Setting up control plane", async.EventStatusFailure)

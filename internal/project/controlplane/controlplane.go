@@ -229,6 +229,8 @@ type config struct {
 	storageType       v1alpha1.StorageType
 	caBundlePath      string
 	caBundle          []byte
+	extraHelmValues   map[string]any
+	extraFlags        []string
 }
 
 // WithName sets the name of the local dev control plane.
@@ -313,6 +315,21 @@ func WithStorageType(storageType v1alpha1.StorageType) Option {
 func WithCustomCABundle(path string) Option {
 	return func(c *config) {
 		c.caBundlePath = path
+	}
+}
+
+// WithExtraHelmValues sets additional Helm values for the Crossplane
+// installation, which are deep-merged over the default values.
+func WithExtraHelmValues(v map[string]any) Option {
+	return func(c *config) {
+		c.extraHelmValues = v
+	}
+}
+
+// WithExtraFlags sets additional flags to pass to Crossplane.
+func WithExtraFlags(f []string) Option {
+	return func(c *config) {
+		c.extraFlags = f
 	}
 }
 
@@ -429,7 +446,7 @@ func EnsureLocalDevControlPlane(ctx context.Context, opts ...Option) (DevControl
 	}
 
 	cfg.log.Debug("Ensuring Crossplane is installed")
-	if err := ensureCrossplane(ctx, restConfig, cl, cfg.crossplaneVersion, ca.Name, cfg.clusterAdmin, cfg.defaultMRAP); err != nil {
+	if err := ensureCrossplane(restConfig, *cfg, ca.Name); err != nil {
 		return nil, err
 	}
 
@@ -656,7 +673,7 @@ func mountCustomCABundle(cfg *v1alpha4.Cluster, path string) {
 	}
 }
 
-func ensureCrossplane(ctx context.Context, restConfig *rest.Config, cl client.Client, version, caConfigMap string, clusterAdmin, defaultMRAP bool) error {
+func ensureCrossplane(restConfig *rest.Config, cfg config, caConfigMap string) error {
 	dist := currentDistribution()
 
 	mgrOpts := []helm.ManagerOption{helm.Wait()}
@@ -675,12 +692,25 @@ func ensureCrossplane(ctx context.Context, restConfig *rest.Config, cl client.Cl
 
 	// If the distribution is already installed, check the version.
 	if v, err := mgr.GetCurrentVersion(); err == nil {
-		if version != "" && v != version {
-			return errors.Errorf("existing cluster has wrong crossplane version installed: got %s, want %s", v, version)
+		if cfg.crossplaneVersion != "" && v != cfg.crossplaneVersion {
+			return errors.Errorf("existing cluster has wrong crossplane version installed: got %s, want %s", v, cfg.crossplaneVersion)
 		}
 		return nil
 	}
 
+	values, err := crossplaneHelmValues(dist, caConfigMap, cfg)
+	if err != nil {
+		return err
+	}
+
+	if err = mgr.Install(cfg.crossplaneVersion, values); err != nil {
+		return errors.Wrap(err, "failed to install crossplane")
+	}
+
+	return nil
+}
+
+func crossplaneHelmValues(dist Distribution, caConfigMap string, cfg config) (map[string]any, error) {
 	// The provider's values are merged over the distribution's, so the
 	// provider's flags keep working regardless of the distribution. The
 	// distribution owns its own args, including the defaults.
@@ -693,9 +723,10 @@ func ensureCrossplane(ctx context.Context, restConfig *rest.Config, cl client.Cl
 		"key":  certs.SecretKeyCACert,
 	}
 	values["rbac"] = map[string]any{
-		"clusterAdmin": clusterAdmin,
+		"clusterAdmin": cfg.clusterAdmin,
 	}
-	if !defaultMRAP {
+
+	if !cfg.defaultMRAP {
 		// The chart defaults provider.defaultActivations to ["*"], which makes
 		// Crossplane create a wildcard ManagedResourceActivationPolicy. An
 		// explicit null removes the chart default during value coalescing, so
@@ -704,17 +735,38 @@ func ensureCrossplane(ctx context.Context, restConfig *rest.Config, cl client.Cl
 			"defaultActivations": nil,
 		}
 	}
-	if err = mgr.Install(version, values); err != nil {
-		return errors.Wrapf(err, "failed to install %s", dist.Chart)
-	}
 
-	if dist.PostInstall != nil {
-		if err := dist.PostInstall(ctx, cl); err != nil {
-			return errors.Wrapf(err, "failed to complete the %s distribution's post-install setup", dist.Chart)
+	mergeValues(values, cfg.extraHelmValues)
+
+	if len(cfg.extraFlags) > 0 {
+		var args []any
+		switch a := values["args"].(type) {
+		case nil:
+		case []any:
+			args = slices.Clone(a)
+		default:
+			return nil, errors.Errorf("helm value args must be a list, got %T", a)
 		}
+		for _, f := range cfg.extraFlags {
+			args = append(args, f)
+		}
+		values["args"] = args
 	}
 
-	return nil
+	return values, nil
+}
+
+// mergeValues deep-merges src into dst, with src taking precedence.
+func mergeValues(dst, src map[string]any) {
+	for k, sv := range src {
+		sm, sok := sv.(map[string]any)
+		dm, dok := dst[k].(map[string]any)
+		if sok && dok {
+			mergeValues(dm, sm)
+			continue
+		}
+		dst[k] = sv
+	}
 }
 
 func ensureLocalRegistry(ctx context.Context, cl client.Client, storage docker.Storage, regName string, certSecret *corev1.Secret) (string, error) {

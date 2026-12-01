@@ -68,6 +68,11 @@ type EnsureOptions struct {
 	// one; stop without a project directory leaves it nil. Providers read
 	// their own configuration from it, e.g. from its spec.extensions.
 	Project *v1alpha1.Project
+	// ExtraHelmValues are additional Helm values for the Crossplane
+	// installation, which are deep-merged over the default values.
+	ExtraHelmValues map[string]any
+	// ExtraFlags are additional flags to pass to Crossplane.
+	ExtraFlags []string
 }
 
 // KindOptions are the kind provider's provider-specific options, mirroring
@@ -180,6 +185,8 @@ func (*KindProvider) Ensure(ctx context.Context, o EnsureOptions, po any) (DevCo
 		WithKindConfig(ko.KindConfig),
 		WithStorageType(ko.StorageType),
 		WithCustomCABundle(ko.CABundlePath),
+		WithExtraHelmValues(o.ExtraHelmValues),
+		WithExtraFlags(o.ExtraFlags),
 	)
 }
 

@@ -17,6 +17,8 @@ limitations under the License.
 package v1alpha1
 
 import (
+	"encoding/json"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
@@ -168,12 +170,27 @@ type ProjectSpec struct {
 
 // Runtime is the spec for project runtime configuration.
 type Runtime struct {
+	Crossplane RuntimeCrossplane `json:"crossplane,omitempty"`
+
 	// Provider names the dev control plane provider that runs the project,
 	// e.g. with `crossplane project run`. Defaults to "kind", the built-in
 	// provider; other names must be registered by the CLI in use.
 	Provider string         `json:"provider,omitempty"`
 	Kind     RuntimeKind    `json:"kind,omitempty"`
 	Registry RegistryConfig `json:"registry,omitempty"`
+}
+
+// RuntimeCrossplane configures Crossplane installation in project runtime
+// clusters.
+type RuntimeCrossplane struct {
+	// ExtraHelmValues provides additional helm values, which will be merged
+	// into the default helm values. These values can override the default
+	// values provided by the CLI.
+	ExtraHelmValues json.RawMessage `json:"extraHelmValues,omitempty"`
+	// ExtraFlags provides additional Crossplane flags, which will be added to
+	// the default flags provided by the CLI. Default flags cannot be removed
+	// via this mechanism; use the args value in extraHelmValues for that.
+	ExtraFlags []string `json:"extraFlags,omitempty"`
 }
 
 // RuntimeKind is the runtime configuration options for KinD.

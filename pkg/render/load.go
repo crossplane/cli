@@ -36,6 +36,8 @@ import (
 	apiextensionsv1 "github.com/crossplane/crossplane/apis/v2/apiextensions/v1"
 	pkgv1 "github.com/crossplane/crossplane/apis/v2/pkg/v1"
 	pkgv1beta1 "github.com/crossplane/crossplane/apis/v2/pkg/v1beta1"
+
+	"github.com/crossplane/cli/v2/internal/filesystem"
 )
 
 // LoadCompositeResource from a YAML manifest.
@@ -263,8 +265,7 @@ func getYAMLFiles(fs afero.Fs, dir string) (files []string, err error) {
 			continue
 		}
 
-		switch filepath.Ext(entry.Name()) {
-		case ".yaml", ".yml":
+		if filesystem.IsYAML(entry.Name()) {
 			files = append(files, filepath.Join(dir, entry.Name()))
 		}
 	}

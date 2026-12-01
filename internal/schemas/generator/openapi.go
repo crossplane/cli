@@ -19,7 +19,6 @@ package generator
 import (
 	"encoding/json"
 	"io/fs"
-	"path/filepath"
 	"strings"
 
 	"github.com/spf13/afero"
@@ -34,6 +33,7 @@ import (
 	xpv1 "github.com/crossplane/crossplane/apis/v2/apiextensions/v1"
 
 	"github.com/crossplane/cli/v2/internal/crd"
+	"github.com/crossplane/cli/v2/internal/filesystem"
 )
 
 // The helpers in this file collect the OpenAPI documents the generators work
@@ -66,8 +66,7 @@ func collectCRDOpenAPIs(fromFS afero.Fs) ([]crdOpenAPI, error) { //nolint:gocogn
 			return nil
 		}
 		// Ignore files without yaml extensions.
-		ext := filepath.Ext(path)
-		if ext != ".yaml" && ext != ".yml" {
+		if !filesystem.IsYAML(path) {
 			return nil
 		}
 

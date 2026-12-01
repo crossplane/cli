@@ -87,6 +87,14 @@ func NormalizeTar(in []byte) ([]byte, error) {
 	return buf.Bytes(), errors.Wrap(tw.Close(), "failed to close tar archive")
 }
 
+// IsYAML returns whether the name of a file, or its path, has a YAML extension:
+// .yaml or .yml.
+func IsYAML(name string) bool {
+	ext := filepath.Ext(name)
+
+	return ext == ".yaml" || ext == ".yml"
+}
+
 // Walk is a replacement for afero.Walk that ensures paths are normalized for
 // in-memory filesystem compatibility on Windows. This reimplementation uses
 // path.Join instead of filepath.Join to always use forward slashes.

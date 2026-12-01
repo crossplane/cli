@@ -808,3 +808,26 @@ func TestNormalizeTar(t *testing.T) {
 		t.Errorf("NormalizeTar(): entries -want, +got:\n%s", diff)
 	}
 }
+
+func TestIsYAML(t *testing.T) {
+	cases := map[string]bool{
+		"a.yaml":        true,
+		"a.yml":         true,
+		"dir/a.yaml":    true,
+		"a.json":        false,
+		"a":             false,
+		"yaml":          false,
+		".yaml":         true,
+		"a.yaml.bak":    false,
+		"a.YAML":        false,
+		"dir.yaml/file": false,
+	}
+
+	for name, want := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := IsYAML(name); got != want {
+				t.Errorf("IsYAML(%q) = %t, want %t", name, got, want)
+			}
+		})
+	}
+}

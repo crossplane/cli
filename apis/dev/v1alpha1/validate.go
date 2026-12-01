@@ -116,6 +116,10 @@ func (r *Runtime) Validate() []error {
 		errs = append(errs, errors.New("runtime kind config path must be relative"))
 	}
 
+	if filepath.IsAbs(r.Kind.CABundlePath) {
+		errs = append(errs, errors.New("runtime kind CA bundle path must be relative"))
+	}
+
 	if len(r.Registry.Storage.Type) > 0 && !slices.Contains(SupportedStorageTypes(), r.Registry.Storage.Type) {
 		errs = append(errs, errors.Errorf("%q is not a supported storage type; set it to one of %v", r.Registry.Storage.Type, SupportedStorageTypes()))
 	}

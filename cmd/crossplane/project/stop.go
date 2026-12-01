@@ -86,9 +86,15 @@ func (c *StopCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter) error {
 		return err
 	}
 
+	// Only the built-in kind provider understands kind options.
+	var po any
+	if _, ok := provider.(*controlplane.KindProvider); ok {
+		po = controlplane.KindOptions{RegistryDir: c.RegistryDir}
+	}
+
 	logger.Debug("Tearing down dev control plane", "name", name)
 	if err := sp.WrapWithSuccessSpinner("Tearing down control plane", func() error {
-		return provider.Teardown(ctx, controlplane.EnsureOptions{Name: name, Logger: logger, RegistryDir: c.RegistryDir, Project: proj})
+		return provider.Teardown(ctx, controlplane.EnsureOptions{Name: name, Logger: logger, Project: proj}, po)
 	}); err != nil {
 		return err
 	}

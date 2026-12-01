@@ -37,12 +37,15 @@ type Provider interface {
 	// Ensure creates the project's dev control plane, or reuses a matching
 	// one that already exists. How built packages reach the control plane is
 	// the provider's concern too, through the returned DevControlPlane's
-	// Sideload.
-	Ensure(ctx context.Context, o EnsureOptions) (DevControlPlane, error)
+	// Sideload. po carries provider-specific options; callers construct the
+	// type for the provider they use, and a provider returns an error for a
+	// type it doesn't know. nil means the provider's defaults.
+	Ensure(ctx context.Context, o EnsureOptions, po any) (DevControlPlane, error)
 	// Teardown deletes the named dev control plane and any resources it
-	// uses. It is a no-op when the control plane doesn't exist, so commands
-	// can stop without first checking.
-	Teardown(ctx context.Context, o EnsureOptions) error
+	// uses, with the same provider-specific options contract as Ensure. It
+	// is a no-op when the control plane doesn't exist, so commands can stop
+	// without first checking.
+	Teardown(ctx context.Context, o EnsureOptions, po any) error
 }
 
 // EnsureOptions carry what a Provider needs to create or find a project's
@@ -65,9 +68,11 @@ type EnsureOptions struct {
 	// one; stop without a project directory leaves it nil. Providers read
 	// their own configuration from it, e.g. from its spec.extensions.
 	Project *v1alpha1.Project
+}
 
-	// Kind-provider options.
-
+// KindOptions are the kind provider's provider-specific options, mirroring
+// its command line flags and the project's runtime spec.
+type KindOptions struct {
 	// RegistryDir is the directory backing the local package registry.
 	RegistryDir string
 	// Internal exports internal addresses in the kubeconfig, for running in
@@ -84,6 +89,24 @@ type EnsureOptions struct {
 	// addition to its defaults, e.g. the certificate of a TLS-intercepting
 	// proxy.
 	CABundlePath string
+}
+
+// kindOptions returns the KindOptions in po: the options themselves, the
+// provider's defaults for nil, and an error for any other type.
+func kindOptions(po any) (KindOptions, error) {
+	switch o := po.(type) {
+	case nil:
+		return KindOptions{}, nil
+	case KindOptions:
+		return o, nil
+	case *KindOptions:
+		if o == nil {
+			return KindOptions{}, nil
+		}
+		return *o, nil
+	default:
+		return KindOptions{}, fmt.Errorf("the kind provider takes options of type KindOptions, got %T", po)
+	}
 }
 
 // DefaultProvider is the provider used when neither the project's runtime
@@ -139,23 +162,33 @@ func LookupProvider(name string) (Provider, error) {
 type KindProvider struct{}
 
 // Ensure creates the kind cluster or reuses an existing one.
-func (*KindProvider) Ensure(ctx context.Context, o EnsureOptions) (DevControlPlane, error) {
+func (*KindProvider) Ensure(ctx context.Context, o EnsureOptions, po any) (DevControlPlane, error) {
+	ko, err := kindOptions(po)
+	if err != nil {
+		return nil, err
+	}
+
 	return EnsureLocalDevControlPlane(ctx,
 		WithName(o.Name),
 		WithCrossplaneVersion(o.CrossplaneVersion),
-		WithRegistryDir(o.RegistryDir),
+		WithRegistryDir(ko.RegistryDir),
 		WithClusterAdmin(o.ClusterAdmin),
 		WithDefaultMRAP(o.DefaultMRAP),
 		WithLogger(o.Logger),
-		WithAttachContainers(o.AttachContainers),
-		WithInternal(o.Internal),
-		WithKindConfig(o.KindConfig),
-		WithStorageType(o.StorageType),
-		WithCustomCABundle(o.CABundlePath),
+		WithAttachContainers(ko.AttachContainers),
+		WithInternal(ko.Internal),
+		WithKindConfig(ko.KindConfig),
+		WithStorageType(ko.StorageType),
+		WithCustomCABundle(ko.CABundlePath),
 	)
 }
 
 // Teardown deletes the kind cluster and the local registry.
-func (*KindProvider) Teardown(ctx context.Context, o EnsureOptions) error {
-	return TeardownLocalDevControlPlane(ctx, o.Name, o.RegistryDir)
+func (*KindProvider) Teardown(ctx context.Context, o EnsureOptions, po any) error {
+	ko, err := kindOptions(po)
+	if err != nil {
+		return err
+	}
+
+	return TeardownLocalDevControlPlane(ctx, o.Name, ko.RegistryDir)
 }

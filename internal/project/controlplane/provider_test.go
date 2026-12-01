@@ -27,12 +27,12 @@ type fakeProvider struct {
 	toreDown *EnsureOptions
 }
 
-func (f *fakeProvider) Ensure(_ context.Context, o EnsureOptions) (DevControlPlane, error) {
+func (f *fakeProvider) Ensure(_ context.Context, o EnsureOptions, _ any) (DevControlPlane, error) {
 	f.ensured = &o
 	return nil, nil //nolint:nilnil // The fake provides no control plane.
 }
 
-func (f *fakeProvider) Teardown(_ context.Context, o EnsureOptions) error {
+func (f *fakeProvider) Teardown(_ context.Context, o EnsureOptions, _ any) error {
 	f.toreDown = &o
 	return nil
 }
@@ -72,13 +72,13 @@ func TestProviderRegistry(t *testing.T) {
 		if err != nil {
 			t.Fatalf("LookupProvider(spaces-test) failed: %v", err)
 		}
-		if _, err := p.Ensure(t.Context(), EnsureOptions{Name: "cp"}); err != nil {
+		if _, err := p.Ensure(t.Context(), EnsureOptions{Name: "cp"}, nil); err != nil {
 			t.Fatalf("Ensure() failed: %v", err)
 		}
 		if f.ensured == nil || f.ensured.Name != "cp" {
 			t.Errorf("the registered provider should receive the options, got %+v", f.ensured)
 		}
-		if err := p.Teardown(t.Context(), EnsureOptions{Name: "cp"}); err != nil {
+		if err := p.Teardown(t.Context(), EnsureOptions{Name: "cp"}, nil); err != nil {
 			t.Fatalf("Teardown() failed: %v", err)
 		}
 		if f.toreDown == nil || f.toreDown.Name != "cp" {
@@ -95,4 +95,26 @@ func TestProviderRegistry(t *testing.T) {
 			t.Errorf("error should name the unknown provider and list known ones, got: %v", err)
 		}
 	})
+}
+
+// TestKindOptions pins the provider-specific options contract: the kind
+// provider takes KindOptions by value or pointer, treats nil as defaults,
+// and rejects any other type by name.
+func TestKindOptions(t *testing.T) {
+	t.Parallel()
+
+	if _, err := kindOptions(nil); err != nil {
+		t.Errorf("kindOptions(nil) failed: %v", err)
+	}
+	ko, err := kindOptions(KindOptions{RegistryDir: "/r"})
+	if err != nil || ko.RegistryDir != "/r" {
+		t.Errorf("kindOptions(KindOptions) = %+v, %v", ko, err)
+	}
+	ko, err = kindOptions(&KindOptions{RegistryDir: "/p"})
+	if err != nil || ko.RegistryDir != "/p" {
+		t.Errorf("kindOptions(*KindOptions) = %+v, %v", ko, err)
+	}
+	if _, err := kindOptions(42); err == nil || !strings.Contains(err.Error(), "KindOptions") {
+		t.Errorf("kindOptions(wrong type) = %v, want an error naming KindOptions", err)
+	}
 }

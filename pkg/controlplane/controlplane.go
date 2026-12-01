@@ -34,6 +34,9 @@ type Provider = controlplane.Provider
 // dev control plane.
 type EnsureOptions = controlplane.EnsureOptions
 
+// KindOptions are the kind provider's provider-specific options.
+type KindOptions = controlplane.KindOptions
+
 // DefaultProvider is the provider used when neither the project's runtime
 // spec nor the command line selects one.
 const DefaultProvider = controlplane.DefaultProvider

@@ -272,20 +272,27 @@ func (c *RunCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter, cfg *con
 		eg.Go(func() error {
 			ch.SendEvent("Setting up control plane", async.EventStatusStarted)
 			var ctpErr error
+			// Only the built-in kind provider understands kind options;
+			// other providers get none from this command.
+			var po any
+			if _, ok := provider.(*controlplane.KindProvider); ok {
+				po = controlplane.KindOptions{
+					RegistryDir:      c.RegistryDir,
+					Internal:         *c.Internal,
+					KindConfig:       c.kindConfig,
+					AttachContainers: c.proj.Spec.Runtime.Kind.Network.AttachContainers,
+					StorageType:      devv1alpha1.StorageType(c.proj.Spec.Runtime.Registry.Storage.Type),
+					CABundlePath:     c.caBundlePath(),
+				}
+			}
 			devCtp, ctpErr = provider.Ensure(egCtx, controlplane.EnsureOptions{
 				Name:              c.ControlPlaneName,
 				CrossplaneVersion: c.CrossplaneVersion,
 				ClusterAdmin:      c.ClusterAdmin,
 				DefaultMRAP:       c.DefaultMRAP,
 				Logger:            logger,
-				RegistryDir:       c.RegistryDir,
-				Internal:          *c.Internal,
-				KindConfig:        c.kindConfig,
 				Project:           c.proj,
-				AttachContainers:  c.proj.Spec.Runtime.Kind.Network.AttachContainers,
-				StorageType:       devv1alpha1.StorageType(c.proj.Spec.Runtime.Registry.Storage.Type),
-				CABundlePath:      c.caBundlePath(),
-			})
+			}, po)
 			if ctpErr != nil {
 				ch.SendEvent("Setting up control plane", async.EventStatusFailure)
 				return ctpErr

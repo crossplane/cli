@@ -85,9 +85,8 @@ func TestSchemaClient_IsCRDRequired(t *testing.T) {
 			want: true, // Custom resource should require a CRD
 		},
 		"APIExtensionResource": {
-			reason: "API Extensions resources like CRDs themselves should require special handling",
+			reason: "CustomResourceDefinitions are built into the API server, so no CRD defines them",
 			setupConverter: func() TypeConverter {
-				// For apiextensions resources, our converter should return a successful resource name
 				return tu.NewMockTypeConverter().
 					WithResourceNameForGVK(schema.GroupVersionKind{
 						Group:   "apiextensions.k8s.io",
@@ -100,7 +99,7 @@ func TestSchemaClient_IsCRDRequired(t *testing.T) {
 				Version: "v1",
 				Kind:    "CustomResourceDefinition",
 			},
-			want: true, // APIExtensions resources are handled specially and require CRDs
+			want: false,
 		},
 		"OtherK8sIOButNotAPIExtensions": {
 			reason: "Other k8s.io resources that are not from apiextensions should not require a CRD",

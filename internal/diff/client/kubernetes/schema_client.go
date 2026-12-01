@@ -111,9 +111,10 @@ func (c *DefaultSchemaClient) IsCRDRequired(ctx context.Context, gvk schema.Grou
 		return false
 	}
 
-	// k8s.io domain suffix groups are typically built-in
-	// (except apiextensions.k8s.io which defines CRDs themselves)
-	if strings.HasSuffix(gvk.Group, ".k8s.io") && gvk.Group != "apiextensions.k8s.io" {
+	// k8s.io domain suffix groups are typically built-in. This includes
+	// apiextensions.k8s.io: CustomResourceDefinitions are served by the API
+	// server itself, so no CRD defines them.
+	if strings.HasSuffix(gvk.Group, ".k8s.io") {
 		c.cacheResourceType(gvk, false)
 		return false
 	}

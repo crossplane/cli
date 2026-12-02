@@ -16,6 +16,8 @@ limitations under the License.
 
 package containerruntime
 
+import "k8s.io/apimachinery/pkg/util/wait"
+
 // TryLease reports whether the lease of run id in dir could be taken, i.e.
 // whether no process holds it, and gives it straight back.
 func TryLease(dir, id string) bool {
@@ -29,3 +31,10 @@ func TryLease(dir, id string) bool {
 
 // LeasePath is the path of run id's lease file in dir.
 var LeasePath = leasePath
+
+// SetPullBackoff makes PullImage retry with b until the test ends.
+func SetPullBackoff(t interface{ Cleanup(f func()) }, b wait.Backoff) {
+	old := pullBackoff
+	pullBackoff = b
+	t.Cleanup(func() { pullBackoff = old })
+}

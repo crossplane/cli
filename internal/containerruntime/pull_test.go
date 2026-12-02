@@ -18,11 +18,14 @@ package containerruntime_test
 
 import (
 	"context"
+	"io"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/moby/moby/api/types/jsonstream"
 	"github.com/moby/moby/client"
+	"k8s.io/apimachinery/pkg/util/wait"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/test"
@@ -33,12 +36,32 @@ import (
 
 func TestPullImage(t *testing.T) {
 	errBoom := errors.New("boom")
+	eof := `{"errorDetail":{"message":"failed to do request: Head \"https://ghcr.io/v2/fn/manifests/v1\": EOF"}}`
+	cr.SetPullBackoff(t, wait.Backoff{Duration: time.Millisecond, Steps: 3})
+
+	// sequence returns a MockImagePull that answers the nth attempt with
+	// the nth of pulls, repeating the last one.
+	sequence := func(pulls ...func(context.Context, string, client.ImagePullOptions) (client.ImagePullResponse, error)) func(context.Context, string, client.ImagePullOptions) (client.ImagePullResponse, error) {
+		n := 0
+		return func(ctx context.Context, ref string, o client.ImagePullOptions) (client.ImagePullResponse, error) {
+			p := pulls[min(n, len(pulls)-1)]
+			n++
+			return p(ctx, ref, o)
+		}
+	}
+	fail := func(err error) func(context.Context, string, client.ImagePullOptions) (client.ImagePullResponse, error) {
+		return func(context.Context, string, client.ImagePullOptions) (client.ImagePullResponse, error) {
+			return nil, err
+		}
+	}
 
 	type args struct {
+		ctx  func(t *testing.T) context.Context
 		pull func(ctx context.Context, ref string, options client.ImagePullOptions) (client.ImagePullResponse, error)
 	}
 	type want struct {
-		err error
+		err      error
+		attempts int
 	}
 
 	cases := map[string]struct {
@@ -51,7 +74,7 @@ func TestPullImage(t *testing.T) {
 			args: args{
 				pull: fake.ImagePullStream(`{"status":"Pulling fs layer","id":"a"}` + "\n" + `{"status":"Download complete","id":"a"}` + "\n"),
 			},
-			want: want{},
+			want: want{attempts: 1},
 		},
 		"ErrorInStream": {
 			reason: "An error message in the progress stream should fail the pull with the daemon's message.",
@@ -59,27 +82,74 @@ func TestPullImage(t *testing.T) {
 				pull: fake.ImagePullStream(`{"status":"Pulling fs layer","id":"a"}` + "\n" + `{"errorDetail":{"message":"manifest unknown"},"error":"manifest unknown"}` + "\n"),
 			},
 			want: want{
-				err: &jsonstream.Error{Message: "manifest unknown"},
+				err:      &jsonstream.Error{Message: "manifest unknown"},
+				attempts: 1,
 			},
 		},
-		"ImagePullError": {
-			reason: "An error starting the pull should be returned.",
+		"PermanentErrorNotRetried": {
+			reason: "An error that does not look transient should be returned without retrying.",
 			args: args{
-				pull: func(context.Context, string, client.ImagePullOptions) (client.ImagePullResponse, error) {
-					return nil, errBoom
-				},
+				pull: fail(errBoom),
 			},
 			want: want{
-				err: errBoom,
+				err:      errBoom,
+				attempts: 1,
+			},
+		},
+		"TransientErrorThenSuccess": {
+			reason: "A transient error in the stream should be retried until the pull succeeds.",
+			args: args{
+				pull: sequence(fake.ImagePullStream(eof), fail(io.ErrUnexpectedEOF), fake.ImagePullDone),
+			},
+			want: want{
+				attempts: 3,
+			},
+		},
+		"RetriesExhausted": {
+			reason: "The last transient error should be returned once every attempt has failed.",
+			args: args{
+				pull: fake.ImagePullStream(eof),
+			},
+			want: want{
+				err:      &jsonstream.Error{Message: `failed to do request: Head "https://ghcr.io/v2/fn/manifests/v1": EOF`},
+				attempts: 3,
+			},
+		},
+		"ContextCancelled": {
+			reason: "A cancelled context should stop the pull without retrying.",
+			args: args{
+				ctx: func(t *testing.T) context.Context {
+					t.Helper()
+					ctx, cancel := context.WithCancel(t.Context())
+					cancel()
+					return ctx
+				},
+				pull: fail(context.Canceled),
+			},
+			want: want{
+				err: context.Canceled,
 			},
 		},
 	}
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			err := cr.PullImage(t.Context(), &fake.Client{MockImagePull: tc.args.pull}, "img", client.ImagePullOptions{})
+			ctx := t.Context()
+			if tc.args.ctx != nil {
+				ctx = tc.args.ctx(t)
+			}
+			attempts := 0
+			pull := func(ctx context.Context, ref string, o client.ImagePullOptions) (client.ImagePullResponse, error) {
+				attempts++
+				return tc.args.pull(ctx, ref, o)
+			}
+
+			err := cr.PullImage(ctx, &fake.Client{MockImagePull: pull}, "img", client.ImagePullOptions{})
 			if diff := cmp.Diff(tc.want.err, err, test.EquateErrors()); diff != "" {
 				t.Errorf("\n%s\nPullImage(...): -want error, +got error:\n%s", tc.reason, diff)
+			}
+			if diff := cmp.Diff(tc.want.attempts, attempts); diff != "" {
+				t.Errorf("\n%s\nPullImage(...): -want attempts, +got attempts:\n%s", tc.reason, diff)
 			}
 		})
 	}

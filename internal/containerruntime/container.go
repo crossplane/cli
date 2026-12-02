@@ -25,6 +25,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/containerd/errdefs"
@@ -34,6 +35,7 @@ import (
 	"github.com/moby/moby/api/types/jsonstream"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
+	"k8s.io/apimachinery/pkg/util/wait"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
@@ -619,9 +621,71 @@ func removeContainer(ctx context.Context, cli CleanupClient, containerID string)
 	return err
 }
 
+// pullBackoff is how PullImage retries transient failures: four attempts,
+// waiting about 1s, 2s and 4s between them.
+var pullBackoff = wait.Backoff{ //nolint:gochecknoglobals // Overridden by tests.
+	Duration: time.Second,
+	Factor:   2,
+	Jitter:   0.1,
+	Steps:    4,
+}
+
 // PullImage pulls the supplied image using the supplied client. It blocks until
-// the image has either finished pulling or hit an error.
+// the image has either finished pulling or hit an error. Failures that look
+// transient, such as a registry dropping the connection, are retried with
+// backoff; the last such error is returned if every attempt fails.
 func PullImage(ctx context.Context, p PullClient, image string, options client.ImagePullOptions) error {
+	var lastErr error
+	err := wait.ExponentialBackoffWithContext(ctx, pullBackoff, func(ctx context.Context) (bool, error) {
+		lastErr = pullImageOnce(ctx, p, image, options)
+		if lastErr != nil && isTransientPullError(lastErr) {
+			return false, nil
+		}
+		return true, lastErr
+	})
+	if wait.Interrupted(err) && lastErr != nil && ctx.Err() == nil {
+		// Out of attempts.
+		return lastErr
+	}
+	return err
+}
+
+// isTransientPullError reports whether a failed image pull is worth retrying.
+// The daemon returns most registry failures as text, either in an HTTP error
+// or in the pull's progress stream, so beyond typed transport errors this
+// matches on the message. Anything that names a permanent problem (missing
+// image, bad credentials, bad reference) is never retried, nor is a cancelled
+// or expired context.
+func isTransientPullError(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if errdefs.IsNotFound(err) || errdefs.IsUnauthorized(err) || errdefs.IsPermissionDenied(err) || errdefs.IsInvalidArgument(err) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, permanent := range []string{"not found", "manifest unknown", "unauthorized", "denied", "invalid reference"} {
+		if strings.Contains(msg, permanent) {
+			return false
+		}
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) {
+		return true
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return true
+	}
+	for _, transient := range []string{"eof", "connection reset", "connection refused", "timeout", "internal server error", "bad gateway", "service unavailable", "too many requests"} {
+		if strings.Contains(msg, transient) {
+			return true
+		}
+	}
+	return false
+}
+
+// pullImageOnce makes a single attempt at pulling the supplied image.
+func pullImageOnce(ctx context.Context, p PullClient, image string, options client.ImagePullOptions) error {
 	out, err := p.ImagePull(ctx, image, options)
 	if err != nil {
 		return err

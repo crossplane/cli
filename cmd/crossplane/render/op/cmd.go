@@ -69,16 +69,17 @@ type Cmd struct {
 	Functions string `arg:"" help:"A YAML file or directory of YAML files specifying the Composition Functions to use to render the XR. Optional when running in a project, or when every pipeline step references its function by OCI reference." optional:""           predictor:"yaml_file_or_directory" type:"path"`
 
 	// Flags. Keep them in alphabetical order.
-	ContextFiles           map[string]string `help:"Comma-separated context key-value pairs to pass to the function pipeline. Values must be files containing JSON."                                          mapsep:""               predictor:"file"`
-	ContextValues          map[string]string `help:"Comma-separated context key-value pairs to pass to the function pipeline. Values must be JSON. Keys take precedence over --context-files."                mapsep:""`
-	FunctionCredentials    string            `help:"A YAML file or directory of YAML files specifying credentials to use for functions."                                                                      placeholder:"PATH"      predictor:"yaml_file_or_directory" type:"path"`
-	FunctionAnnotations    []string          `help:"Override function annotations for all functions. Provide multiple annotations by repeating the argument."                                                 placeholder:"KEY=VALUE" short:"a"`
-	IncludeContext         bool              `help:"Include the context in the rendered output as a resource of kind: Context."                                                                               short:"c"`
-	IncludeFullOperation   bool              `help:"Include a direct copy of the input Operation's spec and metadata fields in the rendered output."                                                          short:"o"`
-	IncludeFunctionResults bool              `help:"Include informational and warning messages from functions in the rendered output as resources of kind: Result."                                           short:"r"`
-	RequiredResources      []string          `help:"A YAML file or directory of YAML files specifying required resources to pass to the function pipeline. Provide multiple files by repeating the argument." placeholder:"PATH"      predictor:"yaml_file_or_directory" short:"e"   type:"path"`
-	RequiredSchemas        string            `help:"A directory of JSON files specifying OpenAPI schemas to pass to the function pipeline."                                                                   placeholder:"DIR"       predictor:"directory"              type:"path"`
-	WatchedResource        string            `help:"A YAML file specifying the watched resource for WatchOperation rendering. The resource is also added to required resources."                              placeholder:"PATH"      predictor:"yaml_file"              short:"w"   type:"existingfile"`
+	ContextFiles           map[string]string `help:"Comma-separated context key-value pairs to pass to the function pipeline. Values must be files containing JSON."                                                                                                mapsep:""               predictor:"file"`
+	ContextValues          map[string]string `help:"Comma-separated context key-value pairs to pass to the function pipeline. Values must be JSON. Keys take precedence over --context-files."                                                                      mapsep:""`
+	FunctionCredentials    string            `help:"A YAML file or directory of YAML files specifying credentials to use for functions."                                                                                                                            placeholder:"PATH"      predictor:"yaml_file_or_directory" type:"path"`
+	FunctionAnnotations    []string          `help:"Override function annotations for all functions. Provide multiple annotations by repeating the argument."                                                                                                       placeholder:"KEY=VALUE" short:"a"`
+	IncludeContext         bool              `help:"Include the context in the rendered output as a resource of kind: Context."                                                                                                                                     short:"c"`
+	IncludeFullOperation   bool              `help:"Include a direct copy of the input Operation's spec and metadata fields in the rendered output."                                                                                                                short:"o"`
+	IncludeFunctionResults bool              `help:"Include informational and warning messages from functions in the rendered output as resources of kind: Result."                                                                                                 short:"r"`
+	FunctionLogs           bool              `help:"Print each function container's logs on stderr after rendering, for debugging operations. Functions that write no output are omitted; sdk-go based functions usually return errors in-band instead of logging." name:"function-logs"`
+	RequiredResources      []string          `help:"A YAML file or directory of YAML files specifying required resources to pass to the function pipeline. Provide multiple files by repeating the argument."                                                       placeholder:"PATH"      predictor:"yaml_file_or_directory" short:"e"   type:"path"`
+	RequiredSchemas        string            `help:"A directory of JSON files specifying OpenAPI schemas to pass to the function pipeline."                                                                                                                         placeholder:"DIR"       predictor:"directory"              type:"path"`
+	WatchedResource        string            `help:"A YAML file specifying the watched resource for WatchOperation rendering. The resource is also added to required resources."                                                                                    placeholder:"PATH"      predictor:"yaml_file"              short:"w"   type:"existingfile"`
 
 	CacheDir       string        `env:"CROSSPLANE_XPKG_CACHE" help:"Directory for cached xpkg package contents."          name:"cache-dir"`
 	MaxConcurrency uint          `default:"8"                 help:"Maximum concurrency for building embedded functions."`
@@ -241,6 +242,21 @@ func (c *Cmd) Run(baseCtx context.Context, k *kong.Context, log logging.Logger, 
 			render.WarnCleanupFailure(k.Stderr, err)
 		}
 	}()
+
+	// Function logs must be collected on the way out, before Close stops the
+	// runtimes and removes their containers (deferred functions run in LIFO
+	// order). Rendering may have failed, so collect on a detached context.
+	var collector *render.FunctionLogCollector
+	if c.FunctionLogs {
+		collector = render.NewFunctionLogCollector(log)
+		collector.AnnotateFunctions(fns)
+		defer func() { //nolint:contextcheck // Intentionally detached collection.
+			collectCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			collector.Collect(collectCtx)
+			collector.WriteLogs(k.Stderr)
+		}()
+	}
 
 	fnAddrs, err := sess.Start(ctx, fns)
 	if err != nil {

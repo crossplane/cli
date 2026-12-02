@@ -742,6 +742,7 @@ func TestPlannerCRDCategory(t *testing.T) {
 		crdErr error
 	}
 	type want struct {
+		canPlan     bool
 		approximate bool
 		calls       int
 	}
@@ -754,7 +755,7 @@ func TestPlannerCRDCategory(t *testing.T) {
 		"ManagedCRDPlans": {
 			reason: "A routed kind whose cluster CRD is a managed resource is planned by its diff server.",
 			args:   args{crds: []runtime.Object{vpcCRD("")}},
-			want:   want{calls: 1},
+			want:   want{canPlan: true, calls: 1},
 		},
 		"NonManagedCRDFallsBack": {
 			reason: "A routed kind whose cluster CRD is not a managed resource, such as a development server's ProviderConfig, takes the cluster diff.",
@@ -763,12 +764,12 @@ func TestPlannerCRDCategory(t *testing.T) {
 		},
 		"MissingCRDPlans": {
 			reason: "A routed kind the cluster holds no CRD for is still sent to its diff server.",
-			want:   want{calls: 1},
+			want:   want{canPlan: true, calls: 1},
 		},
 		"CRDLookupErrorPlans": {
 			reason: "A routed kind whose CRD cannot be read is still sent to its diff server.",
 			args:   args{crds: []runtime.Object{providerConfigLike}, crdErr: errors.New("boom")},
-			want:   want{calls: 1},
+			want:   want{canPlan: true, calls: 1},
 		},
 	}
 
@@ -783,8 +784,8 @@ func TestPlannerCRDCategory(t *testing.T) {
 			pc := &countingPlanClient{rsp: &diffv1alpha1.PlanResponse{Action: diffv1alpha1.Action_ACTION_NO_OP}}
 			p := NewPlanner(kube, rm, crds, "default", &vpcRouter{client: pc}, time.Second)
 
-			if got := p.CanPlan(ctx, vpcGVK); got == tc.want.approximate {
-				t.Errorf("\n%s\nCanPlan(...): want %t, got %t", tc.reason, !tc.want.approximate, got)
+			if got := p.CanPlan(ctx, vpcGVK); got != tc.want.canPlan {
+				t.Errorf("\n%s\nCanPlan(...): want %t, got %t", tc.reason, tc.want.canPlan, got)
 			}
 			got := p.Plan(ctx, vpc("a", "10.1.0.0/16"))
 			if got.Approximate != tc.want.approximate || got.Error != "" {

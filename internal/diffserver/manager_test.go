@@ -71,6 +71,10 @@ spec:
   names:
     kind: VPC
     plural: vpcs
+    categories:
+    - crossplane
+    - managed
+    - aws
   scope: Cluster
   versions:
   - name: v1beta1
@@ -89,7 +93,33 @@ spec:
   names:
     kind: VPC
     plural: vpcs
+    categories:
+    - crossplane
+    - managed
+    - aws
   scope: Namespaced
+  versions:
+  - name: v1beta1
+    served: true
+    storage: true
+    schema:
+      openAPIV3Schema:
+        type: object
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: providerconfigs.aws.upbound.io
+spec:
+  group: aws.upbound.io
+  names:
+    kind: ProviderConfig
+    plural: providerconfigs
+    categories:
+    - crossplane
+    - provider
+    - aws
+  scope: Cluster
   versions:
   - name: v1beta1
     served: true
@@ -376,6 +406,9 @@ func TestManagerStart(t *testing.T) {
 		}
 		if _, ok := m.Route(schema.GroupKind{Group: "s3.aws.upbound.io", Kind: "Bucket"}); ok {
 			t.Errorf("Route(Bucket.s3): want no route for a kind the package does not ship")
+		}
+		if _, ok := m.Route(schema.GroupKind{Group: "aws.upbound.io", Kind: "ProviderConfig"}); ok {
+			t.Errorf("Route(ProviderConfig.aws): want no route for a package CRD outside the managed category")
 		}
 
 		if len(fd.created) != 1 || !runName.MatchString(fd.created[0]) {

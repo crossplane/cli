@@ -27,6 +27,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/spf13/afero"
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/yaml"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/xcrd"
@@ -87,6 +88,82 @@ spec:
     listKind: WidgetList
     singular: widget
   scope: Namespaced
+  version: v1beta1
+`
+
+// mixedProviderPackageYAML bundles a managed resource and a ProviderConfig
+// CRD in each of the v1 and v1beta1 CRD types, categorized as upjet and
+// angryjet stamp them.
+const mixedProviderPackageYAML = `apiVersion: meta.pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: example
+spec:
+  crossplane:
+    version: ">=v1.14.0"
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: things.example.com
+spec:
+  group: example.com
+  names:
+    plural: things
+    kind: Thing
+    categories: [crossplane, managed, example]
+  scope: Cluster
+  versions:
+  - name: v1
+    served: true
+    storage: true
+    schema:
+      openAPIV3Schema:
+        type: object
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: providerconfigs.example.com
+spec:
+  group: example.com
+  names:
+    plural: providerconfigs
+    kind: ProviderConfig
+    categories: [crossplane, provider, example]
+  scope: Cluster
+  versions:
+  - name: v1
+    served: true
+    storage: true
+    schema:
+      openAPIV3Schema:
+        type: object
+---
+apiVersion: apiextensions.k8s.io/v1beta1
+kind: CustomResourceDefinition
+metadata:
+  name: widgets.beta.example.com
+spec:
+  group: beta.example.com
+  names:
+    plural: widgets
+    kind: Widget
+    categories: [crossplane, managed, example]
+  scope: Namespaced
+  version: v1beta1
+---
+apiVersion: apiextensions.k8s.io/v1beta1
+kind: CustomResourceDefinition
+metadata:
+  name: providerconfigusages.beta.example.com
+spec:
+  group: beta.example.com
+  names:
+    plural: providerconfigusages
+    kind: ProviderConfigUsage
+    categories: [crossplane, provider, example]
+  scope: Cluster
   version: v1beta1
 `
 
@@ -407,6 +484,44 @@ func TestCRDFilesystem(t *testing.T) {
 				if diff := cmp.Diff(wc.categories, crd.Spec.Names.Categories); diff != "" {
 					t.Errorf("\n%s\nCRD %s categories: -want, +got:\n%s", tc.reason, filename, diff)
 				}
+			}
+		})
+	}
+}
+
+func TestManagedGroupKinds(t *testing.T) {
+	type args struct {
+		pkgYAML string
+	}
+
+	type want struct {
+		gks []schema.GroupKind
+	}
+
+	cases := map[string]struct {
+		reason string
+		args   args
+		want   want
+	}{
+		"ManagedOnly": {
+			reason: "Only CRDs in the managed category are returned, of either CRD type; ProviderConfig kinds are not.",
+			args:   args{pkgYAML: mixedProviderPackageYAML},
+			want: want{gks: []schema.GroupKind{
+				{Group: "example.com", Kind: "Thing"},
+				{Group: "beta.example.com", Kind: "Widget"},
+			}},
+		},
+		"UncategorizedCRD": {
+			reason: "A CRD with no categories is not a managed resource.",
+			args:   args{pkgYAML: providerPackageYAML},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := ManagedGroupKinds(parseTestPackage(t, tc.args.pkgYAML))
+			if diff := cmp.Diff(tc.want.gks, got, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("\n%s\nManagedGroupKinds(...): -want, +got:\n%s", tc.reason, diff)
 			}
 		})
 	}

@@ -19,6 +19,9 @@ package xrd
 
 // Cmd contains XRD subcommands.
 type Cmd struct {
-	Convert  convertCmd  `cmd:"" help:"Convert an XRD to a Kubernetes CRD."`
-	Generate generateCmd `cmd:"" help:"Generate an XRD from a Composite Resource (XR) or SimpleSchema definition."`
+	Convert  ConvertCmd  `cmd:"" help:"Convert an XRD to a Kubernetes CRD."`
+	Generate GenerateCmd `cmd:"" help:"Generate an XRD from a Composite Resource (XR) or SimpleSchema definition."`
 }
+
+// The subcommand types are exported so host CLIs embedding the commands can
+// compose them individually, e.g. to wrap one with additional behavior.

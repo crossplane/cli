@@ -75,7 +75,7 @@ func vpcCRD(revision string) *unstructured.Unstructured {
 		"metadata":   map[string]any{"name": "vpcs.ec2.aws.upbound.io"},
 		"spec": map[string]any{
 			"group": "ec2.aws.upbound.io",
-			"names": map[string]any{"kind": "VPC", "listKind": "VPCList", "plural": "vpcs", "singular": "vpc"},
+			"names": map[string]any{"kind": "VPC", "listKind": "VPCList", "plural": "vpcs", "singular": "vpc", "categories": []any{"crossplane", "managed", "aws"}},
 			"scope": "Cluster",
 			"versions": []any{map[string]any{
 				"name": "v1beta1", "served": true, "storage": true,

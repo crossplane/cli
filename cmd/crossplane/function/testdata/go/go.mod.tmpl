@@ -1,4 +1,4 @@
-module {{.ModulePath}}
+module dev.crossplane.io/placeholder
 
 go 1.24.9
 
@@ -7,9 +7,6 @@ require (
 	github.com/crossplane/function-sdk-go v0.5.0
 	github.com/google/go-cmp v0.7.0
 	google.golang.org/protobuf v1.36.10
-{{- range .Imports}}
-	{{.Module}} {{.Version}}
-{{- end }}
 )
 
 require (
@@ -89,9 +86,3 @@ require (
 	sigs.k8s.io/structured-merge-diff/v4 v4.6.0 // indirect
 	sigs.k8s.io/yaml v1.4.0 // indirect
 )
-{{- range .Imports}}
-{{- if .Replace}}
-
-replace {{.Module}} => {{.Replace}}
-{{- end}}
-{{- end}}

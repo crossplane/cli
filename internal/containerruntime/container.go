@@ -19,6 +19,7 @@ package containerruntime
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -30,6 +31,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/jsonstream"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 
@@ -627,10 +629,22 @@ func PullImage(ctx context.Context, p PullClient, image string, options client.I
 	defer out.Close() //nolint:errcheck // TODO(negz): Can this error?
 
 	// Each line read from out is a JSON object containing the status of the
-	// pull - similar to the progress bars you'd see if running docker pull. It
-	// seems that consuming all of this output is the best way to block until
-	// the image is actually pulled before we try to run it.
-	_, err = io.Copy(io.Discard, out)
-
-	return err
+	// pull - similar to the progress bars you'd see if running docker pull.
+	// Consuming all of it blocks until the image is actually pulled. The
+	// daemon reports a pull that fails part way (e.g. the registry hangs up)
+	// as an error message in this stream, not as an HTTP error, so we must
+	// look for one rather than just draining the stream.
+	dec := json.NewDecoder(out)
+	for {
+		var msg jsonstream.Message
+		if err := dec.Decode(&msg); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return errors.Wrap(err, "cannot read image pull progress")
+		}
+		if msg.Error != nil {
+			return msg.Error
+		}
+	}
 }

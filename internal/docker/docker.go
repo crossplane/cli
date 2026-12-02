@@ -43,6 +43,8 @@ import (
 	"github.com/spf13/afero"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
+
+	"github.com/crossplane/cli/v2/internal/containerruntime"
 )
 
 // Check attempts to connect to the local Docker daemon and returns an error if
@@ -131,15 +133,8 @@ func StartContainer(ctx context.Context, name, img string, opts ...StartContaine
 			return "", err
 		}
 
-		out, err := cli.ImagePull(ctx, img, client.ImagePullOptions{
-			RegistryAuth: auth,
-		})
-		if err != nil {
+		if err := containerruntime.PullImage(ctx, cli, img, client.ImagePullOptions{RegistryAuth: auth}); err != nil {
 			return "", errors.Wrapf(err, "failed to pull image %q", img)
-		}
-
-		if _, err := io.Copy(io.Discard, out); err != nil {
-			return "", errors.Wrapf(err, "failed to read image pull output for %s", img)
 		}
 	}
 
@@ -516,12 +511,8 @@ func RunContainer(ctx context.Context, img string, opts ...RunContainerOption) (
 		if authErr != nil {
 			return nil, nil, authErr
 		}
-		out, pullErr := cli.ImagePull(ctx, img, client.ImagePullOptions{RegistryAuth: auth})
-		if pullErr != nil {
-			return nil, nil, errors.Wrapf(pullErr, "failed to pull image %q", img)
-		}
-		if _, err := io.Copy(io.Discard, out); err != nil {
-			return nil, nil, errors.Wrapf(err, "failed to read image pull output for %q", img)
+		if err := containerruntime.PullImage(ctx, cli, img, client.ImagePullOptions{RegistryAuth: auth}); err != nil {
+			return nil, nil, errors.Wrapf(err, "failed to pull image %q", img)
 		}
 	}
 

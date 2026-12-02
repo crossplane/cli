@@ -735,10 +735,7 @@ func TestPlannerCRDCategory(t *testing.T) {
 	rm := meta.NewDefaultRESTMapper([]schema.GroupVersion{vpcGVK.GroupVersion()})
 	rm.Add(vpcGVK, meta.RESTScopeRoot)
 
-	// providerConfigLike is the VPC CRD outside the managed category, as a
-	// ProviderConfig's CRD is.
-	providerConfigLike := vpcCRD("")
-	_ = unstructured.SetNestedStringSlice(providerConfigLike.Object, []string{"crossplane", "provider", "aws"}, "spec", "names", "categories")
+	providerConfigLike := providerConfigLikeCRD()
 
 	type args struct {
 		crds   []runtime.Object

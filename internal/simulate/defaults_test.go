@@ -101,6 +101,14 @@ func vpcCRD(revision string) *unstructured.Unstructured {
 	return u
 }
 
+// providerConfigLikeCRD returns the VPC CRD outside the managed category, as
+// a ProviderConfig's CRD is.
+func providerConfigLikeCRD() *unstructured.Unstructured {
+	u := vpcCRD("")
+	_ = unstructured.SetNestedStringSlice(u.Object, []string{"crossplane", "provider", "aws"}, "spec", "names", "categories")
+	return u
+}
+
 func TestApplyCRDDefaultsCaching(t *testing.T) {
 	ctx := context.Background()
 	rm := meta.NewDefaultRESTMapper([]schema.GroupVersion{vpcGVK.GroupVersion()})

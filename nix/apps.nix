@@ -27,13 +27,26 @@ in
     program = pkgs.lib.getExe (
       pkgs.writeShellApplication {
         name = "crossplane-cli-test";
-        runtimeInputs = [ pkgs.unstable.go_1_27 ];
+        runtimeInputs = [
+          pkgs.coreutils
+          pkgs.unstable.go_1_27
+        ];
         inheritPath = false;
         text = ''
           export CGO_ENABLED=0
           export CROSSPLANE_CRDS_DIR="''${CROSSPLANE_CRDS_DIR:-${
             import ./crossplane-crds.nix { inherit pkgs; }
           }}"
+          # Point tests at a Docker config whose credential helper doesn't
+          # exist, so a test that reads the host's Docker config (e.g. via
+          # authn.DefaultKeychain) fails on every machine, not just ones with a
+          # credsStore. Tests supply a keychain instead: nil for function
+          # builders and validate (anonymous), an empty authn.NewMultiKeychain()
+          # for xpkg/project push (whose nil means authn.DefaultKeychain). Use
+          # t.Setenv("DOCKER_CONFIG", t.TempDir()) only where no option exists.
+          DOCKER_CONFIG=$(mktemp -d)
+          export DOCKER_CONFIG
+          echo '{"credsStore":"crossplane-test-no-such-helper"}' >"$DOCKER_CONFIG/config.json"
           go test -covermode=count ./... "$@"
         '';
       }

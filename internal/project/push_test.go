@@ -216,8 +216,8 @@ func TestPusherPushEnsuresRepositories(t *testing.T) {
 	t.Cleanup(func() { RegisterRepositoryEnsurer(nil) })
 
 	imgMap := make(ImageTagMap)
-	imgMap[mustTag(t, repo+":"+ConfigurationTag)] = mustRandomImage(t, "amd64", "linux")
-	imgMap[mustTag(t, repo+"_fn:amd64")] = mustRandomImage(t, "amd64", "linux")
+	imgMap[mustTag(t, repo+":"+ConfigurationTag)] = xpkgtest.Image(t, xpkgtest.WithPlatform("linux", "amd64"))
+	imgMap[mustTag(t, repo+"_fn:amd64")] = xpkgtest.Image(t, xpkgtest.WithPlatform("linux", "amd64"))
 
 	proj := &devv1alpha1.Project{}
 	proj.Spec.Repository = repo

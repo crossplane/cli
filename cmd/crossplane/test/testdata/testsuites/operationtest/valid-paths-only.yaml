@@ -1,0 +1,12 @@
+apiVersion: test.crossplane.io/v1alpha1
+kind: OperationTest
+metadata:
+  name: valid-paths-only
+spec:
+  tests:
+  - name: with-paths
+    inputs:
+      operation:
+        path: ../../../../render/op/testdata/cmd/operation.yaml
+      functions:
+        path: ../../../../render/op/testdata/cmd/functions.yaml

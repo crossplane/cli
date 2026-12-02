@@ -1,0 +1,7 @@
+[✓] testdata/testsuites/compositiontest/valid-paths-only.yaml
+[✓] testdata/testsuites/compositiontest/valid-raw-and-paths.yaml
+[✓] testdata/testsuites/compositiontest/valid-raw-only.yaml
+[✓] testdata/testsuites/operationtest/valid-paths-only.yaml
+[✓] testdata/testsuites/operationtest/valid-raw-and-paths.yaml
+[✓] testdata/testsuites/operationtest/valid-raw-only.yaml
+Total: 6 files, 6 passed, 0 failed, 0 warnings, 0 unknown

@@ -1,0 +1,27 @@
+apiVersion: test.crossplane.io/v1alpha1
+kind: CompositionTest
+metadata:
+  name: valid-raw-and-paths
+spec:
+  tests:
+  - name: with-paths-and-raw
+    inputs:
+      xr:
+        path: ../../../../render/xr/testdata/cmd/xr.yaml
+      composition:
+        raw:
+          apiVersion: apiextensions.crossplane.io/v1
+          kind: Composition
+          metadata:
+            name: xnopresources.nop.example.org
+          spec:
+            compositeTypeRef:
+              apiVersion: nop.example.org/v1alpha1
+              kind: XNopResource
+            mode: Pipeline
+            pipeline:
+            - step: be-a-dummy
+              functionRef:
+                name: function-dummy
+      functions:
+        path: ../../../../render/xr/testdata/cmd/functions.yaml

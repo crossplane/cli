@@ -1,0 +1,14 @@
+apiVersion: test.crossplane.io/v1alpha1
+kind: CompositionTest
+metadata:
+  name: valid-paths-only
+spec:
+  tests:
+  - name: with-paths
+    inputs:
+      xr:
+        path: ../../../../render/xr/testdata/cmd/xr.yaml
+      composition:
+        path: ../../../../render/xr/testdata/cmd/composition.yaml
+      functions:
+        path: ../../../../render/xr/testdata/cmd/functions.yaml

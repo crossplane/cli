@@ -144,6 +144,7 @@
         in
         {
           test = apps.test { };
+          update-golden = apps.update-golden { };
           integration-test = apps.integration-test { };
           lint = apps.lint { };
           generate = apps.generate { };
@@ -198,6 +199,7 @@
               echo ""
               echo "  nix run .#test          nix run .#generate"
               echo "  nix run .#lint          nix run .#tidy"
+              echo "  nix run .#update-golden"
               echo ""
               echo "  nix build               nix flake check"
               echo ""

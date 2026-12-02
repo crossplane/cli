@@ -40,6 +40,31 @@ in
     );
   };
 
+  # Rewrite the golden files of the tests (UPDATE_GOLDEN=1 is read by
+  # internal/testutils/golden). Review the diff of the files before you commit
+  # them.
+  update-golden = _: {
+    type = "app";
+    meta.description = "Update the golden files of the unit tests";
+    program = pkgs.lib.getExe (
+      pkgs.writeShellApplication {
+        name = "crossplane-cli-update-golden";
+        runtimeInputs = [ pkgs.unstable.go_1_27 ];
+        inheritPath = false;
+        text = ''
+          export CGO_ENABLED=0
+          export CROSSPLANE_CRDS_DIR="''${CROSSPLANE_CRDS_DIR:-${
+            import ./crossplane-crds.nix { inherit pkgs; }
+          }}"
+          export UPDATE_GOLDEN=1
+          # The packages to run are the arguments, all of them by default.
+          if [ "$#" -eq 0 ]; then set -- ./...; fi
+          go test "$@"
+        '';
+      }
+    );
+  };
+
   # Run the integration tests: CLI commands against an envtest API server.
   # envtest binaries and Crossplane's CRDs come from the Nix store. Unlike the
   # sandboxed `test` check this runs outside the Nix sandbox, and it keeps the

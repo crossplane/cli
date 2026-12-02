@@ -1,0 +1,22 @@
+apiVersion: test.crossplane.io/v1alpha1
+kind: OperationTest
+metadata:
+  name: valid-raw-and-paths
+spec:
+  tests:
+  - name: with-paths-and-raw
+    inputs:
+      operation:
+        raw:
+          apiVersion: ops.crossplane.io/v1alpha1
+          kind: Operation
+          metadata:
+            name: test-op
+          spec:
+            mode: Pipeline
+            pipeline:
+            - step: be-a-dummy
+              functionRef:
+                name: function-dummy
+      functions:
+        path: ../../../../render/op/testdata/cmd/functions.yaml

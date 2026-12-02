@@ -1,0 +1,35 @@
+{
+  "summary": {
+    "total": 6,
+    "passed": 6,
+    "failed": 0,
+    "warned": 0,
+    "unknown": 0
+  },
+  "testSuites": [
+    {
+      "path": "testdata/testsuites/compositiontest/valid-paths-only.yaml",
+      "status": "pass"
+    },
+    {
+      "path": "testdata/testsuites/compositiontest/valid-raw-and-paths.yaml",
+      "status": "pass"
+    },
+    {
+      "path": "testdata/testsuites/compositiontest/valid-raw-only.yaml",
+      "status": "pass"
+    },
+    {
+      "path": "testdata/testsuites/operationtest/valid-paths-only.yaml",
+      "status": "pass"
+    },
+    {
+      "path": "testdata/testsuites/operationtest/valid-raw-and-paths.yaml",
+      "status": "pass"
+    },
+    {
+      "path": "testdata/testsuites/operationtest/valid-raw-only.yaml",
+      "status": "pass"
+    }
+  ]
+}

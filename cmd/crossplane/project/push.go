@@ -65,6 +65,10 @@ type PushCmd struct {
 	// responseHeaderTimeout overrides the registry transport's response
 	// header timeout when non-zero. Tests shorten it.
 	responseHeaderTimeout time.Duration
+
+	// keychain overrides authn.DefaultKeychain when non-nil. Tests set it so
+	// they don't consult the host's docker config.
+	keychain authn.Keychain
 }
 
 // Help returns help for the push command.
@@ -136,7 +140,7 @@ func (c *PushCmd) Run(ctx context.Context, logger logging.Logger, sp terminal.Sp
 
 	pusher := project.NewPusher(
 		project.PushWithTransport(c.transport),
-		project.PushWithAuthKeychain(authn.DefaultKeychain),
+		project.PushWithAuthKeychain(cmp.Or[authn.Keychain](c.keychain, authn.DefaultKeychain)),
 		project.PushWithMaxConcurrency(max(1, c.MaxConcurrency)),
 	)
 

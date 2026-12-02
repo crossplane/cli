@@ -22,6 +22,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+
+	"github.com/google/go-containerregistry/pkg/crane"
 )
 
 func TestFindImageTagForVersionConstraint(t *testing.T) {
@@ -107,16 +109,27 @@ func TestFindImageTagForVersionConstraint(t *testing.T) {
 				host = tc.host
 			}
 
-			image, err := findImageTagForVersionConstraint(fmt.Sprintf("%s/%s:%s", host, repoName, tc.constraint))
+			image, err := findImageTagForVersionConstraint(
+				fmt.Sprintf("%s/%s:%s", host, repoName, tc.constraint),
+				// A nil keychain is anonymous; the default would consult the
+				// host's docker config.
+				crane.WithAuthFromKeychain(nil),
+			)
 
 			expectedImage := ""
 			if !tc.expectError {
 				expectedImage = fmt.Sprintf("%s/%s", host, tc.expectedImage)
 			}
 
-			if tc.expectError && err == nil {
+			switch {
+			case tc.expectError && err == nil:
 				t.Errorf("[%s] expected: error\n", name)
-			} else if expectedImage != image {
+			case !tc.expectError && err != nil:
+				// Report the error rather than only the empty result: a
+				// credential lookup that never reached the registry used to
+				// read here as an unreachable registry.
+				t.Errorf("[%s] unexpected error: %v\n", name, err)
+			case expectedImage != image:
 				t.Errorf("[%s] expected: %s, got: %s\n", name, expectedImage, image)
 			}
 		})

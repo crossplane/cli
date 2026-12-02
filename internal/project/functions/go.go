@@ -42,6 +42,7 @@ import (
 type goBuilder struct {
 	baseImage   string
 	transport   http.RoundTripper
+	keychain    authn.Keychain
 	configStore xpkg.ConfigStore
 }
 
@@ -84,7 +85,7 @@ func (b *goBuilder) Build(ctx context.Context, c BuildContext) ([]v1.Image, erro
 			// returns; see fetchContext.
 			fetchCtx, detach := fetchContext(ctx)
 			defer detach()
-			img, err := remote.Index(ref, remote.WithContext(fetchCtx), remote.WithTransport(b.transport), remote.WithAuthFromKeychain(authn.DefaultKeychain))
+			img, err := remote.Index(ref, remote.WithContext(fetchCtx), remote.WithTransport(b.transport), remote.WithAuthFromKeychain(b.keychain))
 			return ref, img, fetchError(fetchCtx, err)
 		}),
 		build.WithPlatforms(platforms...),
@@ -138,6 +139,7 @@ func newGoBuilder(imageConfigs []pkgv1beta1.ImageConfig) *goBuilder {
 	return &goBuilder{
 		baseImage:   images.Image(images.Go, images.ImageBase),
 		transport:   registryTransport,
+		keychain:    authn.DefaultKeychain,
 		configStore: clixpkg.NewStaticImageConfigStore(imageConfigs),
 	}
 }

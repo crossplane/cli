@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
@@ -117,6 +118,9 @@ func TestPushStalledRegistry(t *testing.T) {
 				PackageFiles:          files,
 				fs:                    afero.NewOsFs(),
 				responseHeaderTimeout: tc.args.responseHeaderTimeout,
+				// An empty multi-keychain resolves to anonymous; nil here
+				// means authn.DefaultKeychain.
+				keychain: authn.NewMultiKeychain(),
 			}
 
 			ctx := t.Context()
@@ -158,9 +162,9 @@ func writePackage(t *testing.T) string {
 	return path
 }
 
-// TestPushImagesDefaultTransport swaps defaultPushTransport, so it can't run
-// in parallel with other tests that push with no options.
-func TestPushImagesDefaultTransport(t *testing.T) { //nolint:paralleltest // Mutates defaultPushTransport.
+// TestPushImagesDefaultTransport swaps defaultPushTransport and defaultPushKeychain,
+// so it can't run in parallel with other tests that push with no options.
+func TestPushImagesDefaultTransport(t *testing.T) { //nolint:paralleltest // Mutates defaultPushTransport and defaultPushKeychain.
 	type args struct {
 		responseHeaderTimeout time.Duration
 	}
@@ -188,6 +192,9 @@ func TestPushImagesDefaultTransport(t *testing.T) { //nolint:paralleltest // Mut
 			orig := defaultPushTransport
 			defaultPushTransport = clixpkg.NewRegistryTransport(tc.args.responseHeaderTimeout, time.Second)
 			t.Cleanup(func() { defaultPushTransport = orig })
+			origKeychain := defaultPushKeychain
+			defaultPushKeychain = nil // remote treats a nil keychain as anonymous.
+			t.Cleanup(func() { defaultPushKeychain = origKeychain })
 
 			img, err := random.Image(64, 1)
 			if err != nil {

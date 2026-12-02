@@ -25,6 +25,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/client"
 
@@ -35,107 +36,115 @@ import (
 )
 
 func testFunction(name string, annotations map[string]string) pkgv1.Function {
-	return pkgv1.Function{
-		Name:        name,
-		Annotations: annotations,
-	}
+	return pkgv1.Function{Name: name, Annotations: annotations}
 }
 
 func TestAnnotateFunctions(t *testing.T) {
 	t.Parallel()
 
-	c := NewFunctionLogCollector(logging.NewNopLogger())
-	fns := []pkgv1.Function{
-		testFunction("fn-default", nil),
-		testFunction("fn-docker", map[string]string{
-			AnnotationKeyRuntime: string(AnnotationValueRuntimeDocker),
-		}),
-		testFunction("fn-named", map[string]string{
-			AnnotationKeyRuntimeNamedContainer: "user-container",
-		}),
-		testFunction("fn-development", map[string]string{
-			AnnotationKeyRuntime: string(AnnotationValueRuntimeDevelopment),
-		}),
-		testFunction("fn-in-process", map[string]string{
-			AnnotationKeyRuntime: string(AnnotationValueRuntimeInProcess),
-		}),
+	cases := map[string]struct {
+		reason      string
+		fnName      string
+		annotations map[string]string
+		wantPrefix  string // a generated container name with this prefix is expected
+		wantName    string // this exact container name is expected
+		wantSkipped bool   // no container name is expected
+	}{
+		"DefaultRuntime": {
+			reason:     "A function with no runtime annotation runs in the Docker runtime and should get a generated container name.",
+			fnName:     "fn-default",
+			wantPrefix: "crossplane-render-fn-default-",
+		},
+		"DockerRuntime": {
+			reason:      "A function explicitly annotated with the Docker runtime should get a generated container name.",
+			fnName:      "fn-docker",
+			annotations: map[string]string{AnnotationKeyRuntime: string(AnnotationValueRuntimeDocker)},
+			wantPrefix:  "crossplane-render-fn-docker-",
+		},
+		"UserProvidedName": {
+			reason:      "A container name set by the user should be respected and recorded as-is.",
+			fnName:      "fn-named",
+			annotations: map[string]string{AnnotationKeyRuntimeNamedContainer: "user-container"},
+			wantName:    "user-container",
+		},
+		"DevelopmentRuntime": {
+			reason:      "A function in the Development runtime has no container, so it should not be annotated or recorded.",
+			fnName:      "fn-development",
+			annotations: map[string]string{AnnotationKeyRuntime: string(AnnotationValueRuntimeDevelopment)},
+			wantSkipped: true,
+		},
+		"InProcessRuntime": {
+			reason:      "A function in the InProcess runtime has no container, so it should not be annotated or recorded.",
+			fnName:      "fn-in-process",
+			annotations: map[string]string{AnnotationKeyRuntime: string(AnnotationValueRuntimeInProcess)},
+			wantSkipped: true,
+		},
+		"LongName": {
+			reason:     "The render engine reaches function containers via their name as a Docker DNS hostname, so generated names must stay within the 63-character DNS label limit.",
+			fnName:     "upbound-example-project-awscompose-bucket-python-with-long-name",
+			wantPrefix: "crossplane-render-",
+		},
 	}
 
-	c.AnnotateFunctions(fns)
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	// Functions using the Docker runtime get unique generated container names.
-	defaultName := fns[0].GetAnnotations()[AnnotationKeyRuntimeNamedContainer]
-	dockerName := fns[1].GetAnnotations()[AnnotationKeyRuntimeNamedContainer]
-	if !strings.HasPrefix(defaultName, "crossplane-render-fn-default-") {
-		t.Errorf("generated container name = %q, want a crossplane-render-fn-default- prefix", defaultName)
-	}
-	if !strings.HasPrefix(dockerName, "crossplane-render-fn-docker-") {
-		t.Errorf("generated container name = %q, want a crossplane-render-fn-docker- prefix", dockerName)
-	}
-	if defaultName == dockerName {
-		t.Errorf("generated container names must be unique, both are %q", defaultName)
-	}
-	if c.containers["fn-default"] != defaultName || c.containers["fn-docker"] != dockerName {
-		t.Errorf("generated names must be recorded, got %v", c.containers)
+			c := NewFunctionLogCollector(logging.NewNopLogger())
+			fns := []pkgv1.Function{testFunction(tc.fnName, tc.annotations)}
+
+			c.AnnotateFunctions(fns)
+
+			got := fns[0].GetAnnotations()[AnnotationKeyRuntimeNamedContainer]
+			switch {
+			case tc.wantSkipped:
+				if got != "" {
+					t.Errorf("\n%s\nAnnotateFunctions(...): got container name %q, want none", tc.reason, got)
+				}
+				if diff := cmp.Diff(map[string]string{}, c.containers, cmpopts.EquateEmpty()); diff != "" {
+					t.Errorf("\n%s\nAnnotateFunctions(...): recorded containers: -want, +got:\n%s", tc.reason, diff)
+				}
+				return
+			case tc.wantName != "":
+				if diff := cmp.Diff(tc.wantName, got); diff != "" {
+					t.Errorf("\n%s\nAnnotateFunctions(...): -want, +got:\n%s", tc.reason, diff)
+				}
+			default:
+				if !strings.HasPrefix(got, tc.wantPrefix) {
+					t.Errorf("\n%s\nAnnotateFunctions(...): got container name %q, want prefix %q", tc.reason, got, tc.wantPrefix)
+				}
+				if len(got) > 63 {
+					t.Errorf("\n%s\nAnnotateFunctions(...): container name %q is %d characters, the DNS label limit is 63", tc.reason, got, len(got))
+				}
+			}
+			if diff := cmp.Diff(map[string]string{tc.fnName: got}, c.containers); diff != "" {
+				t.Errorf("\n%s\nAnnotateFunctions(...): recorded containers: -want, +got:\n%s", tc.reason, diff)
+			}
+		})
 	}
 
-	// A user-provided container name is respected and recorded as-is.
-	if got := fns[2].GetAnnotations()[AnnotationKeyRuntimeNamedContainer]; got != "user-container" {
-		t.Errorf("user-provided container name = %q, want user-container", got)
-	}
-	if got := c.containers["fn-named"]; got != "user-container" {
-		t.Errorf("recorded user-provided name = %q, want user-container", got)
-	}
+	t.Run("UniqueNames", func(t *testing.T) {
+		t.Parallel()
 
-	// Functions using other runtimes are skipped entirely.
-	for _, fn := range fns[3:] {
-		if _, ok := fn.GetAnnotations()[AnnotationKeyRuntimeNamedContainer]; ok {
-			t.Errorf("function %s should not be annotated", fn.GetName())
+		// Generated names must be unique across the functions of one
+		// collector and across collectors, so concurrent renders of the same
+		// project can't collide.
+		c1 := NewFunctionLogCollector(logging.NewNopLogger())
+		c2 := NewFunctionLogCollector(logging.NewNopLogger())
+		fns := []pkgv1.Function{testFunction("fn", nil), testFunction("fn-two", nil)}
+
+		c1.AnnotateFunctions(fns)
+		c2.AnnotateFunctions([]pkgv1.Function{testFunction("fn", nil)})
+
+		names := map[string]bool{
+			c1.containers["fn"]:     true,
+			c1.containers["fn-two"]: true,
+			c2.containers["fn"]:     true,
 		}
-		if _, ok := c.containers[fn.GetName()]; ok {
-			t.Errorf("function %s should not be recorded", fn.GetName())
+		if len(names) != 3 {
+			t.Errorf("\nGenerated container names must be unique within and across collectors.\nAnnotateFunctions(...): got %v", names)
 		}
-	}
-}
-
-func TestAnnotateFunctionsLongNames(t *testing.T) {
-	t.Parallel()
-
-	// The render engine reaches function containers via their container name
-	// as a Docker DNS hostname, so generated names must stay within the
-	// 63-character DNS label limit even for long function names.
-	longName := "upbound-example-project-awscompose-bucket-python-with-long-name"
-	c := NewFunctionLogCollector(logging.NewNopLogger())
-	fns := []pkgv1.Function{testFunction(longName, nil)}
-
-	c.AnnotateFunctions(fns)
-
-	name := fns[0].GetAnnotations()[AnnotationKeyRuntimeNamedContainer]
-	if len(name) > 63 {
-		t.Errorf("container name %q is %d characters, the DNS label limit is 63", name, len(name))
-	}
-	if !strings.HasPrefix(name, "crossplane-render-") {
-		t.Errorf("container name = %q, want a crossplane-render- prefix", name)
-	}
-	if c.containers[longName] != name {
-		t.Errorf("generated name must be recorded, got %v", c.containers)
-	}
-}
-
-func TestAnnotateFunctionsUniqueSuffixes(t *testing.T) {
-	t.Parallel()
-
-	c1 := NewFunctionLogCollector(logging.NewNopLogger())
-	c2 := NewFunctionLogCollector(logging.NewNopLogger())
-	fns1 := []pkgv1.Function{testFunction("fn", nil)}
-	fns2 := []pkgv1.Function{testFunction("fn", nil)}
-
-	c1.AnnotateFunctions(fns1)
-	c2.AnnotateFunctions(fns2)
-
-	if c1.containers["fn"] == c2.containers["fn"] {
-		t.Errorf("two collectors must generate distinct container names, both got %q", c1.containers["fn"])
-	}
+	})
 }
 
 // fakeDockerLogsClient returns canned multiplexed log streams by container
@@ -180,83 +189,111 @@ func muxedStream(t *testing.T, stdout, stderr string) []byte {
 func TestCollect(t *testing.T) {
 	t.Parallel()
 
-	c := NewFunctionLogCollector(logging.NewNopLogger())
-	fns := []pkgv1.Function{
-		testFunction("fn-a", nil),
-		testFunction("fn-b", nil),
-		testFunction("fn-empty", nil),
-		testFunction("fn-broken", nil),
-	}
-	c.AnnotateFunctions(fns)
+	type streams struct{ stdout, stderr string }
 
-	c.newClient = func() (dockerLogsClient, error) {
-		return &fakeDockerLogsClient{
-			streams: map[string][]byte{
-				c.containers["fn-a"]:     muxedStream(t, "hello from stdout\n", "hello from stderr\n"),
-				c.containers["fn-b"]:     muxedStream(t, "", "only stderr\n"),
-				c.containers["fn-empty"]: nil,
+	cases := map[string]struct {
+		reason    string
+		fns       []string
+		streams   map[string]streams // canned container output, by function name
+		errs      map[string]error   // canned per-container errors, by function name
+		clientErr error
+		wantLogs  map[string]string
+		wantNames []string
+	}{
+		"DemuxesStreams": {
+			reason: "The multiplexed stream should be demuxed with no header bytes leaking, containers with no output should be omitted, and a failing container should not affect the others.",
+			fns:    []string{"fn-a", "fn-b", "fn-empty", "fn-broken"},
+			streams: map[string]streams{
+				"fn-a":     {stdout: "hello from stdout\n", stderr: "hello from stderr\n"},
+				"fn-b":     {stderr: "only stderr\n"},
+				"fn-empty": {},
 			},
-			errs: map[string]error{
-				c.containers["fn-broken"]: errors.New("no such container"),
+			errs: map[string]error{"fn-broken": errors.New("no such container")},
+			wantLogs: map[string]string{
+				"fn-a": "hello from stdout\nhello from stderr\n",
+				"fn-b": "only stderr\n",
 			},
-		}, nil
+			wantNames: []string{"fn-a", "fn-b"},
+		},
+		"ClientError": {
+			reason:    "Collection is best-effort: failing to create a Docker client should yield no logs, not an error.",
+			fns:       []string{"fn"},
+			clientErr: errors.New("no docker daemon"),
+		},
 	}
 
-	c.Collect(context.Background())
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	// The multiplexed stream is demuxed; no stream header bytes leak into the
-	// collected logs.
-	if got, want := c.Logs()["fn-a"], "hello from stdout\nhello from stderr\n"; got != want {
-		t.Errorf("collected logs = %q, want %q", got, want)
-	}
-	if got, want := c.Logs()["fn-b"], "only stderr\n"; got != want {
-		t.Errorf("collected logs = %q, want %q", got, want)
-	}
+			c := NewFunctionLogCollector(logging.NewNopLogger())
+			fns := make([]pkgv1.Function, 0, len(tc.fns))
+			for _, n := range tc.fns {
+				fns = append(fns, testFunction(n, nil))
+			}
+			c.AnnotateFunctions(fns)
 
-	// Containers with no output are omitted, and a failing container doesn't
-	// affect the others.
-	if diff := cmp.Diff([]string{"fn-a", "fn-b"}, c.FunctionNames()); diff != "" {
-		t.Errorf("FunctionNames(): -want, +got:\n%s", diff)
-	}
-}
+			c.newClient = func() (dockerLogsClient, error) {
+				if tc.clientErr != nil {
+					return nil, tc.clientErr
+				}
+				streams := make(map[string][]byte, len(tc.streams))
+				for fn, s := range tc.streams {
+					streams[c.containers[fn]] = muxedStream(t, s.stdout, s.stderr)
+				}
+				errs := make(map[string]error, len(tc.errs))
+				for fn, err := range tc.errs {
+					errs[c.containers[fn]] = err
+				}
+				return &fakeDockerLogsClient{streams: streams, errs: errs}, nil
+			}
 
-func TestCollectClientError(t *testing.T) {
-	t.Parallel()
+			c.Collect(t.Context())
 
-	c := NewFunctionLogCollector(logging.NewNopLogger())
-	c.AnnotateFunctions([]pkgv1.Function{testFunction("fn", nil)})
-	c.newClient = func() (dockerLogsClient, error) {
-		return nil, errors.New("no docker daemon")
-	}
-
-	// Collection is best-effort: a client error yields no logs, not a panic.
-	c.Collect(context.Background())
-	if len(c.Logs()) != 0 {
-		t.Errorf("expected no logs, got %v", c.Logs())
+			if diff := cmp.Diff(tc.wantLogs, c.Logs(), cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("\n%s\nCollect(...): Logs(): -want, +got:\n%s", tc.reason, diff)
+			}
+			if diff := cmp.Diff(tc.wantNames, c.FunctionNames(), cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("\n%s\nCollect(...): FunctionNames(): -want, +got:\n%s", tc.reason, diff)
+			}
+		})
 	}
 }
 
 func TestWriteLogs(t *testing.T) {
 	t.Parallel()
 
-	c := NewFunctionLogCollector(logging.NewNopLogger())
-
-	// Nothing collected: nothing written.
-	var empty bytes.Buffer
-	c.WriteLogs(&empty)
-	if empty.Len() != 0 {
-		t.Errorf("expected no output, got %q", empty.String())
+	cases := map[string]struct {
+		reason string
+		logs   map[string]string
+		want   string
+	}{
+		"NoLogs": {
+			reason: "A collector with nothing collected should write nothing, so a clean render stays clean.",
+			want:   "",
+		},
+		"SortedByFunction": {
+			reason: "Collected logs should be framed per function and ordered by function name.",
+			logs:   map[string]string{"fn-b": "b logs\n", "fn-a": "a logs\n"},
+			want:   "\n--- Function Logs ---\n\n=== Function: fn-a ===\na logs\n\n=== Function: fn-b ===\nb logs\n\n--- End Function Logs ---\n",
+		},
 	}
 
-	c.logs = map[string]string{
-		"fn-b": "b logs\n",
-		"fn-a": "a logs\n",
-	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	var buf bytes.Buffer
-	c.WriteLogs(&buf)
-	want := "\n--- Function Logs ---\n\n=== Function: fn-a ===\na logs\n\n=== Function: fn-b ===\nb logs\n\n--- End Function Logs ---\n"
-	if diff := cmp.Diff(want, buf.String()); diff != "" {
-		t.Errorf("WriteLogs(): -want, +got:\n%s", diff)
+			c := NewFunctionLogCollector(logging.NewNopLogger())
+			if tc.logs != nil {
+				c.logs = tc.logs
+			}
+
+			var buf bytes.Buffer
+			c.WriteLogs(&buf)
+
+			if diff := cmp.Diff(tc.want, buf.String()); diff != "" {
+				t.Errorf("\n%s\nWriteLogs(...): -want, +got:\n%s", tc.reason, diff)
+			}
+		})
 	}
 }

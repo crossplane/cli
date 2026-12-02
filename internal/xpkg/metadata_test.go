@@ -92,8 +92,8 @@ spec:
 `
 
 // mixedProviderPackageYAML bundles a managed resource and a ProviderConfig
-// CRD in each of the v1 and v1beta1 CRD types, categorized as upjet and
-// angryjet stamp them.
+// CRD in each of the v1 and v1beta1 CRD types, categorized as providers
+// declare them.
 const mixedProviderPackageYAML = `apiVersion: meta.pkg.crossplane.io/v1
 kind: Provider
 metadata:

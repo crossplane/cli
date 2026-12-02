@@ -128,8 +128,9 @@ func crdFilename(plural, group string) string {
 }
 
 // ManagedGroupKinds returns the group and kind of every managed resource
-// CustomResourceDefinition in the package: those in the managed category, as
-// upjet and angryjet stamp on every managed resource. XRDs, other objects and
+// CustomResourceDefinition in the package: those in the managed category, which
+// Crossplane providers declare on every managed resource CRD (upjet generates
+// it). XRDs, other objects and
 // CRDs outside the category (ProviderConfig, ProviderConfigUsage, ...) are
 // skipped: a provider's diff server plans only its managed resources.
 func ManagedGroupKinds(pkg *parser.Package) []schema.GroupKind {

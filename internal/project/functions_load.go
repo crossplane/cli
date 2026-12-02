@@ -50,6 +50,12 @@ type LoadFunctionsOptions struct {
 
 	// MaxConcurrency is the most embedded functions built at once.
 	MaxConcurrency uint
+
+	// BasePath is the real on-disk base path of projFS, needed to build
+	// embedded functions whose runtimes are built with Docker or whose
+	// sources are symlinked. Without it the builder falls back to
+	// unwrapping projFS, which works only for an afero.BasePathFs.
+	BasePath string
 }
 
 // LoadFunctions resolves a project's function dependencies with depMgr and
@@ -89,10 +95,15 @@ func LoadFunctions(ctx context.Context, proj *devv1alpha1.Project, projFS afero.
 			BuildWithBaseImageCacheDir(functions.DefaultBaseImageCacheDir()),
 		)
 
-		imgMap, built, err := b.Build(ctx, proj, projFS,
+		buildOpts := []BuildOption{
 			BuildWithLogger(log),
 			BuildWithEventChannel(ch),
-		)
+		}
+		if o.BasePath != "" {
+			buildOpts = append(buildOpts, BuildWithProjectBasePath(o.BasePath))
+		}
+
+		imgMap, built, err := b.Build(ctx, proj, projFS, buildOpts...)
 		if err != nil {
 			return err
 		}

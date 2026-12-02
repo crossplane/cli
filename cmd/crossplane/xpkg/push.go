@@ -81,6 +81,10 @@ type pushCmd struct {
 	// responseHeaderTimeout overrides the registry transport's response
 	// header timeout when non-zero. Tests shorten it.
 	responseHeaderTimeout time.Duration
+
+	// keychain overrides authn.DefaultKeychain when non-nil. Tests set it so
+	// they don't consult the host's docker config.
+	keychain authn.Keychain
 }
 
 func (c *pushCmd) Help() string {
@@ -144,7 +148,7 @@ func (c *pushCmd) Run(ctx context.Context, logger logging.Logger, sp terminal.Sp
 	}
 
 	options := []remote.Option{
-		remote.WithAuthFromKeychain(authn.DefaultKeychain),
+		remote.WithAuthFromKeychain(cmp.Or[authn.Keychain](c.keychain, authn.DefaultKeychain)),
 		remote.WithTransport(t),
 	}
 
@@ -215,11 +219,15 @@ func pushSingle(ctx context.Context, adds *[]mutate.IndexAddendum, i int, pi pac
 // reuse one connection pool.
 var defaultPushTransport http.RoundTripper = clixpkg.NewRegistryTransport(clixpkg.RegistryResponseHeaderTimeout, clixpkg.RegistrySendPingTimeout) //nolint:gochecknoglobals // One connection pool shared by every push, like http.DefaultTransport.
 
+// defaultPushKeychain is the keychain pushImages uses when called with no
+// options. Tests swap it so they don't consult the host's docker config.
+var defaultPushKeychain authn.Keychain = authn.DefaultKeychain //nolint:gochecknoglobals // pushImages's no-option path (xpkg batch) reads it; tests swap it, like defaultPushTransport.
+
 // pushImages pushes package images to the given URL using the provided options.
 func pushImages(ctx context.Context, logger logging.Logger, sp terminal.SpinnerPrinter, images []packageImage, url string, annotations map[string]string, options ...remote.Option) error {
 	if len(options) == 0 {
 		options = []remote.Option{
-			remote.WithAuthFromKeychain(authn.DefaultKeychain),
+			remote.WithAuthFromKeychain(defaultPushKeychain),
 			remote.WithTransport(defaultPushTransport),
 		}
 	}

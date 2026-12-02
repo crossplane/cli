@@ -251,6 +251,11 @@ type LoadFunctionsOptions struct {
 	Logger logging.Logger
 	// Spinner renders build progress.
 	Spinner SpinnerPrinter
+	// BasePath is the real on-disk base path of projFS, needed to build
+	// embedded functions whose runtimes are built with Docker or whose
+	// sources are symlinked. Defaults to unwrapping projFS, which works
+	// only for an afero.BasePathFs.
+	BasePath string
 }
 
 // SpinnerPrinter renders step progress, as pkg/cli's.
@@ -304,6 +309,7 @@ func LoadFunctions(ctx context.Context, cfg *config.Config, proj *devv1alpha1.Pr
 		Spinner:        o.Spinner,
 		Generators:     generators,
 		MaxConcurrency: o.MaxConcurrency,
+		BasePath:       o.BasePath,
 	})
 }
 

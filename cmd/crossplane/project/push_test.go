@@ -28,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
@@ -108,6 +109,9 @@ func TestPushStalledRegistry(t *testing.T) {
 				PackageFile:           pkgFile,
 				MaxConcurrency:        1,
 				responseHeaderTimeout: tc.args.responseHeaderTimeout,
+				// An empty multi-keychain resolves to anonymous; nil here
+				// means authn.DefaultKeychain.
+				keychain: authn.NewMultiKeychain(),
 			}
 			if err := c.AfterApply(); err != nil {
 				t.Fatalf("AfterApply(): %v", err)

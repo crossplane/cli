@@ -40,10 +40,13 @@ func PlanDiffs(ctx context.Context, p *Planner, keep func(*unstructured.Unstruct
 	// Plans run sequentially, like resource simulate.
 	// TODO(jcogilvie): plan the compositions in parallel with an errgroup.
 	for key, d := range diffs {
-		if d.DiffType == dt.DiffTypeRemoved || d.Desired.Raw == nil || !p.CanPlan(ctx, d.Gvk) {
+		if d.DiffType == dt.DiffTypeRemoved || d.Desired.Raw == nil {
 			continue
 		}
 		if d.DiffType == dt.DiffTypeEqual && (keep == nil || !keep(d.Desired.Raw)) {
+			continue
+		}
+		if !p.CanPlan(ctx, d.Gvk) {
 			continue
 		}
 

@@ -244,7 +244,7 @@ func TestPusherPushEnsuresRepositories(t *testing.T) {
 	proj := &devv1alpha1.Project{}
 	proj.Spec.Repository = repo
 
-	pusher := NewPusher(PushWithTransport(regSrv.Client().Transport))
+	pusher := NewPusher(PushWithTransport(regSrv.Client().Transport), PushWithAuthKeychain(anonymousKeychain{}))
 	if _, err := pusher.Push(t.Context(), proj, imgMap); err != nil {
 		t.Fatalf("Push() failed: %v", err)
 	}

@@ -17,11 +17,12 @@ limitations under the License.
 package controlplane
 
 import (
-	"maps"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
+
+	"github.com/crossplane/cli/v2/internal/project/certs"
 )
 
 // TestMountCustomCABundle pins the node trust-store mount: every node gains
@@ -66,8 +67,14 @@ func TestMountCustomCABundle(t *testing.T) {
 }
 
 func TestCrossplaneHelmValues(t *testing.T) {
-	dist := currentDistribution()
-	defaults := func() map[string]any { return maps.Clone(dist.Values) }
+	// crossplaneHelmValues mutates the distribution's values, so each call and
+	// each expectation gets a fresh distribution to keep the cases isolated.
+	defaults := func() map[string]any {
+		v := currentDistribution().Values
+		v["registryCaBundleConfig"] = map[string]string{"name": "ca", "key": certs.SecretKeyCACert}
+		v["rbac"] = map[string]any{"clusterAdmin": false}
+		return v
+	}
 
 	type args struct {
 		defaultMRAP bool
@@ -177,7 +184,8 @@ func TestCrossplaneHelmValues(t *testing.T) {
 
 	for name, tc := range tcs {
 		t.Run(name, func(t *testing.T) {
-			got, err := crossplaneHelmValues(dist, "ca", config{
+			got, err := crossplaneHelmValues(currentDistribution(), "ca", config{
+				defaultMRAP:     tc.args.defaultMRAP,
 				extraHelmValues: tc.args.extraValues,
 				extraFlags:      tc.args.extraFlags,
 			})

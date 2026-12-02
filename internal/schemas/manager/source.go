@@ -620,7 +620,7 @@ func extractImageDir(img v1.Image, dir string, to afero.Fs) error {
 		if hdr.Typeflag != tar.TypeReg || path.Dir(cleaned) != dir {
 			continue
 		}
-		if ext := path.Ext(cleaned); ext != ".yaml" && ext != ".yml" {
+		if !filesystem.IsYAML(cleaned) {
 			continue
 		}
 

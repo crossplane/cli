@@ -32,6 +32,8 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 
 	v1 "github.com/crossplane/crossplane/apis/v2/apiextensions/v1"
+
+	"github.com/crossplane/cli/v2/internal/filesystem"
 )
 
 // Loader interface defines the contract for different input sources.
@@ -147,7 +149,7 @@ func loadUnstructured(l *documentLoader, skipPipelineInputs bool) ([]*unstructur
 }
 
 func isYamlFile(info os.FileInfo) bool {
-	return !info.IsDir() && (filepath.Ext(info.Name()) == ".yaml" || filepath.Ext(info.Name()) == ".yml")
+	return !info.IsDir() && filesystem.IsYAML(info.Name())
 }
 
 // YamlStream loads a yaml stream from a reader into a 2d byte slice.

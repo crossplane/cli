@@ -30,8 +30,6 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/spf13/afero"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/yaml"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 
@@ -79,19 +77,13 @@ func (p pythonGenerator) GenerateFromCRD(ctx context.Context, fromFS afero.Fs, g
 		if info.IsDir() {
 			return nil
 		}
-		ext := filepath.Ext(path)
-		if ext != ".yaml" && ext != ".yml" {
+		if !filesystem.IsYAML(path) {
 			return nil
 		}
 
-		var u metav1.TypeMeta
-		bs, err := afero.ReadFile(fromFS, path)
+		u, bs, err := filesystem.ReadTypeMeta(fromFS, path)
 		if err != nil {
-			return errors.Wrapf(err, "failed to read file %q", path)
-		}
-		err = yaml.Unmarshal(bs, &u)
-		if err != nil {
-			return errors.Wrapf(err, "failed to parse file %q", path)
+			return err
 		}
 
 		switch u.GroupVersionKind().Kind {

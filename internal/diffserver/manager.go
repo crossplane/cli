@@ -709,8 +709,8 @@ func waitReady(ctx context.Context, c diffv1alpha1.PlanServiceClient, timeout ti
 }
 
 // Route returns the diff server client that serves the given group and kind,
-// if any. A package-run server that ships a CRD for the exact group and kind
-// wins over a development server that declared the group.
+// if any. A package-run server that ships a managed resource CRD for the exact
+// group and kind wins over a development server that declared the group.
 func (m *Manager) Route(gk schema.GroupKind) (diffv1alpha1.PlanServiceClient, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

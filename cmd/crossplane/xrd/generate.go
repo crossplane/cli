@@ -54,7 +54,9 @@ const (
 	schemaFieldStatus = "status"
 )
 
-type generateCmd struct {
+// GenerateCmd generates an XRD from a Composite Resource or SimpleSchema
+// definition.
+type GenerateCmd struct {
 	File        string `arg:""                                       help:"Path to the XR or XRC YAML file."`
 	From        string `default:"xr"                                 enum:"xr,simpleschema"                  help:"Input format: xr or simpleschema."`
 	Path        string `help:"Output path."                          optional:""`
@@ -67,12 +69,14 @@ type generateCmd struct {
 	relFile string
 }
 
-func (c *generateCmd) Help() string {
+// Help returns help for the generate command.
+func (c *GenerateCmd) Help() string {
 	return generateHelp
 }
 
 // AfterApply sets up the project filesystem.
-func (c *generateCmd) AfterApply() error {
+// AfterApply implements kong.AfterApply.
+func (c *GenerateCmd) AfterApply() error {
 	projFilePath, err := filepath.Abs(c.ProjectFile)
 	if err != nil {
 		return err
@@ -102,7 +106,8 @@ func (c *generateCmd) AfterApply() error {
 	return nil
 }
 
-func (c *generateCmd) Run(k *kong.Context) error {
+// Run executes the generate command.
+func (c *GenerateCmd) Run(k *kong.Context) error {
 	yamlData, err := afero.ReadFile(c.projFS, c.relFile)
 	if err != nil {
 		return errors.Wrapf(err, "failed to read file %s", c.relFile)

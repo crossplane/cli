@@ -116,23 +116,23 @@ func TestConvertJSONSchema(t *testing.T) {
 
 	cases := map[string]struct {
 		reason    string
-		cmd       convertCmd
+		cmd       ConvertCmd
 		wantFile  string
 		wantStdio bool
 	}{
 		"Stdout": {
 			reason:    "With no output flags, JSON Schema should be written to stdout.",
-			cmd:       convertCmd{Format: "jsonschema"},
+			cmd:       ConvertCmd{Format: "jsonschema"},
 			wantStdio: true,
 		},
 		"OutputFile": {
 			reason:   "With -o, JSON Schema should be written to the specified file.",
-			cmd:      convertCmd{Format: "jsonschema", OutputFile: "/out/schema.json"},
+			cmd:      ConvertCmd{Format: "jsonschema", OutputFile: "/out/schema.json"},
 			wantFile: "/out/schema.json",
 		},
 		"OutputDir": {
 			reason:   "With --output-dir, JSON Schema should be written as a named file in the directory.",
-			cmd:      convertCmd{Format: "jsonschema", OutputDir: "/schemas"},
+			cmd:      ConvertCmd{Format: "jsonschema", OutputDir: "/schemas"},
 			wantFile: filepath.Join("/schemas", wantFile),
 		},
 	}
@@ -201,7 +201,7 @@ func TestConvertJSONSchemaMultiSchema(t *testing.T) {
 
 	// OutputDir should succeed and write each schema to its own file.
 	fs := afero.NewMemMapFs()
-	cmd := convertCmd{Format: "jsonschema", OutputDir: "/schemas", fs: fs}
+	cmd := ConvertCmd{Format: "jsonschema", OutputDir: "/schemas", fs: fs}
 	k := newKongContext(t)
 	if err := cmd.writeOutputs(k, outputs); err != nil {
 		t.Fatalf("writeOutputs(OutputDir): unexpected error: %v", err)
@@ -213,13 +213,13 @@ func TestConvertJSONSchemaMultiSchema(t *testing.T) {
 	}
 
 	// Stdout and OutputFile should reject multiple schemas.
-	cmd = convertCmd{Format: "jsonschema", fs: afero.NewMemMapFs()}
+	cmd = ConvertCmd{Format: "jsonschema", fs: afero.NewMemMapFs()}
 	k = newKongContext(t)
 	if err := cmd.writeOutputs(k, outputs); err == nil {
 		t.Error("expected error writing multiple JSON Schemas to stdout")
 	}
 
-	cmd = convertCmd{Format: "jsonschema", OutputFile: "/out.json", fs: afero.NewMemMapFs()}
+	cmd = ConvertCmd{Format: "jsonschema", OutputFile: "/out.json", fs: afero.NewMemMapFs()}
 	k = newKongContext(t)
 	if err := cmd.writeOutputs(k, outputs); err == nil {
 		t.Error("expected error writing multiple JSON Schemas to single file")

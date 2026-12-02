@@ -49,7 +49,8 @@ type convertOutput struct {
 	data   []byte
 }
 
-type convertCmd struct {
+// ConvertCmd converts an XRD to a Kubernetes CRD or JSON Schema.
+type ConvertCmd struct {
 	// Arguments.
 	InputFile string `arg:"" default:"-" help:"The XRD YAML file to convert, or '-' for stdin." optional:"" predictor:"file" type:"path"`
 
@@ -63,17 +64,19 @@ type convertCmd struct {
 	fs afero.Fs
 }
 
-func (c *convertCmd) Help() string {
+// Help returns help for the convert command.
+func (c *ConvertCmd) Help() string {
 	return convertHelp
 }
 
 // AfterApply implements kong.AfterApply.
-func (c *convertCmd) AfterApply() error {
+func (c *ConvertCmd) AfterApply() error {
 	c.fs = afero.NewOsFs()
 	return nil
 }
 
-func (c *convertCmd) Run(k *kong.Context) error {
+// Run executes the convert command.
+func (c *ConvertCmd) Run(k *kong.Context) error {
 	data, err := commonIO.Read(c.fs, c.InputFile)
 	if err != nil {
 		return err
@@ -143,7 +146,7 @@ func toJSONSchemaOutputs(crds []*extv1.CustomResourceDefinition) ([]convertOutpu
 	return outputs, nil
 }
 
-func (c *convertCmd) writeOutputs(k *kong.Context, outputs []convertOutput) error {
+func (c *ConvertCmd) writeOutputs(k *kong.Context, outputs []convertOutput) error {
 	if c.OutputDir != "" {
 		if err := c.fs.MkdirAll(c.OutputDir, 0o755); err != nil {
 			return errors.Wrapf(err, "cannot create output directory %q", c.OutputDir)

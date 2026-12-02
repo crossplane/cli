@@ -5,6 +5,10 @@ metadata:
 spec:
   group: ns.nop.example.org
   names:
+    categories:
+    - crossplane
+    - managed
+    - nop
     kind: XDownstreamResource
     listKind: XDownstreamResourceList
     plural: xdownstreamresources

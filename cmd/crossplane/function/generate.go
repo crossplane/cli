@@ -17,8 +17,6 @@ limitations under the License.
 package function
 
 import (
-	"archive/tar"
-	"bytes"
 	"context"
 	"embed"
 	"fmt"
@@ -31,7 +29,6 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/spf13/afero"
-	"github.com/spf13/afero/tarfs"
 	"golang.org/x/mod/module"
 	"k8s.io/apimachinery/pkg/util/validation"
 
@@ -53,21 +50,17 @@ import (
 var generateHelp string
 
 var (
-	//go:embed templates/kcl/*
+	//go:embed testdata/kcl/*
 	kclTemplates embed.FS
-	//go:embed all:templates/python
+	//go:embed all:testdata/python
 	pythonTemplates embed.FS
 	// The rust template contains a .gitignore, which embed skips without all.
-	//go:embed all:templates/rust
+	//go:embed all:testdata/rust
 	rustTemplates embed.FS
-	//go:embed templates/go-templating/*
+	//go:embed testdata/go-templating/*
 	goTemplatingTemplates embed.FS
-
-	// The go template contains a go.mod, so we can't embed it as an
-	// embed.FS. Instead we have to embed it as a tar archive and extract it
-	// in code.
-	//go:embed templates/go.tar
-	goTemplate []byte
+	//go:embed testdata/go/*
+	goTemplate embed.FS
 )
 
 type generateCmd struct {
@@ -280,7 +273,7 @@ type kclImportStatement struct {
 }
 
 func (c *generateCmd) generateKCLFiles(fs afero.Fs) error {
-	tmpls := template.Must(template.ParseFS(kclTemplates, "templates/kcl/*"))
+	tmpls := template.Must(template.ParseFS(kclTemplates, "testdata/kcl/*"))
 
 	foundFolders, _ := filesystem.FindNestedFoldersWithPattern(c.schemasFS, "kcl", "*.k")
 
@@ -363,7 +356,7 @@ func (c *generateCmd) generatePythonFiles(targetFS afero.Fs) error {
 		HasSchemas:  hasSchemas,
 		SchemasPath: schemasPath,
 	}
-	return renderTemplateTree(targetFS, pythonTemplates, "templates/python", "function", data)
+	return renderTemplateTree(targetFS, pythonTemplates, "testdata/python", "function", data)
 }
 
 type rustTemplateData struct {
@@ -383,7 +376,7 @@ func (c *generateCmd) generateRustFiles(targetFS afero.Fs) error {
 		HasSchemas:  hasSchemas,
 		SchemasPath: schemasPath,
 	}
-	return renderTemplateTree(targetFS, rustTemplates, "templates/rust", "src", data)
+	return renderTemplateTree(targetFS, rustTemplates, "testdata/rust", "src", data)
 }
 
 type goTemplateData struct {
@@ -428,16 +421,17 @@ func (c *generateCmd) generateGoFiles(fs afero.Fs) error {
 		}}
 	}
 
-	tr := tar.NewReader(bytes.NewReader(goTemplate))
-	templateFS := afero.NewIOFS(tarfs.New(tr))
-
-	tmpls := template.Must(template.ParseFS(templateFS, "*"))
+	tmpls := template.Must(template.ParseFS(goTemplate, "testdata/go/*"))
 	tmplData := goTemplateData{
 		ModulePath: goModPath,
 		Imports:    imports,
 	}
 
-	return renderTemplates(fs, tmpls, tmplData)
+	if err := renderTemplates(fs, tmpls, tmplData); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 type goTemplatingTemplateData struct {
@@ -457,7 +451,7 @@ func (c *generateCmd) generateGoTemplatingFiles(fs afero.Fs) error {
 		}
 	}
 
-	tmpls := template.Must(template.ParseFS(goTemplatingTemplates, "templates/go-templating/*"))
+	tmpls := template.Must(template.ParseFS(goTemplatingTemplates, "testdata/go-templating/*"))
 	tmplData := goTemplatingTemplateData{
 		ModelIndexPath: modelPath,
 	}

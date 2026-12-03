@@ -270,7 +270,7 @@ func (r *DefaultDiffRenderer) RenderDiffs(groups []dt.XRDiffGroup, errs []dt.Out
 	if len(xrGroups) > 1 {
 		err = r.renderGrouped(groups)
 	} else {
-		err = r.renderFlat(flattenGroups(groups), xrGroups)
+		err = r.renderFlat(groups, xrGroups)
 	}
 
 	if err != nil {
@@ -286,25 +286,25 @@ func (r *DefaultDiffRenderer) RenderDiffs(groups []dt.XRDiffGroup, errs []dt.Out
 // when it or what it composes is not healthy: its health on a line before the
 // diffs, its unhealthy resources without changes after them, and a Health:
 // line after the summary.
-func (r *DefaultDiffRenderer) renderFlat(diffs map[string]*dt.ResourceDiff, xrGroups []dt.XRDiffGroup) error {
+func (r *DefaultDiffRenderer) renderFlat(groups, xrGroups []dt.XRDiffGroup) error {
 	stdout := r.diffOpts.Stdout
 	full := r.diffOpts.FullMessages
+	diffs := flattenGroups(groups)
 
-	var (
-		head, block, described string
-		t                      health.Tally
-	)
+	var head, block, described, healthLine string
 
 	if len(xrGroups) == 1 {
-		g := xrGroups[0]
+		run := groupsRun(r.diffOpts, groups)
+		i := slices.IndexFunc(groups, hasIdentity)
+		g := groups[i]
 		if desc := healthDescription(g.Health.XR, full); len(desc) > 0 {
 			desc[0] = "XR: " + groupTitle(g) + " " + desc[0]
 			head = joinLines(desc) + "\n"
 			described = refKey(g.XR)
 		}
 
-		block = joinLines(unhealthyBlock(g.Health, g.Diffs, nil, full))
-		tallyComposite(&t, g.XR, g.Health, g.Diffs)
+		block = joinLines(ownedBlock(g.Health, run.Owned[i], g.Diffs, full))
+		healthLine = joinLines([]string{health.SummaryLine(run.Counts)})
 	}
 
 	if err := write(stdout, head); err != nil {
@@ -326,7 +326,7 @@ func (r *DefaultDiffRenderer) renderFlat(diffs map[string]*dt.ResourceDiff, xrGr
 	// The block, Summary and Health lines are separated by blank lines from
 	// whatever precedes them.
 	written := head != "" || counts.output > 0
-	for _, s := range []string{block, summaryText(summary), joinLines([]string{health.SummaryLine(t.Counts())})} {
+	for _, s := range []string{block, summaryText(summary), healthLine} {
 		if s == "" || s == "\n" {
 			continue
 		}
@@ -376,10 +376,9 @@ func (r *DefaultDiffRenderer) renderGrouped(groups []dt.XRDiffGroup) error {
 		xrCount     int
 		unchangedXR int
 		errorXR     int
-		t           health.Tally
 	)
 
-	ownedElsewhere := groupsOwnedElsewhere(groups)
+	run := groupsRun(r.diffOpts, groups)
 
 	for i, g := range groups {
 		// An identity-less group (should not normally be mixed in here) has no
@@ -398,9 +397,7 @@ func (r *DefaultDiffRenderer) renderGrouped(groups []dt.XRDiffGroup) error {
 
 		xrCount++
 
-		tallyComposite(&t, g.XR, g.Health, g.Diffs)
-
-		counts, err := r.renderSection(g, ownedElsewhere[i])
+		counts, err := r.renderSection(g, run.Owned[i])
 		if err != nil {
 			return err
 		}
@@ -419,15 +416,15 @@ func (r *DefaultDiffRenderer) renderGrouped(groups []dt.XRDiffGroup) error {
 		return err
 	}
 
-	return writeHealthLine(stdout, &t)
+	return writeHealthLine(stdout, run.Counts)
 }
 
 // renderSection renders one input XR's section: its header and health, then
 // its error, or its diffs, unhealthy resources without changes and summary,
 // or "No changes." with those resources. It returns the section's counts,
-// zero for an errored XR. Its unhealthy resources skip the keys in skip,
-// which another section lists.
-func (r *DefaultDiffRenderer) renderSection(g dt.XRDiffGroup, skip map[string]bool) (diffCounts, error) {
+// zero for an errored XR. Its unhealthy resources are those of g's composed
+// at the indexes in owned, the ones its section lists in the run's health.
+func (r *DefaultDiffRenderer) renderSection(g dt.XRDiffGroup, owned []int) (diffCounts, error) {
 	stdout := r.diffOpts.Stdout
 
 	if _, err := fmt.Fprintf(stdout, "=== %s ===\n\n", groupTitle(g)); err != nil {
@@ -456,7 +453,7 @@ func (r *DefaultDiffRenderer) renderSection(g dt.XRDiffGroup, skip map[string]bo
 		return counts, err
 	}
 
-	block := joinLines(unhealthyBlock(g.Health, g.Diffs, skip, r.diffOpts.FullMessages))
+	block := joinLines(ownedBlock(g.Health, owned, g.Diffs, r.diffOpts.FullMessages))
 
 	if counts.output == 0 {
 		if _, err := fmt.Fprintf(stdout, "No changes.\n\n"); err != nil {

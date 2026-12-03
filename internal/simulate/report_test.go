@@ -659,8 +659,10 @@ func TestHealth(t *testing.T) {
 		plans      map[string]*health.Health // plan name -> health
 		composites []CompositeResult
 		summary    plan.HealthSummary
-		// diffLine, when set, is the Health: line -o diff prints for args.xr.
-		diffLine string
+		// diffLine, when checkDiff is set, is the Health: line -o diff prints
+		// for args.xr.
+		diffLine  string
+		checkDiff bool
 	}
 	type args struct {
 		xr   *dt.XRReport
@@ -831,7 +833,7 @@ func TestHealth(t *testing.T) {
 		},
 		"EqualKeptForMissingProviderPlan": {
 			reason: "An unhealthy equal diff kept only for a provider plan that has none, and composed by no entry, is dropped from the plans, so summary.health and exit bit 4 miss it; " +
-				"the -o diff Health: line still counts it as failing. Pinned as today's divergence (design open question f).",
+				"the -o diff Health: line now counts plans, the same as JSON (D-1), so it prints none.",
 			args: args{
 				xr: &dt.XRReport{Groups: []dt.XRDiffGroup{{
 					XR:    xrRef,
@@ -842,7 +844,7 @@ func TestHealth(t *testing.T) {
 			want: want{
 				plans:      map[string]*health.Health{},
 				composites: []CompositeResult{{Ref: xrPlan, Status: CompositeUnchanged}},
-				diffLine:   "Health: 1 resource failing (Synced=False).",
+				checkDiff:  true,
 			},
 		},
 	}
@@ -871,10 +873,12 @@ func TestHealth(t *testing.T) {
 			if line, want := got.HealthLine(), anyFailing(got); got.Failing() != want {
 				t.Errorf("%s\nFailing(): want %t, got %t; HealthLine() is %q", tc.reason, want, got.Failing(), line)
 			}
-			if tc.want.diffLine != "" {
+			if tc.want.checkDiff {
 				var buf bytes.Buffer
 				opts := renderer.DefaultDiffOptions()
 				opts.Stdout, opts.Stderr = &buf, &bytes.Buffer{}
+				run := xrRun(tc.args.xr, got)
+				opts.Health = &run
 				r := AnnotateXRReport(tc.args.xr, nil)
 				if err := renderer.NewDiffRenderer(tu.TestLogger(t, false), opts).RenderDiffs(r.Groups, r.Errors, r.Warnings); err != nil {
 					t.Fatalf("%s\nRenderDiffs(...): unexpected error: %v", tc.reason, err)

@@ -33,13 +33,7 @@ func refName(ref corev1.ObjectReference) string {
 // resource a nested composite composes is nested under that composite, as in
 // plan output. It skips the keys in skip, which another entry lists.
 func unhealthyBlock(h dt.CompositeHealth, diffs map[string]*dt.ResourceDiff, skip map[string]bool, full bool) []string {
-	listed := map[string]string{}
-
-	for _, d := range diffs {
-		if d.DiffType != dt.DiffTypeEqual {
-			listed[diffKey(d)] = getKindName(d)
-		}
-	}
+	listed := listedDiffs(diffs)
 
 	var items []health.Item
 
@@ -49,15 +43,86 @@ func unhealthyBlock(h dt.CompositeHealth, diffs map[string]*dt.ResourceDiff, ski
 			continue
 		}
 
-		it := health.Item{ID: id, Name: refName(r.ObjectReference), Health: r.Health}
-		if r.Via != nil {
-			it.Via, it.ViaName = refKey(*r.Via), refName(*r.Via)
-		}
-
-		items = append(items, it)
+		items = append(items, blockItem(r))
 	}
 
 	return health.Block(items, listed, full)
+}
+
+// ownedBlock returns the lines listing the resources of h.Composed at the
+// indexes in owned, the unhealthy ones its entry lists in the run's health,
+// that have no changes in diffs, or nil when there is nothing. A resource a
+// nested composite composes is nested under that composite, as in plan
+// output.
+func ownedBlock(h dt.CompositeHealth, owned []int, diffs map[string]*dt.ResourceDiff, full bool) []string {
+	listed := listedDiffs(diffs)
+
+	var items []health.Item
+
+	for _, j := range owned {
+		r := h.Composed[j]
+		if listed[refKey(r.ObjectReference)] != "" {
+			continue
+		}
+
+		items = append(items, blockItem(r))
+	}
+
+	return health.Block(items, listed, full)
+}
+
+// listedDiffs returns, by key, how the diff list names each resource in diffs
+// with changes.
+func listedDiffs(diffs map[string]*dt.ResourceDiff) map[string]string {
+	listed := map[string]string{}
+
+	for _, d := range diffs {
+		if d.DiffType != dt.DiffTypeEqual {
+			listed[diffKey(d)] = getKindName(d)
+		}
+	}
+
+	return listed
+}
+
+// blockItem returns r as an item of an unhealthy block.
+func blockItem(r dt.ResourceHealth) health.Item {
+	it := health.Item{ID: refKey(r.ObjectReference), Name: refName(r.ObjectReference), Health: r.Health}
+	if r.Via != nil {
+		it.Via, it.ViaName = refKey(*r.Via), refName(*r.Via)
+	}
+
+	return it
+}
+
+// groupsRun returns the run's health for groups: opts' when set, else one
+// built from groups, each a composite, which show their diffs themselves. An
+// identity-less group is an empty composite, so it counts nothing.
+func groupsRun(opts DiffOptions, groups []dt.XRDiffGroup) health.Run {
+	if opts.Health != nil {
+		return *opts.Health
+	}
+
+	composites := make([]health.Composite, len(groups))
+
+	var shown []health.Item
+
+	for i, g := range groups {
+		if !hasIdentity(g) {
+			continue
+		}
+
+		composites[i] = health.Composite{Key: refKey(g.XR), Health: g.Health.XR}
+		for _, r := range g.Health.Composed {
+			composites[i].Composed = append(composites[i].Composed, health.Item{ID: refKey(r.ObjectReference), Health: r.Health})
+		}
+
+		for _, d := range g.Diffs {
+			shown = append(shown, health.Item{ID: diffKey(d), Health: health.Of(d.Current.Raw)})
+		}
+	}
+
+	return health.Build(composites, shown)
 }
 
 // joinLines returns lines, each ended by a newline, or "" when there are
@@ -112,8 +177,8 @@ func tallyComposite(t *health.Tally, ref corev1.ObjectReference, h dt.CompositeH
 
 // writeHealthLine writes the run's Health: line to w, or nothing when nothing
 // in it is unhealthy.
-func writeHealthLine(w io.Writer, t *health.Tally) error {
-	line := health.SummaryLine(t.Counts())
+func writeHealthLine(w io.Writer, c health.Counts) error {
+	line := health.SummaryLine(c)
 	if line == "" {
 		return nil
 	}
@@ -121,20 +186,4 @@ func writeHealthLine(w io.Writer, t *health.Tally) error {
 	_, err := fmt.Fprintln(w, line)
 
 	return errors.Wrap(err, "cannot write health summary")
-}
-
-// groupsOwnedElsewhere returns, by group index, the keys each group's
-// unhealthy block skips: a nested XR given as an input with health of its own
-// lists what it composes, so its parent lists neither, as in plan output.
-func groupsOwnedElsewhere(groups []dt.XRDiffGroup) []map[string]bool {
-	entries := make([]health.Entry, len(groups))
-
-	for i, g := range groups {
-		entries[i] = health.Entry{Key: refKey(g.XR), HasHealth: g.Health.XR != nil}
-		for _, c := range g.Health.Composed {
-			entries[i].Composes = append(entries[i].Composes, refKey(c.ObjectReference))
-		}
-	}
-
-	return health.OwnedElsewhere(entries)
 }

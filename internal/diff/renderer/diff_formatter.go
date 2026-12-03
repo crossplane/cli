@@ -10,6 +10,7 @@ import (
 	"github.com/sergi/go-diff/diffmatchpatch"
 
 	t "github.com/crossplane/cli/v2/internal/diff/result"
+	"github.com/crossplane/cli/v2/internal/health"
 )
 
 // DiffOptions holds configuration options for the diff output.
@@ -54,6 +55,11 @@ type DiffOptions struct {
 	// FullMessages prints health condition messages in full, wrapped, rather
 	// than cut to one line.
 	FullMessages bool
+
+	// Health, when set, is the run's health, one composite per group of the
+	// xr diff in order: which group lists each unhealthy resource, and the
+	// Health: line's counts. Nil builds it from the groups.
+	Health *health.Run
 }
 
 // OutputFormat represents the desired output format for diffs.

@@ -249,3 +249,44 @@ func TestRendererFor_FormatBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestRendererFor_TextWithSource(t *testing.T) {
+	in := &pkgvalidate.ValidationResult{
+		Summary: pkgvalidate.ValidationSummary{Total: 4, Valid: 2, Invalid: 1, MissingSchemas: 1},
+		Resources: []pkgvalidate.ResourceValidationResult{
+			{
+				APIVersion: "test.org/v1alpha1", Kind: "Test", Name: "ok",
+				Source: "dir/ok.yaml",
+				Status: pkgvalidate.ValidationStatusValid,
+			},
+			{
+				APIVersion: "test.org/v1alpha1", Kind: "Test", Name: "bad",
+				Source: "dir/bad.yaml",
+				Status: pkgvalidate.ValidationStatusInvalid,
+				Errors: []pkgvalidate.FieldValidationError{{Type: pkgvalidate.FieldErrorTypeSchema, Message: "boom"}},
+			},
+			{
+				APIVersion: "other.org/v1", Kind: "Unknown", Name: "missing",
+				Source: "stdin",
+				Status: pkgvalidate.ValidationStatusMissingSchema,
+			},
+			{
+				APIVersion: "test.org/v1alpha1", Kind: "Test", Name: "no-source",
+				Status: pkgvalidate.ValidationStatusValid,
+			},
+		},
+	}
+
+	want := []string{
+		"[✓] dir/ok.yaml: test.org/v1alpha1, Kind=Test, ok validated successfully",
+		"[x] dir/bad.yaml: schema validation error test.org/v1alpha1, Kind=Test, bad : boom",
+		"[!] stdin: could not find CRD/XRD for: other.org/v1, Kind=Unknown",
+		"[✓] test.org/v1alpha1, Kind=Test, no-source validated successfully",
+		summaryLine(in),
+	}
+
+	got := renderTextLines(t, in, FormatText, Options{})
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("text output: -want, +got:\n%s", diff)
+	}
+}

@@ -444,6 +444,7 @@ func (c *Cmd) loadNamedFunctions(ctx context.Context, log logging.Logger, sp ter
 	generators := generator.AllLanguages(
 		generator.WithGoModelAccessors(cfg.Features.GenerateGoModelAccessors),
 		generator.WithGoRuntimeObjects(cfg.Features.GenerateGoRuntimeObjects),
+		generator.WithGoRequiredObjectFields(cfg.Features.GenerateGoRequiredObjectFields),
 	)
 
 	depMgr := dependency.NewManager(proj, projFS,

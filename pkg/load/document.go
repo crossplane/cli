@@ -147,12 +147,12 @@ func (l *documentLoader) load() ([]Document, error) {
 	case l.dir:
 		var docs []Document
 		err := filepath.Walk(l.source, func(path string, info os.FileInfo, err error) error {
+			// Skip subdirectories even if Walk could not read their contents.
+			if info != nil && info.IsDir() && l.shallow && path != l.source {
+				return filepath.SkipDir
+			}
 			if err != nil {
 				return err
-			}
-			// Skip the subdirectories, but not the directory itself.
-			if info.IsDir() && l.shallow && path != l.source {
-				return filepath.SkipDir
 			}
 			if !isYamlFile(info) {
 				return nil

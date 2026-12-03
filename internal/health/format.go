@@ -266,10 +266,15 @@ type Tally struct {
 	composites map[string]bool
 	resources  map[string]State
 	order      []string
+	// failing is set when anything is added failing, before the first-add
+	// dedup, so a failing resource counted under another state still sets it.
+	failing bool
 }
 
 // Composite adds a composite with key and health h.
 func (t *Tally) Composite(key string, h *Health) {
+	t.failing = t.failing || (h != nil && h.State == Failing)
+
 	if t.composites == nil {
 		t.composites = map[string]bool{}
 	}
@@ -285,6 +290,8 @@ func (t *Tally) Resource(key string, h *Health) {
 	if h == nil {
 		return
 	}
+
+	t.failing = t.failing || h.State == Failing
 
 	if t.resources == nil {
 		t.resources = map[string]State{}

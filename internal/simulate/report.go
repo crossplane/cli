@@ -261,26 +261,16 @@ func (a *assembler) addComposite(c CompositeResult, h dt.CompositeHealth) {
 // entry and lists what it composes itself; its parent lists neither. So a
 // resource is listed under the most deeply nested composite entry that
 // composes it, once.
-func (a *assembler) unhealthy() {
+func (a *assembler) unhealthy(run health.Run) {
 	planned := map[string]bool{}
 	for _, p := range a.plans {
 		planned[health.Key(p.APIVersion, p.Kind, p.Namespace, p.Name)] = true
 	}
 
-	entries := make([]health.Entry, len(a.composed))
-	for i, composed := range a.composed {
-		c := a.composites[i]
-		entries[i] = health.Entry{Key: healthKey(c.Ref), HasHealth: c.Health != nil}
-		for _, r := range composed {
-			entries[i].Composes = append(entries[i].Composes, health.Key(r.APIVersion, r.Kind, r.Namespace, r.Name))
-		}
-	}
-	ownedElsewhere := health.OwnedElsewhere(entries)
-
-	for i, composed := range a.composed {
-		for _, r := range composed {
-			id := health.Key(r.APIVersion, r.Kind, r.Namespace, r.Name)
-			if !r.Health.Unhealthy() || planned[id] || ownedElsewhere[i][id] {
+	for i, owned := range run.Owned {
+		for _, j := range owned {
+			r := a.composed[i][j]
+			if planned[health.Key(r.APIVersion, r.Kind, r.Namespace, r.Name)] {
 				continue
 			}
 			u := UnhealthyResource{Ref: resourceRef(r.ObjectReference), Health: r.Health}
@@ -291,6 +281,19 @@ func (a *assembler) unhealthy() {
 			a.composites[i].Unhealthy = append(a.composites[i].Unhealthy, u)
 		}
 	}
+}
+
+// run builds the run's health from every composite, what it composed, and
+// the plans.
+func (a *assembler) run() health.Run {
+	composites := make([]health.Composite, len(a.composites))
+	for i, c := range a.composites {
+		composites[i] = health.Composite{Key: healthKey(c.Ref), Health: c.Health}
+		for _, r := range a.composed[i] {
+			composites[i].Composed = append(composites[i].Composed, health.Item{ID: health.Key(r.APIVersion, r.Kind, r.Namespace, r.Name), Health: r.Health})
+		}
+	}
+	return health.Build(composites, planItems(a.plans))
 }
 
 // addDiffs adds a plan per diff, in the structured renderer's canonical order.
@@ -421,7 +424,8 @@ func (a *assembler) addRunErrors(all, owned []dt.OutputError) {
 }
 
 func (a *assembler) result(warnings []dt.OutputWarning) Result {
-	a.unhealthy()
+	run := a.run()
+	a.unhealthy(run)
 	res := NewResult(a.plans, a.composites, a.errors)
 	if a.provider == nil {
 		res.Notes = []string{noteProviderPlanNotRun}

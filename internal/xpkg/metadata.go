@@ -18,6 +18,7 @@ package xpkg
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/spf13/afero"
 	apiextv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -119,21 +120,31 @@ func convertXRDv2ToV1(xrd *xrdv2.CompositeResourceDefinition) (*xrdv1.CompositeR
 	return v1XRD, nil
 }
 
+// CategoryManaged is the CRD category every managed resource kind carries.
+const CategoryManaged = "managed"
+
 func crdFilename(plural, group string) string {
 	return fmt.Sprintf("%s.%s.yaml", plural, group)
 }
 
-// GroupKinds returns the group and kind of every CustomResourceDefinition in
-// the package. XRDs and other objects are skipped: for routing resources to a
-// provider's diff server only the provider's own CRDs matter.
-func GroupKinds(pkg *parser.Package) []schema.GroupKind {
+// ManagedGroupKinds returns the group and kind of every managed resource
+// CustomResourceDefinition in the package: those in the managed category, which
+// Crossplane providers declare on every managed resource CRD (upjet generates
+// it). XRDs, other objects and
+// CRDs outside the category (ProviderConfig, ProviderConfigUsage, ...) are
+// skipped: a provider's diff server plans only its managed resources.
+func ManagedGroupKinds(pkg *parser.Package) []schema.GroupKind {
 	var gks []schema.GroupKind
 	for _, obj := range pkg.GetObjects() {
 		switch c := obj.(type) {
 		case *apiextv1.CustomResourceDefinition:
-			gks = append(gks, schema.GroupKind{Group: c.Spec.Group, Kind: c.Spec.Names.Kind})
+			if slices.Contains(c.Spec.Names.Categories, CategoryManaged) {
+				gks = append(gks, schema.GroupKind{Group: c.Spec.Group, Kind: c.Spec.Names.Kind})
+			}
 		case *apiextv1beta1.CustomResourceDefinition:
-			gks = append(gks, schema.GroupKind{Group: c.Spec.Group, Kind: c.Spec.Names.Kind})
+			if slices.Contains(c.Spec.Names.Categories, CategoryManaged) {
+				gks = append(gks, schema.GroupKind{Group: c.Spec.Group, Kind: c.Spec.Names.Kind})
+			}
 		}
 	}
 	return gks

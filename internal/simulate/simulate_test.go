@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"testing"
 	"time"
@@ -178,7 +179,7 @@ func TestPlanner(t *testing.T) {
 			"metadata":   map[string]any{"name": "vpcs.ec2.aws.upbound.io"},
 			"spec": map[string]any{
 				"group": "ec2.aws.upbound.io",
-				"names": map[string]any{"kind": "VPC", "listKind": "VPCList", "plural": "vpcs", "singular": "vpc"},
+				"names": map[string]any{"kind": "VPC", "listKind": "VPCList", "plural": "vpcs", "singular": "vpc", "categories": []any{"crossplane", "managed", "aws"}},
 				"scope": "Cluster",
 				"versions": []any{map[string]any{
 					"name":   "v1beta1",
@@ -252,7 +253,7 @@ func TestPlanner(t *testing.T) {
 			"metadata":   map[string]any{"name": "vpcs.ec2.aws.upbound.io"},
 			"spec": map[string]any{
 				"group": "ec2.aws.upbound.io",
-				"names": map[string]any{"kind": "VPC", "listKind": "VPCList", "plural": "vpcs", "singular": "vpc"},
+				"names": map[string]any{"kind": "VPC", "listKind": "VPCList", "plural": "vpcs", "singular": "vpc", "categories": []any{"crossplane", "managed", "aws"}},
 				"scope": "Cluster",
 				"versions": []any{map[string]any{
 					"name":   "v1beta1",
@@ -720,6 +721,78 @@ func TestPlannerApplierFlags(t *testing.T) {
 			}
 			if diff := cmp.Diff(tc.want.warning, stderr.String()); diff != "" {
 				t.Errorf("\n%s\nPlan(...): -want warning, +got:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}
+
+func TestPlannerCRDCategory(t *testing.T) {
+	ctx := context.Background()
+
+	s := runtime.NewScheme()
+	s.AddKnownTypeWithName(vpcGVK, &unstructured.Unstructured{})
+	s.AddKnownTypeWithName(vpcGVK.GroupVersion().WithKind("VPCList"), &unstructured.UnstructuredList{})
+	rm := meta.NewDefaultRESTMapper([]schema.GroupVersion{vpcGVK.GroupVersion()})
+	rm.Add(vpcGVK, meta.RESTScopeRoot)
+
+	providerConfigLike := providerConfigLikeCRD()
+
+	type args struct {
+		crds   []runtime.Object
+		crdErr error
+	}
+	type want struct {
+		canPlan     bool
+		approximate bool
+		calls       int
+	}
+
+	cases := map[string]struct {
+		reason string
+		args   args
+		want   want
+	}{
+		"ManagedCRDPlans": {
+			reason: "A routed kind whose cluster CRD is a managed resource is planned by its diff server.",
+			args:   args{crds: []runtime.Object{vpcCRD("")}},
+			want:   want{canPlan: true, calls: 1},
+		},
+		"NonManagedCRDFallsBack": {
+			reason: "A routed kind whose cluster CRD is not a managed resource, such as a development server's ProviderConfig, takes the cluster diff.",
+			args:   args{crds: []runtime.Object{providerConfigLike}},
+			want:   want{approximate: true},
+		},
+		"MissingCRDPlans": {
+			reason: "A routed kind the cluster holds no CRD for is still sent to its diff server.",
+			want:   want{canPlan: true, calls: 1},
+		},
+		"CRDLookupErrorPlans": {
+			reason: "A routed kind whose CRD cannot be read is still sent to its diff server.",
+			args:   args{crds: []runtime.Object{providerConfigLike}, crdErr: errors.New("boom")},
+			want:   want{canPlan: true, calls: 1},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			crds, dc := newCRDs(t, tc.args.crds...)
+			if tc.args.crdErr != nil {
+				failing := true
+				failCRDGets(dc, &failing, tc.args.crdErr)
+			}
+			kube := fake.NewClientBuilder().WithScheme(s).WithObjects(vpc("a", "10.0.0.0/16")).Build()
+			pc := &countingPlanClient{rsp: &diffv1alpha1.PlanResponse{Action: diffv1alpha1.Action_ACTION_NO_OP}}
+			p := NewPlanner(kube, rm, crds, "default", &vpcRouter{client: pc}, time.Second)
+
+			if got := p.CanPlan(ctx, vpcGVK); got != tc.want.canPlan {
+				t.Errorf("\n%s\nCanPlan(...): want %t, got %t", tc.reason, tc.want.canPlan, got)
+			}
+			got := p.Plan(ctx, vpc("a", "10.1.0.0/16"))
+			if got.Approximate != tc.want.approximate || got.Error != "" {
+				t.Errorf("\n%s\nPlan(...): want approximate %t and no error, got %+v", tc.reason, tc.want.approximate, got)
+			}
+			if pc.calls != tc.want.calls {
+				t.Errorf("\n%s\nPlan(...): want %d diff server calls, got %d", tc.reason, tc.want.calls, pc.calls)
 			}
 		})
 	}

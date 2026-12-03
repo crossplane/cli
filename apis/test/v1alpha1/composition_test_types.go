@@ -26,6 +26,7 @@ import (
 // CompositionTest YAML file, so test fixtures stay portable.
 //
 // +kubebuilder:object:root=true
+// +kubebuilder:resource:scope=Cluster,categories=crossplane
 type CompositionTest struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -38,6 +39,8 @@ type CompositionTestSpec struct {
 	// Tests are the composition test cases defined by this test suite
 	// file. Each test case has its own inputs and is executed
 	// independently.
+	//
+	// +kubebuilder:validation:MinItems=1
 	Tests []CompositionTestCase `json:"tests"`
 }
 
@@ -45,6 +48,8 @@ type CompositionTestSpec struct {
 // CompositionTest's spec.tests list.
 type CompositionTestCase struct {
 	// Name is the human-readable name of this test case.
+	//
+	// +kubebuilder:validation:XValidation:rule="self.trim() != ''",message="must not be blank"
 	Name string `json:"name"`
 
 	// Inputs are the inputs handed to the render pipeline for this test case.
@@ -66,21 +71,21 @@ type CompositionTestInputs struct {
 	// Functions are the Composition Functions used by the Composition's
 	// pipeline. Optional when every pipeline step references its function by
 	// OCI reference, or when run in a project, as for render.
-	Functions Resources `json:"functions,omitempty"`
+	Functions *Resources `json:"functions,omitempty"`
 
 	// XRD is the CompositeResourceDefinition that defines the XR's
 	// schema and properties. Optional.
-	XRD Resource `json:"xrd,omitempty"`
+	XRD *Resource `json:"xrd,omitempty"`
 
 	// ObservedResources is the observed state of the composed resources. Optional.
-	ObservedResources Resources `json:"observedResources,omitempty"`
+	ObservedResources *Resources `json:"observedResources,omitempty"`
 
 	// RequiredResources are the resources that the Function pipeline asks for
 	// (required resources). Optional.
-	RequiredResources Resources `json:"requiredResources,omitempty"`
+	RequiredResources *Resources `json:"requiredResources,omitempty"`
 
 	// FunctionCredentials are the credentials to use for the Functions. Optional.
-	FunctionCredentials Resources `json:"functionCredentials,omitempty"`
+	FunctionCredentials *Resources `json:"functionCredentials,omitempty"`
 }
 
 // CompositionTestList is a list of CompositionTest objects.

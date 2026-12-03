@@ -26,6 +26,7 @@ import (
 // file.
 //
 // +kubebuilder:object:root=true
+// +kubebuilder:resource:scope=Cluster,categories=crossplane
 type OperationTest struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -38,12 +39,16 @@ type OperationTestSpec struct {
 	// Tests are the operation test cases defined by this test suite
 	// file. Each test case has its own inputs and is executed
 	// independently.
+	//
+	// +kubebuilder:validation:MinItems=1
 	Tests []OperationTestCase `json:"tests"`
 }
 
 // OperationTestCase is one operation test case within an OperationTest's spec.tests list.
 type OperationTestCase struct {
 	// Name is the human-readable name of this test case.
+	//
+	// +kubebuilder:validation:XValidation:rule="self.trim() != ''",message="must not be blank"
 	Name string `json:"name"`
 
 	// Inputs are the inputs handed to the render pipeline for this test case.
@@ -60,14 +65,14 @@ type OperationTestInputs struct {
 	// Functions are the Composition Functions used by the Operation's
 	// pipeline. Optional when every pipeline step references its function by
 	// OCI reference, or when run in a project, as for render.
-	Functions Resources `json:"functions,omitempty"`
+	Functions *Resources `json:"functions,omitempty"`
 
 	// RequiredResources are the resources that the Function pipeline asks for
 	// (required resources). Optional.
-	RequiredResources Resources `json:"requiredResources,omitempty"`
+	RequiredResources *Resources `json:"requiredResources,omitempty"`
 
 	// FunctionCredentials are the credentials to use for the Functions. Optional.
-	FunctionCredentials Resources `json:"functionCredentials,omitempty"`
+	FunctionCredentials *Resources `json:"functionCredentials,omitempty"`
 }
 
 // OperationTestList is a list of OperationTest objects.

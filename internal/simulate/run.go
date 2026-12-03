@@ -534,8 +534,12 @@ func (c *Runner) renderCompReport(k *kong.Context, logger logging.Logger, o *dt.
 	if c.hintNewCompositions {
 		hints = newCompositionNotes(o)
 	}
-	return c.renderReport(k, logger, runErr, FromCompReport(o, plans, c.keep), hints, o.HasChanges(), dt.CompDryRunWarnings(o), func(opts renderer.DiffOptions) error {
+	res := FromCompReport(o, plans, c.keep)
+	return c.renderReport(k, logger, runErr, res, hints, o.HasChanges(), dt.CompDryRunWarnings(o), func(opts renderer.DiffOptions) error {
 		opts.MinimizeComposition = c.sel.MinimizeComposition
+		// The Health: line counts the plans, as summary.health does.
+		run := compRun(o, res)
+		opts.Health = &run
 		// Annotated even without plans, so a Secret's values are redacted.
 		o = AnnotateCompReport(o, plans)
 		return renderer.NewDefaultCompDiffRenderer(logger, renderer.NewDiffRenderer(logger, opts), opts).RenderCompDiff(o)

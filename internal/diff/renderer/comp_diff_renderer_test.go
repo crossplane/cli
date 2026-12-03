@@ -927,7 +927,7 @@ func TestRenderImpactAnalysisEmpty(t *testing.T) {
 			opts.Stderr = &bytes.Buffer{}
 			opts.UseColors = false
 			r := NewDefaultCompDiffRenderer(tu.TestLogger(t, false), NewDiffRenderer(tu.TestLogger(t, false), opts), opts)
-			if err := r.(*DefaultCompDiffRenderer).renderImpactAnalysis(&dt.CompositionDiff{ImpactAnalysis: tc.impacts}, nil); err != nil {
+			if err := r.(*DefaultCompDiffRenderer).renderImpactAnalysis(&dt.CompositionDiff{ImpactAnalysis: tc.impacts}, make([][]int, len(tc.impacts))); err != nil {
 				t.Fatalf("\n%s\nrenderImpactAnalysis(...): unexpected error: %v", tc.reason, err)
 			}
 			if !strings.Contains(stdout.String(), tc.want.message) {

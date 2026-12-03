@@ -26,6 +26,7 @@ import (
 // CompositionTest YAML file, so test fixtures stay portable.
 //
 // +kubebuilder:object:root=true
+// +kubebuilder:resource:scope=Cluster,categories=crossplane
 type CompositionTest struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -38,6 +39,8 @@ type CompositionTestSpec struct {
 	// Tests are the composition test cases defined by this test suite
 	// file. Each test case has its own inputs and is executed
 	// independently.
+	//
+	// +kubebuilder:validation:MinItems=1
 	Tests []CompositionTestCase `json:"tests"`
 }
 
@@ -45,6 +48,8 @@ type CompositionTestSpec struct {
 // CompositionTest's spec.tests list.
 type CompositionTestCase struct {
 	// Name is the human-readable name of this test case.
+	//
+	// +kubebuilder:validation:XValidation:rule="self.trim() != ''",message="must not be blank"
 	Name string `json:"name"`
 
 	// Inputs are the inputs handed to the render pipeline for this test case.
@@ -88,11 +93,18 @@ type CompositionTestInputs struct {
 	// RequiredSchemas is the path to a directory of JSON files with OpenAPI schemas
 	// for the Functions. Resolved relative to the directory containing the enclosing
 	// test file. Optional.
+	//
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="self.trim() != ''",message="must not be blank"
 	RequiredSchemas string `json:"requiredSchemas,omitempty"`
 
 	// ContextFiles are the keys of the context of the Function pipeline, each with
 	// the path to a file that has its value, as JSON or YAML. Paths are resolved relative to the
 	// directory containing the enclosing test file. Optional.
+	//
+	// +optional
+	// +kubebuilder:validation:MinProperties=1
+	// +kubebuilder:validation:XValidation:rule="self.all(k, k.trim() != '' && self[k].trim() != '')",message="keys and paths must not be blank"
 	ContextFiles map[string]string `json:"contextFiles,omitempty"`
 
 	// FunctionCredentials are the credentials to use for the Functions. Optional.

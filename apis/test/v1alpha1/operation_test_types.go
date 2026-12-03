@@ -26,6 +26,7 @@ import (
 // file.
 //
 // +kubebuilder:object:root=true
+// +kubebuilder:resource:scope=Cluster,categories=crossplane
 type OperationTest struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -38,12 +39,16 @@ type OperationTestSpec struct {
 	// Tests are the operation test cases defined by this test suite
 	// file. Each test case has its own inputs and is executed
 	// independently.
+	//
+	// +kubebuilder:validation:MinItems=1
 	Tests []OperationTestCase `json:"tests"`
 }
 
 // OperationTestCase is one operation test case within an OperationTest's spec.tests list.
 type OperationTestCase struct {
 	// Name is the human-readable name of this test case.
+	//
+	// +kubebuilder:validation:XValidation:rule="self.trim() != ''",message="must not be blank"
 	Name string `json:"name"`
 
 	// Inputs are the inputs handed to the render pipeline for this test case.
@@ -81,11 +86,18 @@ type OperationTestInputs struct {
 	// RequiredSchemas is the path to a directory of JSON files with OpenAPI schemas
 	// for the Functions. Resolved relative to the directory containing the enclosing
 	// test file. Optional.
+	//
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="self.trim() != ''",message="must not be blank"
 	RequiredSchemas string `json:"requiredSchemas,omitempty"`
 
 	// ContextFiles are the keys of the context of the Function pipeline, each with
 	// the path to a file that has its value, as JSON or YAML. Paths are resolved relative to the
 	// directory containing the enclosing test file. Optional.
+	//
+	// +optional
+	// +kubebuilder:validation:MinProperties=1
+	// +kubebuilder:validation:XValidation:rule="self.all(k, k.trim() != '' && self[k].trim() != '')",message="keys and paths must not be blank"
 	ContextFiles map[string]string `json:"contextFiles,omitempty"`
 
 	// FunctionCredentials are the credentials to use for the Functions. Optional.

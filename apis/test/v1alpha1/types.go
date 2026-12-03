@@ -35,14 +35,22 @@ const OperationTestKind = "OperationTest"
 // Resource specifies a single Kubernetes resource as either an inline raw
 // value or a path to a manifest file. When the input is given, exactly one
 // of Raw or Path must be set; they are mutually exclusive.
+//
+// +kubebuilder:validation:XValidation:rule="has(self.raw) != has(self.path)",message="exactly one of raw or path must be set"
 type Resource struct {
 	// Raw is an inline representation of the resource. Its content is not
 	// checked by the schema, but by loading it. Mutually exclusive with Path.
+	//
+	// +optional
+	// +kubebuilder:validation:EmbeddedResource
 	Raw *runtime.RawExtension `json:"raw,omitempty"`
 
 	// Path is the path to a resource manifest. Resolved relative to the
 	// directory containing the enclosing test file. Mutually exclusive
 	// with Raw.
+	//
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="self.trim() != ''",message="must not be blank"
 	Path string `json:"path,omitempty"`
 }
 
@@ -50,13 +58,21 @@ type Resource struct {
 // raw list or a path to a manifest or directory of manifests. When the input
 // is given, exactly one of Raw or Path must be set; they are mutually
 // exclusive.
+//
+// +kubebuilder:validation:XValidation:rule="has(self.raw) != has(self.path)",message="exactly one of raw or path must be set"
 type Resources struct {
 	// Raw is an inline list of resources, each of which must be an object.
 	// Mutually exclusive with Path.
+	//
+	// +optional
+	// +kubebuilder:validation:MinItems=1
 	Raw []runtime.RawExtension `json:"raw,omitempty"`
 
 	// Path is the path to a resource manifest or a directory of manifests.
 	// Resolved relative to the directory containing the enclosing test
 	// file. Mutually exclusive with Raw.
+	//
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="self.trim() != ''",message="must not be blank"
 	Path string `json:"path,omitempty"`
 }

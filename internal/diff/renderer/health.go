@@ -28,27 +28,6 @@ func refName(ref corev1.ObjectReference) string {
 	return ref.Kind + "/" + ref.Name
 }
 
-// unhealthyBlock returns the lines listing what a composite composes that is
-// not healthy and has no changes in diffs, or nil when there is nothing. A
-// resource a nested composite composes is nested under that composite, as in
-// plan output. It skips the keys in skip, which another entry lists.
-func unhealthyBlock(h dt.CompositeHealth, diffs map[string]*dt.ResourceDiff, skip map[string]bool, full bool) []string {
-	listed := listedDiffs(diffs)
-
-	var items []health.Item
-
-	for _, r := range h.Composed {
-		id := refKey(r.ObjectReference)
-		if !r.Health.Unhealthy() || listed[id] != "" || skip[id] {
-			continue
-		}
-
-		items = append(items, blockItem(r))
-	}
-
-	return health.Block(items, listed, full)
-}
-
 // ownedBlock returns the lines listing the resources of h.Composed at the
 // indexes in owned, the unhealthy ones its entry lists in the run's health,
 // that have no changes in diffs, or nil when there is nothing. A resource a
@@ -155,24 +134,6 @@ func healthDescription(h *health.Health, full bool) []string {
 	}
 
 	return lines
-}
-
-// tallyComposite adds a top-level composite with ref and health h, and what
-// it composes, to t. A composite without health, as one not yet in the
-// cluster or whose processing errored, is not counted as a composite, as in
-// plan output; where its parent composes it, it counts as a resource.
-func tallyComposite(t *health.Tally, ref corev1.ObjectReference, h dt.CompositeHealth, diffs map[string]*dt.ResourceDiff) {
-	if h.XR != nil {
-		t.Composite(refKey(ref), h.XR)
-	}
-
-	for _, d := range diffs {
-		t.Resource(diffKey(d), health.Of(d.Current.Raw))
-	}
-
-	for _, r := range h.Composed {
-		t.Resource(refKey(r.ObjectReference), r.Health)
-	}
 }
 
 // writeHealthLine writes the run's Health: line to w, or nothing when nothing

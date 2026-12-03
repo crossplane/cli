@@ -37,6 +37,7 @@ import (
 	"github.com/crossplane/cli/v2/cmd/crossplane/trace/internal/printer"
 	"github.com/crossplane/cli/v2/pkg/resource"
 	"github.com/crossplane/cli/v2/pkg/resource/xpkg"
+	"github.com/crossplane/cli/v2/pkg/resource/xrm"
 )
 
 // The window size watch mode renders at when Hooks.Headless is set.
@@ -107,7 +108,7 @@ func renderTreeToString(p printer.Printer, tree *resource.Resource) (string, err
 }
 
 // watchResourceTree watches the resource tree until it's deleted.
-func (c *Cmd) watchResourceTree(ctx context.Context, k *kong.Context, logger logging.Logger, kClient client.Client, root *resource.Resource, mapping *meta.RESTMapping, p printer.Printer) error {
+func (c *Cmd) watchResourceTree(ctx context.Context, k *kong.Context, logger logging.Logger, kClient client.Client, root *resource.Resource, mapping *meta.RESTMapping, rmapper meta.RESTMapper, p printer.Printer) error {
 	// Create a watch for the specific resource
 	opts := &client.ListOptions{
 		Namespace:     root.Unstructured.GetNamespace(),
@@ -136,7 +137,7 @@ func (c *Cmd) watchResourceTree(ctx context.Context, k *kong.Context, logger log
 	prog := tea.NewProgram(treeModel{}, progOpts...)
 
 	// Start producer loop in background
-	go c.watchProducer(ctx, logger, kClient, root, mapping, p, prog, w)
+	go c.watchProducer(ctx, logger, kClient, root, mapping, rmapper, p, prog, w)
 
 	// Run Bubble Tea (blocks until quit)
 	_, err = prog.Run()
@@ -144,7 +145,7 @@ func (c *Cmd) watchResourceTree(ctx context.Context, k *kong.Context, logger log
 }
 
 // watchProducer runs the watch loop and sends updates to Bubble Tea.
-func (c *Cmd) watchProducer(ctx context.Context, logger logging.Logger, kClient client.Client, root *resource.Resource, mapping *meta.RESTMapping, p printer.Printer, prog *tea.Program, w watch.Interface) {
+func (c *Cmd) watchProducer(ctx context.Context, logger logging.Logger, kClient client.Client, root *resource.Resource, mapping *meta.RESTMapping, rmapper meta.RESTMapper, p printer.Printer, prog *tea.Program, w watch.Interface) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 
@@ -153,7 +154,7 @@ func (c *Cmd) watchProducer(ctx context.Context, logger logging.Logger, kClient 
 
 	// Helper to fetch and render the resource tree, then send to Bubble Tea
 	renderAndSend := func() error {
-		rendered, err := c.renderCurrentTree(ctx, logger, kClient, root, mapping, p)
+		rendered, err := c.renderCurrentTree(ctx, logger, kClient, root, mapping, rmapper, p)
 		if err != nil {
 			return err
 		}
@@ -212,7 +213,7 @@ func (c *Cmd) watchProducer(ctx context.Context, logger logging.Logger, kClient 
 
 // renderCurrentTree re-fetches the resource tree and renders it, returning an
 // empty string once the resource is deleted.
-func (c *Cmd) renderCurrentTree(ctx context.Context, logger logging.Logger, kClient client.Client, root *resource.Resource, mapping *meta.RESTMapping, p printer.Printer) (string, error) {
+func (c *Cmd) renderCurrentTree(ctx context.Context, logger logging.Logger, kClient client.Client, root *resource.Resource, mapping *meta.RESTMapping, rmapper meta.RESTMapper, p printer.Printer) (string, error) {
 	current := resource.GetResource(ctx, kClient, &v1.ObjectReference{
 		Kind:       root.Unstructured.GetKind(),
 		APIVersion: root.Unstructured.GetAPIVersion(),
@@ -234,7 +235,15 @@ func (c *Cmd) renderCurrentTree(ctx context.Context, logger logging.Logger, kCli
 		return "", err
 	}
 
-	if !xpkg.IsPackageType(mapping.GroupVersionKind.GroupKind()) {
+	isPackage := xpkg.IsPackageType(mapping.GroupVersionKind.GroupKind())
+
+	// Re-root at the topmost ancestor on every refresh, if requested: the
+	// watch stays on the requested resource, only the rendered tree climbs.
+	if c.ShowAncestors && !isPackage {
+		tree = xrm.WithAncestors(ctx, kClient, rmapper, tree)
+	}
+
+	if !isPackage {
 		if err := c.enrichOperations(ctx, kClient, tree); err != nil {
 			// The tree was already fetched and can still render without
 			// operations; keep the watch alive and try again on the next

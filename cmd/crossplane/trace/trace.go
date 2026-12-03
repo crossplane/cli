@@ -36,6 +36,7 @@ import (
 
 	"github.com/crossplane/cli/v2/cmd/crossplane/internal"
 	"github.com/crossplane/cli/v2/cmd/crossplane/trace/internal/printer"
+	"github.com/crossplane/cli/v2/internal/config"
 	"github.com/crossplane/cli/v2/internal/kube"
 	"github.com/crossplane/cli/v2/pkg/resource"
 	"github.com/crossplane/cli/v2/pkg/resource/ops"
@@ -73,7 +74,7 @@ type Cmd struct {
 	// TODO(phisco): add support for all the usual kubectl flags; configFlags := genericclioptions.NewConfigFlags(true).AddFlags(...)
 	Context                   string `default:""                                    help:"Kubernetes context."                         name:"context"                                                                 predictor:"context"              short:"c"`
 	Namespace                 string `default:""                                    help:"Namespace of the resource."                  name:"namespace"                                                               predictor:"namespace"            short:"n"`
-	Output                    string `default:"default"                             enum:"default,wide,json,dot,yaml"                  help:"Output format. One of: default, wide, json, dot, yaml."                  name:"output"                    short:"o"`
+	Output                    string `help:"Output format. One of: default, wide, json, dot, yaml, or custom-columns=<spec> with a comma-separated list of HEADER:JSONPATH columns, as kubectl. Defaults to the trace.output value from the CLI configuration file, if set, or default." name:"output" short:"o"`
 	ShowConnectionSecrets     bool   `help:"Show connection secrets in the output." name:"show-connection-secrets"                     short:"s"`
 	ShowOperations            string `default:"none"                                enum:"none,triggered,all"                          help:"Show operations related to each resource. One of: none, triggered, all." name:"show-operations"`
 	ShowPackageDependencies   string `default:"unique"                              enum:"unique,all,none"                             help:"Show package dependencies in the output. One of: unique, all, none."     name:"show-package-dependencies"`
@@ -152,16 +153,28 @@ func (c *Cmd) setupKubeClient(logger logging.Logger) (clientcmd.ClientConfig, cl
 }
 
 // Run runs the trace command.
-func (c *Cmd) Run(ctx context.Context, k *kong.Context, logger logging.Logger) error {
+func (c *Cmd) Run(ctx context.Context, k *kong.Context, logger logging.Logger, cfg *config.Config) error {
 	logger = logger.WithValues("Resource", c.Resource, "Name", c.Name)
 
+	// Resolve the output format: the --output flag wins, then the
+	// trace.output value from the CLI configuration file, then the default
+	// format.
+	output := c.Output
+	if output == "" {
+		output = cfg.Trace.Output
+	}
+
+	if output == "" {
+		output = string(printer.TypeDefault)
+	}
+
 	// Init new printer
-	p, err := printer.New(c.Output)
+	p, err := printer.New(output)
 	if err != nil {
 		return errors.Wrap(err, errInitPrinter)
 	}
 
-	logger.Debug("Built printer", "output", c.Output)
+	logger.Debug("Built printer", "output", output)
 
 	clientconfig, client, rmapper, err := c.setupKubeClient(logger)
 	if err != nil {

@@ -704,17 +704,24 @@ var pullNoise = regexp.MustCompile(`"[^"]*"|https?://\S+`)
 func pullFailureText(err error, image string) string {
 	msg := pullNoise.ReplaceAllString(err.Error(), " ")
 	// The daemon may print the reference fully qualified rather than as given.
-	// ponytail: a bare, unquoted repository name (no registry or tag) is left
-	// in; the daemon quotes references, so strip that form too only if a real
-	// message shows otherwise.
+	// ponytail: only forms containing '/', ':', '@' or '.' are stripped, so a
+	// bare one-word name such as "timeout" can't erase the daemon's own words.
+	// Such a name, if printed unquoted, stays in and can still match a keyword;
+	// the daemon quotes references, so revisit only if a real message shows
+	// otherwise.
 	names := []string{image}
 	if ref, perr := name.ParseReference(image); perr == nil {
 		names = append(names, ref.Name(), ref.Context().Name())
 	}
 	for _, n := range names {
-		if n != "" {
-			msg = strings.ReplaceAll(msg, n, " ")
+		if !strings.ContainsAny(n, "/:@.") {
+			continue
 		}
+		// Bound the match on characters that can't continue a reference, so
+		// ghcr.io/fn isn't stripped from inside ghcr.io/fnx or ghcr.io/fn:v2. A
+		// trailing ':' is allowed when it ends the reference, as in "ref: EOF".
+		re := regexp.MustCompile(`(^|[^\w./:@-])` + regexp.QuoteMeta(n) + `($|:?[^\w./:@-]|:$)`)
+		msg = re.ReplaceAllString(msg, "${1} ${2}")
 	}
 	return strings.ToLower(msg)
 }

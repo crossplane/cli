@@ -162,6 +162,33 @@ func TestPullImage(t *testing.T) {
 				attempts: 1,
 			},
 		},
+		"TransientErrorWithTimeoutImageRetried": {
+			reason: "A bare image name must not erase the daemon's timeout keyword from the failure.",
+			args: args{
+				image: "timeout",
+				pull:  sequence(fake.ImagePullStream(`{"errorDetail":{"message":"net/http: TLS handshake timeout"}}`), fake.ImagePullDone),
+			},
+			want: want{attempts: 2},
+		},
+		"TransientErrorWithEOFImageRetried": {
+			reason: "A bare image name must not erase the daemon's EOF keyword from the failure.",
+			args: args{
+				image: "eof",
+				pull:  sequence(fail(errors.New("unexpected EOF")), fake.ImagePullDone),
+			},
+			want: want{attempts: 2},
+		},
+		"UnauthorizedWithDeniedImageNotRetried": {
+			reason: "A real authentication failure should not be retried when the image is named denied.",
+			args: args{
+				image: "denied",
+				pull:  fake.ImagePullStream(`{"errorDetail":{"message":"unauthorized: authentication required"}}`),
+			},
+			want: want{
+				err:      &jsonstream.Error{Message: "unauthorized: authentication required"},
+				attempts: 1,
+			},
+		},
 		"ContextCancelled": {
 			reason: "A cancelled context should stop the pull without retrying.",
 			args: args{

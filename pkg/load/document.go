@@ -107,9 +107,10 @@ func NewExactDocumentLoader(sources []string, opts ...DocumentLoaderOption) (Doc
 }
 
 type documentLoader struct {
-	source string
-	dir    bool
-	stdin  io.Reader
+	source  string
+	dir     bool
+	stdin   io.Reader
+	shallow bool
 }
 
 func newDocumentLoader(source string, stdin io.Reader) (*documentLoader, error) {
@@ -148,6 +149,10 @@ func (l *documentLoader) load() ([]Document, error) {
 		err := filepath.Walk(l.source, func(path string, info os.FileInfo, err error) error {
 			if err != nil {
 				return err
+			}
+			// Skip the subdirectories, but not the directory itself.
+			if info.IsDir() && l.shallow && path != l.source {
+				return filepath.SkipDir
 			}
 			if !isYamlFile(info) {
 				return nil

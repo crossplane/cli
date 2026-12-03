@@ -63,13 +63,13 @@ func NewLoader(input string) (Loader, error) {
 }
 
 func newLoader(input string) (Loader, error) {
-	return newSourceLoader(input, false)
+	return newSourceLoader(input, false, false)
 }
 
 // newSourceLoader returns the Loader for one input. With skipPipelineInputs,
 // the loader doesn't return Composition pipeline step inputs as manifests of
-// their own.
-func newSourceLoader(input string, skipPipelineInputs bool) (Loader, error) {
+// their own. With shallow, subdirectories are not searched.
+func newSourceLoader(input string, skipPipelineInputs, shallow bool) (Loader, error) {
 	l, err := newDocumentLoader(input, nil)
 	if err != nil {
 		return nil, err
@@ -79,7 +79,7 @@ func newSourceLoader(input string, skipPipelineInputs bool) (Loader, error) {
 	case l.source == StdinSource:
 		return &StdinLoader{skipPipelineInputs: skipPipelineInputs}, nil
 	case l.dir:
-		return &FolderLoader{path: input, skipPipelineInputs: skipPipelineInputs}, nil
+		return &FolderLoader{path: input, skipPipelineInputs: skipPipelineInputs, shallow: shallow}, nil
 	default:
 		return &FileLoader{path: input, skipPipelineInputs: skipPipelineInputs}, nil
 	}
@@ -131,11 +131,12 @@ func (f *FileLoader) Load() ([]*unstructured.Unstructured, error) {
 type FolderLoader struct {
 	path               string
 	skipPipelineInputs bool
+	shallow            bool
 }
 
 // Load reads the contents from all files in a folder.
 func (f *FolderLoader) Load() ([]*unstructured.Unstructured, error) {
-	return loadUnstructured(&documentLoader{source: f.path, dir: true}, f.skipPipelineInputs)
+	return loadUnstructured(&documentLoader{source: f.path, dir: true, shallow: f.shallow}, f.skipPipelineInputs)
 }
 
 func loadUnstructured(l *documentLoader, skipPipelineInputs bool) ([]*unstructured.Unstructured, error) {
@@ -240,12 +241,20 @@ type ExactCompositeLoaderOption func(*exactCompositeLoaderOptions)
 
 type exactCompositeLoaderOptions struct {
 	skipPipelineInputs bool
+	shallow            bool
 }
 
 // WithoutPipelineInputs stops the loader from returning each Composition
 // pipeline step input as a manifest of its own. By default it returns them.
 func WithoutPipelineInputs() ExactCompositeLoaderOption {
 	return func(o *exactCompositeLoaderOptions) { o.skipPipelineInputs = true }
+}
+
+// WithoutRecursion stops the loader from searching the subdirectories of a
+// directory source: only the files directly in it are loaded. By default a
+// directory is searched recursively.
+func WithoutRecursion() ExactCompositeLoaderOption {
+	return func(o *exactCompositeLoaderOptions) { o.shallow = true }
 }
 
 // NewExactCompositeLoader is NewCompositeLoader, except each source is exactly
@@ -256,7 +265,7 @@ func NewExactCompositeLoader(sources []string, opts ...ExactCompositeLoaderOptio
 		fn(o)
 	}
 	return newCompositeLoader(sources, func(source string) (Loader, error) {
-		return newSourceLoader(source, o.skipPipelineInputs)
+		return newSourceLoader(source, o.skipPipelineInputs, o.shallow)
 	})
 }
 

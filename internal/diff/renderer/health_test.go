@@ -27,6 +27,14 @@ func liveWith(d *dt.ResourceDiff, msg string) *dt.ResourceDiff {
 	return d
 }
 
+// equalDiffFor returns modifiedDiffFor's diff marked unchanged.
+func equalDiffFor(kind, name string) *dt.ResourceDiff {
+	d := modifiedDiffFor(kind, name)
+	d.DiffType = dt.DiffTypeEqual
+
+	return d
+}
+
 func TestRenderDiffsHealth(t *testing.T) {
 	failing := &health.Health{State: health.Failing, Synced: &health.Condition{Status: "False", Reason: "ReconcileError", Message: "vpc does not exist"}}
 	notReady := &health.Health{State: health.NotReady, Ready: &health.Condition{Status: "False", Reason: "Creating"}}
@@ -195,6 +203,157 @@ Health: 1 resource failing (Synced=False).
 Summary: 2 modified
 
 Health: 1 of 1 XR unhealthy before apply; 1 resource failing (Synced=False).
+`,
+		},
+		"FlatNested": {
+			reason: "A single XR's composed health holds the nested XR and what it composes, flattened with Via set; the nested XR is listed and its resource nests under it. With no diffs, the XR: line is followed by two blank lines (its own and the trailer separator).",
+			args: args{groups: []dt.XRDiffGroup{group("a", notReady, []dt.ResourceHealth{
+				{ObjectReference: ref("XNetwork", "b"), Health: notReady},
+				{ObjectReference: ref("RouteTable", "rt"), Via: new(ref("XNetwork", "b")), Health: failing},
+			})}},
+			want: `XR: XNetwork/a ⚠ not ready (Ready=False, Creating)
+
+
+Unhealthy resources without changes:
+  XNetwork/b ⚠ not ready (Ready=False, Creating)
+    RouteTable/rt ⚠ failing (Synced=False, ReconcileError): vpc does not exist
+
+Health: 1 of 1 XR unhealthy before apply; 1 resource failing (Synced=False), 1 not ready.
+`,
+		},
+		"FlatNestedThreeLevels": {
+			reason: "A single XR over a 3-level chain A > B > C lists every level, each resource nested under the XR that composes it.",
+			args: args{groups: []dt.XRDiffGroup{group("a", notReady, []dt.ResourceHealth{
+				{ObjectReference: ref("XNetwork", "b"), Health: notReady},
+				{ObjectReference: ref("XNetwork", "c"), Via: new(ref("XNetwork", "b")), Health: notReady},
+				{ObjectReference: ref("RouteTable", "rt"), Via: new(ref("XNetwork", "b")), Health: failing},
+				{ObjectReference: ref("Subnet", "sn"), Via: new(ref("XNetwork", "c")), Health: failing},
+			})}},
+			want: `XR: XNetwork/a ⚠ not ready (Ready=False, Creating)
+
+
+Unhealthy resources without changes:
+  XNetwork/b ⚠ not ready (Ready=False, Creating)
+    XNetwork/c ⚠ not ready (Ready=False, Creating)
+      Subnet/sn ⚠ failing (Synced=False, ReconcileError): vpc does not exist
+    RouteTable/rt ⚠ failing (Synced=False, ReconcileError): vpc does not exist
+
+Health: 1 of 1 XR unhealthy before apply; 2 resources failing (Synced=False), 2 not ready.
+`,
+		},
+		"GroupedNested": {
+			reason: "A parent with health of its own and a nested input XR with health: the parent lists only its own resource, the nested XR lists what it composes.",
+			args: args{groups: []dt.XRDiffGroup{
+				group("a", notReady, []dt.ResourceHealth{
+					{ObjectReference: ref("Bucket", "bk"), Health: failing},
+					{ObjectReference: ref("XNetwork", "b"), Health: notReady},
+					{ObjectReference: ref("RouteTable", "rt"), Via: new(ref("XNetwork", "b")), Health: failing},
+				}),
+				group("b", notReady, []dt.ResourceHealth{{ObjectReference: ref("RouteTable", "rt"), Health: failing}}),
+			}},
+			want: `=== XNetwork/a ===
+
+⚠ not ready (Ready=False, Creating)
+
+No changes.
+
+Unhealthy resources without changes:
+  Bucket/bk ⚠ failing (Synced=False, ReconcileError): vpc does not exist
+
+=== XNetwork/b ===
+
+⚠ not ready (Ready=False, Creating)
+
+No changes.
+
+Unhealthy resources without changes:
+  RouteTable/rt ⚠ failing (Synced=False, ReconcileError): vpc does not exist
+
+================================================================================
+Total: no changes across 2 XRs (2 unchanged)
+Health: 2 of 2 XRs unhealthy before apply; 2 resources failing (Synced=False).
+`,
+		},
+		"GroupedNestedThreeLevels": {
+			reason: "A 3-level chain A > B > C, all inputs with health: each resource is listed once, under the deepest XR that composes it.",
+			args: args{groups: []dt.XRDiffGroup{
+				group("a", notReady, []dt.ResourceHealth{
+					{ObjectReference: ref("XNetwork", "b"), Health: notReady},
+					{ObjectReference: ref("XNetwork", "c"), Via: new(ref("XNetwork", "b")), Health: notReady},
+					{ObjectReference: ref("RouteTable", "rt"), Via: new(ref("XNetwork", "b")), Health: failing},
+					{ObjectReference: ref("Subnet", "sn"), Via: new(ref("XNetwork", "c")), Health: failing},
+				}),
+				group("b", notReady, []dt.ResourceHealth{
+					{ObjectReference: ref("XNetwork", "c"), Health: notReady},
+					{ObjectReference: ref("RouteTable", "rt"), Health: failing},
+					{ObjectReference: ref("Subnet", "sn"), Via: new(ref("XNetwork", "c")), Health: failing},
+				}),
+				group("c", notReady, []dt.ResourceHealth{{ObjectReference: ref("Subnet", "sn"), Health: failing}}),
+			}},
+			want: `=== XNetwork/a ===
+
+⚠ not ready (Ready=False, Creating)
+
+No changes.
+
+=== XNetwork/b ===
+
+⚠ not ready (Ready=False, Creating)
+
+No changes.
+
+Unhealthy resources without changes:
+  RouteTable/rt ⚠ failing (Synced=False, ReconcileError): vpc does not exist
+
+=== XNetwork/c ===
+
+⚠ not ready (Ready=False, Creating)
+
+No changes.
+
+Unhealthy resources without changes:
+  Subnet/sn ⚠ failing (Synced=False, ReconcileError): vpc does not exist
+
+================================================================================
+Total: no changes across 3 XRs (3 unchanged)
+Health: 3 of 3 XRs unhealthy before apply; 2 resources failing (Synced=False).
+`,
+		},
+		"GroupedNestedWithoutHealth": {
+			reason: "A nested input XR without health is not owned elsewhere, so its parent lists it and what it composes; the nested XR lists RouteTable/rt too, so it prints twice, but counts once.",
+			args: args{groups: []dt.XRDiffGroup{
+				group("a", notReady, []dt.ResourceHealth{
+					{ObjectReference: ref("XNetwork", "b"), Health: failing},
+					{ObjectReference: ref("RouteTable", "rt"), Via: new(ref("XNetwork", "b")), Health: failing},
+				}),
+				group("b", nil, []dt.ResourceHealth{{ObjectReference: ref("RouteTable", "rt"), Health: failing}}),
+			}},
+			want: `=== XNetwork/a ===
+
+⚠ not ready (Ready=False, Creating)
+
+No changes.
+
+Unhealthy resources without changes:
+  XNetwork/b ⚠ failing (Synced=False, ReconcileError): vpc does not exist
+    RouteTable/rt ⚠ failing (Synced=False, ReconcileError): vpc does not exist
+
+=== XNetwork/b ===
+
+No changes.
+
+Unhealthy resources without changes:
+  RouteTable/rt ⚠ failing (Synced=False, ReconcileError): vpc does not exist
+
+================================================================================
+Total: no changes across 2 XRs (2 unchanged)
+Health: 1 of 1 XR unhealthy before apply; 2 resources failing (Synced=False).
+`,
+		},
+		"EqualDiffCounted": {
+			reason: "An unchanged diff with health prints nothing of its own but counts in the Health: line.",
+			args:   args{groups: []dt.XRDiffGroup{group("net", nil, nil, liveWith(equalDiffFor("Bucket", "b"), "vpc does not exist"))}},
+			want: `Health: 1 resource failing (Synced=False).
 `,
 		},
 	}

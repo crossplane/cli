@@ -305,6 +305,66 @@ in
     );
   };
 
+  # Tidy go.mod.tmpl and go.sum in the Go templates: the schema generator's
+  # models module and the Go function template.
+  tidy-go-templates = _: {
+    type = "app";
+    meta.description = "Run go mod tidy on the Go models and function templates";
+    program = pkgs.lib.getExe (
+      pkgs.writeShellApplication {
+        name = "crossplane-cli-tidy-go-templates";
+        runtimeInputs = [
+          pkgs.coreutils
+          pkgs.unstable.go_1_27
+        ];
+        inheritPath = false;
+        text = ''
+          MODELS_DIR="$PWD/internal/schemas/generator/testdata/go-models"
+          FUNCTION_DIR="$PWD/cmd/crossplane/function/testdata/go"
+          MODELS_MODULE="dev.crossplane.io/models"
+
+          for dir in "$MODELS_DIR" "$FUNCTION_DIR"; do
+            if [ ! -f "$dir/go.mod.tmpl" ]; then
+              echo "ERROR: $dir/go.mod.tmpl not found; run this from the repository root" >&2
+              exit 1
+            fi
+          done
+
+          WORK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$WORK_DIR"' EXIT
+
+          export GOWORK=off
+          export GOFLAGS=-mod=mod
+
+          # Tidy the models module first. Its models.go imports the packages
+          # generated models depend on, so tidy keeps their requirements.
+          cp -R "$MODELS_DIR/." "$WORK_DIR/models"
+          (
+            cd "$WORK_DIR/models"
+            mv go.mod.tmpl go.mod
+            go mod tidy
+          )
+
+          # Tidy the function template against the tidied models module, so its
+          # go.sum covers everything a function that uses models needs.
+          cp -R "$FUNCTION_DIR/." "$WORK_DIR/function"
+          (
+            cd "$WORK_DIR/function"
+            mv go.mod.tmpl go.mod
+            go mod edit -require="$MODELS_MODULE@v0.0.0" -replace="$MODELS_MODULE=../models"
+            go mod tidy
+            go mod edit -droprequire="$MODELS_MODULE" -dropreplace="$MODELS_MODULE"
+          )
+
+          cp "$WORK_DIR/models/go.mod" "$MODELS_DIR/go.mod.tmpl"
+          cp "$WORK_DIR/models/go.sum" "$MODELS_DIR/go.sum"
+          cp "$WORK_DIR/function/go.mod" "$FUNCTION_DIR/go.mod.tmpl"
+          cp "$WORK_DIR/function/go.sum" "$FUNCTION_DIR/go.sum"
+        '';
+      }
+    );
+  };
+
   # Push build artifacts to S3.
   pushArtifacts =
     { release, version }:

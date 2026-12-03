@@ -315,6 +315,21 @@ func xrRun(r *dt.XRReport, res Result) health.Run {
 	return buildRun(res.Composites, composed, res.Plans)
 }
 
+// compRun returns the Run FromCompReport built res's health from, given the
+// report o it came from: one composite per impact of each composition of o,
+// in order, as the composition diff renderer indexes them.
+func compRun(o *dt.CompDiffOutput, res Result) health.Run {
+	var composed [][]dt.ResourceHealth
+	if o != nil {
+		for _, comp := range o.Compositions {
+			for _, impact := range comp.ImpactAnalysis {
+				composed = append(composed, impact.Health.Composed)
+			}
+		}
+	}
+	return buildRun(res.Composites, composed, res.Plans)
+}
+
 // addDiffs adds a plan per diff, in the structured renderer's canonical order.
 // It reports whether a provider plan changed any of them, which the engine's
 // verdict alone does not show.

@@ -27,6 +27,7 @@ import (
 	"github.com/crossplane/cli/v2/internal/exitcode"
 	"github.com/crossplane/cli/v2/internal/health"
 	"github.com/crossplane/cli/v2/internal/plan"
+	isimulate "github.com/crossplane/cli/v2/internal/simulate"
 )
 
 func TestExitStatus(t *testing.T) {
@@ -78,6 +79,26 @@ func TestExitStatus(t *testing.T) {
 			}},
 			want: 0,
 		},
+		"BitsNone": {
+			reason: "Neither the changes bits (1|2) nor the failing bit 4 set: exit 0.",
+			args:   args{plans: []*plan.ResourcePlan{{Action: plan.ActionNoOp, Health: &health.Health{State: health.Healthy}}}},
+			want:   0,
+		},
+		"BitsChangesOnly": {
+			reason: "Only the changes bits 1|2 set: exit 3. Failing agrees with the Health: line counting no failing resource.",
+			args:   args{plans: []*plan.ResourcePlan{{Action: plan.ActionCreate}, {Action: plan.ActionNoOp, Health: &health.Health{State: health.Paused}}}},
+			want:   3,
+		},
+		"BitsFailingOnly": {
+			reason: "Only the failing bit 4 set: exit 4.",
+			args:   args{plans: []*plan.ResourcePlan{{Kind: "VPC", Name: "a", Action: plan.ActionNoOp, Health: failing}, {Kind: "VPC", Name: "b", Action: plan.ActionNoOp, Health: &health.Health{State: health.NotReady}}}},
+			want:   4,
+		},
+		"BitsBoth": {
+			reason: "The changes bits 1|2 and the failing bit 4 set: exit 7, even when the failing resource is the one deleted.",
+			args:   args{plans: []*plan.ResourcePlan{{Action: plan.ActionDelete, Health: failing}}},
+			want:   7,
+		},
 		"ErroredWithFailing": {
 			reason: "An errored plan should exit 1, not 4 or 7, even when a resource is failing.",
 			args:   args{plans: []*plan.ResourcePlan{{Action: plan.ActionUpdate, Health: failing}, {Error: "boom"}}},
@@ -97,6 +118,9 @@ func TestExitStatus(t *testing.T) {
 			}
 			if diff := cmp.Diff(tc.want, got); diff != "" {
 				t.Errorf("\n%s\nexitStatus(...): -want exit code, +got:\n%s", tc.reason, diff)
+			}
+			if bit, line := got != 1 && got&isimulate.ExitCodeFailing != 0, plan.HealthCounts(tc.args.plans).Failing > 0 && got != 1; bit != line {
+				t.Errorf("\n%s\nexit bit 4 = %t, but the Health: line counts failing = %t", tc.reason, bit, line)
 			}
 		})
 	}

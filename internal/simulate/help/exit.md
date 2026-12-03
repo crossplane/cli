@@ -1,7 +1,8 @@
 The command exits with one of these statuses, so a CI pipeline can gate on
 the result:
 
-- 0: the simulation succeeded and found no changes.
+- 0: the simulation succeeded, found no changes, and no composite resource or
+  resource it composes was failing.
 - 1: the simulation failed, including when its inputs can't be read. If a
   provider plan fails, so does its whole composite resource, which then
   reports an error entry and none of its resources' plans. A run also fails,

@@ -119,7 +119,7 @@ The `-o` flag picks the output format:
 The command exits with one of these statuses, so a CI pipeline can gate on
 the result:
 
-- 0: the simulation succeeded and found no changes.
+- 0: the simulation succeeded, found no changes, and no resource was failing.
 - 1: the simulation failed, including when any resource couldn't be planned
   (its error is in the output).
 - 3: the simulation succeeded and found changes: a plan would create,

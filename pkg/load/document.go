@@ -107,9 +107,10 @@ func NewExactDocumentLoader(sources []string, opts ...DocumentLoaderOption) (Doc
 }
 
 type documentLoader struct {
-	source string
-	dir    bool
-	stdin  io.Reader
+	source  string
+	dir     bool
+	stdin   io.Reader
+	shallow bool
 }
 
 func newDocumentLoader(source string, stdin io.Reader) (*documentLoader, error) {
@@ -146,6 +147,10 @@ func (l *documentLoader) load() ([]Document, error) {
 	case l.dir:
 		var docs []Document
 		err := filepath.Walk(l.source, func(path string, info os.FileInfo, err error) error {
+			// Skip subdirectories even if Walk could not read their contents.
+			if info != nil && info.IsDir() && l.shallow && path != l.source {
+				return filepath.SkipDir
+			}
 			if err != nil {
 				return err
 			}

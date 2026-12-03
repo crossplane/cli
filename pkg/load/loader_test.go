@@ -592,3 +592,43 @@ spec:
 		})
 	}
 }
+
+func TestNewExactCompositeLoaderWithoutRecursion(t *testing.T) {
+	cases := map[string]struct {
+		reason string
+		opts   []ExactCompositeLoaderOption
+		want   []*unstructured.Unstructured
+	}{
+		"Recursive": {
+			reason: "A directory is searched recursively by default",
+			want: []*unstructured.Unstructured{
+				{Object: coolResource},
+				{Object: coolerResource},
+			},
+		},
+		"WithoutRecursion": {
+			reason: "WithoutRecursion loads only the files directly in the directory",
+			opts:   []ExactCompositeLoaderOption{WithoutRecursion()},
+			want: []*unstructured.Unstructured{
+				{Object: coolerResource},
+			},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			l, err := NewExactCompositeLoader([]string{"testdata/folder"}, tc.opts...)
+			if err != nil {
+				t.Fatalf("NewExactCompositeLoader(...): unexpected error: %v", err)
+			}
+
+			got, err := l.Load()
+			if err != nil {
+				t.Fatalf("Load(...): unexpected error: %v", err)
+			}
+
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("%s\nLoad(...): -want, +got:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}

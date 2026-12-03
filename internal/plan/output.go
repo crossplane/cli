@@ -114,26 +114,6 @@ type HealthSummary struct {
 	Paused     int `json:"paused"`
 }
 
-// HealthCounts returns the health counts of plans: each resource once, under
-// the state its first plan reports, matched across API versions.
-func HealthCounts(plans []*ResourcePlan) health.Counts {
-	t := &health.Tally{}
-	for _, p := range plans {
-		ns := p.Namespace
-		if p.LiveNamespace != "" {
-			ns = p.LiveNamespace
-		}
-		t.Resource(health.Key(p.APIVersion, p.Kind, ns, p.Name), p.Health)
-	}
-	return t.Counts()
-}
-
-// Failing reports whether any plan's resource is failing, which sets exit
-// bit 4.
-func Failing(plans []*ResourcePlan) bool {
-	return slices.ContainsFunc(plans, func(p *ResourcePlan) bool { return p.Health != nil && p.Health.State == health.Failing })
-}
-
 // HealthRun returns the run's health: plans are the resources it shows, with
 // no composites of its own.
 func HealthRun(plans []*ResourcePlan) health.Run {

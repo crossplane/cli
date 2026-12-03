@@ -17,6 +17,8 @@ limitations under the License.
 package projectfile
 
 import (
+	"path/filepath"
+
 	"github.com/spf13/afero"
 
 	"github.com/crossplane/cli/v2/apis/dev/v1alpha1"
@@ -67,8 +69,12 @@ func matchesDependency(a, b v1alpha1.Dependency) bool {
 		return a.Git.Repository == b.Git.Repository
 	case a.HTTP != nil && b.HTTP != nil:
 		return a.HTTP.URL == b.HTTP.URL
+	case a.Local != nil && b.Local != nil:
+		return filepath.Clean(a.Local.Path) == filepath.Clean(b.Local.Path)
 	case a.K8s != nil && b.K8s != nil:
 		return true // Only one k8s dep makes sense.
+	case a.Crossplane != nil && b.Crossplane != nil:
+		return true // Only one crossplane dep makes sense.
 	}
 	return false
 }

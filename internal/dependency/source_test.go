@@ -74,7 +74,7 @@ func TestParseSource(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := ParseSource(tc.source, tc.gitRef, tc.gitPath)
+			got, err := ParseSource(tc.source, tc.gitRef, tc.gitPath, "")
 			if tc.wantErr {
 				if err == nil {
 					t.Fatal("expected error, got nil")

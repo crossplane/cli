@@ -17,6 +17,15 @@ limitations under the License.
 package manager
 
 import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
 	"testing"
 
 	"github.com/go-git/go-billy/v5"
@@ -25,6 +34,11 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/go-git/go-git/v5/storage"
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/spf13/afero"
 
 	"github.com/crossplane/cli/v2/apis/dev/v1alpha1"
@@ -679,4 +693,302 @@ func TestCalculateFilesystemHashDifferentContent(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLocalSource(t *testing.T) {
+	t.Parallel()
+
+	projFS := afero.NewMemMapFs()
+	_ = afero.WriteFile(projFS, "crds/a.yaml", []byte("kind: A"), 0o644)
+	_ = afero.WriteFile(projFS, "crds/nested/b.yaml", []byte("kind: B"), 0o644)
+	_ = afero.WriteFile(projFS, "crds/c.json", []byte("{}"), 0o644)
+
+	tcs := map[string]struct {
+		path      string
+		wantID    string
+		wantFiles []string
+		wantErr   bool
+	}{
+		"Directory": {
+			path:      "crds",
+			wantID:    "fs://crds",
+			wantFiles: []string{"a.yaml", "c.json", "nested/b.yaml"},
+		},
+		"DirectoryUncleanPath": {
+			path:      "./crds/",
+			wantID:    "fs://crds",
+			wantFiles: []string{"a.yaml", "c.json", "nested/b.yaml"},
+		},
+		"SingleFileExcludesSiblings": {
+			path:      "crds/a.yaml",
+			wantID:    "fs://crds/a.yaml",
+			wantFiles: []string{"a.yaml"},
+		},
+		"Missing": {
+			path:    "nope",
+			wantErr: true,
+		},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			src := NewLocalSource(v1alpha1.Dependency{
+				Type:  v1alpha1.DependencyTypeCRD,
+				Local: &v1alpha1.LocalDependency{Path: tc.path},
+			}, projFS)
+
+			fs, err := src.Resources(t.Context())
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("expected an error")
+				}
+				if _, err := src.Version(t.Context()); err == nil {
+					t.Fatal("expected an error from Version")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if diff := cmp.Diff(tc.wantID, src.ID()); diff != "" {
+				t.Errorf("ID (-want +got):\n%s", diff)
+			}
+			if src.Type() != SourceTypeCRD {
+				t.Errorf("Type() = %q, want %q", src.Type(), SourceTypeCRD)
+			}
+
+			var got []string
+			_ = afero.Walk(fs, ".", func(path string, info os.FileInfo, err error) error {
+				if err == nil && !info.IsDir() {
+					got = append(got, filepath.ToSlash(path))
+				}
+				return nil
+			})
+			if diff := cmp.Diff(tc.wantFiles, got); diff != "" {
+				t.Errorf("files (-want +got):\n%s", diff)
+			}
+
+			if _, err := src.Version(t.Context()); err != nil {
+				t.Errorf("Version: %v", err)
+			}
+		})
+	}
+}
+
+// TestK8sSource pins the k8s source's contract: the git checkout backing
+// Resources is an implementation detail, so the source's identity and
+// version — what the schema lock records and what lock comparison reads —
+// stay those of the k8s dependency and need no network access.
+func TestK8sSource(t *testing.T) {
+	t.Parallel()
+
+	dep := v1alpha1.Dependency{
+		Type: v1alpha1.DependencyTypeK8s,
+		K8s:  &v1alpha1.K8sDependency{Version: "1.34.0"},
+	}
+
+	t.Run("LockIdentityWithoutNetwork", func(t *testing.T) {
+		t.Parallel()
+
+		// The cloner must stay untouched: Version runs before the lock
+		// comparison, so a clone here would fetch kubernetes/kubernetes
+		// even when the recorded revision already matches.
+		cloner := &mockCloner{}
+		src := &k8sOpenAPISource{
+			k8sRef: dep.K8s,
+			git:    NewGitSource(k8sAsGitDependency(dep), cloner, &mockAuthProvider{}),
+		}
+
+		if got, want := src.ID(), "k8s://1.34.0"; got != want {
+			t.Errorf("ID() = %q, want %q", got, want)
+		}
+		version, err := src.Version(t.Context())
+		if err != nil {
+			t.Fatalf("Version() failed: %v", err)
+		}
+		if got, want := version, "1.34.0"; got != want {
+			t.Errorf("Version() = %q, want %q", got, want)
+		}
+		if got := src.Type(); got != SourceTypeOpenAPI {
+			t.Errorf("Type() = %q, want %q", got, SourceTypeOpenAPI)
+		}
+		if cloner.cloneCalls != 0 {
+			t.Errorf("ID/Version/Type cloned %d times, want no clones", cloner.cloneCalls)
+		}
+	})
+
+	t.Run("ResourcesDelegateToGit", func(t *testing.T) {
+		t.Parallel()
+
+		cloner := &mockCloner{ref: plumbing.NewHashReference("refs/tags/v1.34.0", plumbing.NewHash("abc123def456789012345678901234567890abcd"))}
+		src := &k8sOpenAPISource{
+			k8sRef: dep.K8s,
+			git:    NewGitSource(k8sAsGitDependency(dep), cloner, &mockAuthProvider{}),
+		}
+
+		fs, err := src.Resources(t.Context())
+		if err != nil {
+			t.Fatalf("Resources() failed: %v", err)
+		}
+		if fs == nil {
+			t.Fatal("Resources() returned no filesystem")
+		}
+		if cloner.cloneCalls != 1 {
+			t.Errorf("Resources() cloned %d times, want 1", cloner.cloneCalls)
+		}
+	})
+
+	t.Run("GitDependencyShape", func(t *testing.T) {
+		t.Parallel()
+
+		gitDep := k8sAsGitDependency(dep)
+		if got, want := gitDep.Git.Repository, "https://github.com/kubernetes/kubernetes"; got != want {
+			t.Errorf("Repository = %q, want %q", got, want)
+		}
+		if got, want := gitDep.Git.Ref, "v1.34.0"; got != want {
+			t.Errorf("Ref = %q, want %q (the configured version always gains a v prefix)", got, want)
+		}
+		if got, want := gitDep.Git.Path, "api/openapi-spec"; got != want {
+			t.Errorf("Path = %q, want %q", got, want)
+		}
+	})
+}
+
+// TestGitSourceResourcesCancelled verifies a cancelled context stops the
+// clone retry loop: when fetching several dependencies, another one failing
+// cancels the group's context, and a doomed fetch must not keep retrying.
+func TestGitSourceResourcesCancelled(t *testing.T) {
+	t.Parallel()
+
+	cloner := &mockCloner{cloneErr: errors.New("network down")}
+	src := NewGitSource(v1alpha1.Dependency{
+		Type: v1alpha1.DependencyTypeCRD,
+		Git:  &v1alpha1.GitDependency{Repository: "https://example.org/repo", Ref: "main"},
+	}, cloner, &mockAuthProvider{})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err := src.Resources(ctx)
+	if err == nil || !strings.Contains(err.Error(), "clone cancelled") {
+		t.Fatalf("Resources() with cancelled context: want clone cancelled error, got %v", err)
+	}
+	if cloner.cloneCalls != 0 {
+		t.Errorf("Resources() cloned %d times after cancellation, want none", cloner.cloneCalls)
+	}
+}
+
+// crdsImage returns an image whose flattened filesystem contains the given
+// files, mirroring the /crds layout of the Crossplane image.
+func crdsImage(t *testing.T, files map[string]string) v1.Image {
+	t.Helper()
+
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for name, content := range files {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(content))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	layer, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(buf.Bytes())), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := mutate.AppendLayers(empty.Image, layer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return img
+}
+
+// TestCrossplaneSource pins the crossplane source's contract: the image
+// fetch backing Resources is an implementation detail, so the source's
+// identity and version - what the schema lock records and what lock
+// comparison reads - stay those of the dependency and need no network
+// access, and Resources collects exactly the yaml files directly under the
+// image's /crds directory.
+func TestCrossplaneSource(t *testing.T) {
+	t.Parallel()
+
+	dep := v1alpha1.Dependency{
+		Type:       v1alpha1.DependencyTypeCrossplane,
+		Crossplane: &v1alpha1.CrossplaneDependency{Version: "v2.1.4"},
+	}
+
+	t.Run("LockIdentityWithoutNetwork", func(t *testing.T) {
+		t.Parallel()
+
+		src := &crossplaneSource{version: dep.Crossplane.Version, fetch: func(_ context.Context, ref name.Reference) (v1.Image, error) {
+			t.Fatalf("ID/Version fetched image %s; the lock comparison must not touch the network", ref)
+			return nil, nil
+		}}
+
+		if got, want := src.ID(), "crossplane://v2.1.4"; got != want {
+			t.Errorf("ID() = %q, want %q", got, want)
+		}
+		version, err := src.Version(t.Context())
+		if err != nil {
+			t.Fatalf("Version() failed: %v", err)
+		}
+		if got, want := version, "v2.1.4"; got != want {
+			t.Errorf("Version() = %q, want %q", got, want)
+		}
+		if got := src.Type(); got != SourceTypeCRD {
+			t.Errorf("Type() = %q, want %q", got, SourceTypeCRD)
+		}
+	})
+
+	t.Run("ResourcesExtractsCRDs", func(t *testing.T) {
+		t.Parallel()
+
+		img := crdsImage(t, map[string]string{
+			"crds/compositions.yaml": "kind: CustomResourceDefinition",
+			"crds/xrds.yml":          "kind: CustomResourceDefinition",
+			"crds/README.txt":        "not a crd",
+			"crds/nested/skip.yaml":  "nested files are not CRDs",
+			"other/elsewhere.yaml":   "outside the crds directory",
+			"crossplane":             "the binary",
+		})
+
+		var gotRef string
+		src := &crossplaneSource{version: dep.Crossplane.Version, fetch: func(_ context.Context, ref name.Reference) (v1.Image, error) {
+			gotRef = ref.String()
+			return img, nil
+		}}
+
+		fs, err := src.Resources(t.Context())
+		if err != nil {
+			t.Fatalf("Resources() failed: %v", err)
+		}
+		if want := "xpkg.crossplane.io/crossplane/crossplane:v2.1.4"; gotRef != want {
+			t.Errorf("Resources() fetched %q, want %q", gotRef, want)
+		}
+
+		var got []string
+		if err := afero.Walk(fs, ".", func(path string, info os.FileInfo, err error) error {
+			if err != nil || info.IsDir() {
+				return err
+			}
+			got = append(got, path)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		sort.Strings(got)
+		if diff := cmp.Diff([]string{"compositions.yaml", "xrds.yml"}, got); diff != "" {
+			t.Errorf("Resources() files: -want, +got:\n%s", diff)
+		}
+	})
 }

@@ -39,6 +39,11 @@ in
 
       checkPhase = ''
         runHook preCheck
+        # Fail tests that read the host's Docker config instead of isolating
+        # it; see the test app in nix/apps.nix.
+        DOCKER_CONFIG=$(mktemp -d)
+        export DOCKER_CONFIG
+        echo '{"credsStore":"crossplane-test-no-such-helper"}' >"$DOCKER_CONFIG/config.json"
         go test -covermode=count -coverprofile=coverage.txt ./...
         runHook postCheck
       '';

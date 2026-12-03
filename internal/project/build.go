@@ -55,6 +55,7 @@ import (
 	devv1alpha1 "github.com/crossplane/cli/v2/apis/dev/v1alpha1"
 	"github.com/crossplane/cli/v2/internal/async"
 	"github.com/crossplane/cli/v2/internal/dependency"
+	"github.com/crossplane/cli/v2/internal/filesystem"
 	"github.com/crossplane/cli/v2/internal/project/functions"
 	"github.com/crossplane/cli/v2/internal/schemas/manager"
 )
@@ -738,19 +739,13 @@ func collectResources(toFS afero.Fs, projFS afero.Fs, root string, gvks []string
 		if ignore.Match(path, false) {
 			return nil
 		}
-		ext := filepath.Ext(path)
-		if ext != ".yaml" && ext != ".yml" {
+		if !filesystem.IsYAML(path) {
 			return nil
 		}
 
-		var u metav1.TypeMeta
-		bs, err := afero.ReadFile(projFS, path)
+		u, bs, err := filesystem.ReadTypeMeta(projFS, path)
 		if err != nil {
-			return errors.Wrapf(err, "failed to read file %q", path)
-		}
-		err = yaml.Unmarshal(bs, &u)
-		if err != nil {
-			return errors.Wrapf(err, "failed to parse file %q", path)
+			return err
 		}
 
 		if !slices.Contains(gvks, u.GroupVersionKind().String()) {

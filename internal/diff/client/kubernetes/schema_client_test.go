@@ -84,28 +84,23 @@ func TestSchemaClient_IsCRDRequired(t *testing.T) {
 			},
 			want: true, // Custom resource should require a CRD
 		},
-		"APIExtensionResource": {
-			reason: "API Extensions resources like CRDs themselves should require special handling",
+		"CustomResourceDefinition": {
+			reason: "CustomResourceDefinitions are served by the API server itself, so no CRD defines them and discovery isn't consulted",
 			setupConverter: func() TypeConverter {
-				// For apiextensions resources, our converter should return a successful resource name
-				return tu.NewMockTypeConverter().
-					WithResourceNameForGVK(schema.GroupVersionKind{
-						Group:   "apiextensions.k8s.io",
-						Version: "v1",
-						Kind:    "CustomResourceDefinition",
-					}, "customresourcedefinitions").Build()
+				// Bare mock: its lookup errors, so a call would make the result true
+				return tu.NewMockTypeConverter().Build()
 			},
 			gvk: schema.GroupVersionKind{
 				Group:   "apiextensions.k8s.io",
 				Version: "v1",
 				Kind:    "CustomResourceDefinition",
 			},
-			want: true, // APIExtensions resources are handled specially and require CRDs
+			want: false, // CRDs are built in and should not require a CRD
 		},
-		"OtherK8sIOButNotAPIExtensions": {
-			reason: "Other k8s.io resources that are not from apiextensions should not require a CRD",
+		"K8sIODomainResource": {
+			reason: "Resources in .k8s.io groups are built in and should not require a CRD",
 			setupConverter: func() TypeConverter {
-				// For networking.k8s.io resources, our converter should return a successful resource name
+				// For .k8s.io resources, our converter should return a successful resource name
 				return tu.NewMockTypeConverter().
 					WithResourceNameForGVK(schema.GroupVersionKind{
 						Group:   "networking.k8s.io",
@@ -118,7 +113,25 @@ func TestSchemaClient_IsCRDRequired(t *testing.T) {
 				Version: "v1",
 				Kind:    "NetworkPolicy",
 			},
-			want: false, // Other k8s.io resources should not require a CRD
+			want: false, // .k8s.io resources should not require a CRD
+		},
+		"CrossplaneAPIExtensionsResource": {
+			reason: "A similarly named non-k8s.io group is backed by a CRD and so should require one",
+			setupConverter: func() TypeConverter {
+				// For Crossplane resources, our converter should return a successful resource name
+				return tu.NewMockTypeConverter().
+					WithResourceNameForGVK(schema.GroupVersionKind{
+						Group:   "apiextensions.crossplane.io",
+						Version: "v1",
+						Kind:    "CompositeResourceDefinition",
+					}, "compositeresourcedefinitions").Build()
+			},
+			gvk: schema.GroupVersionKind{
+				Group:   "apiextensions.crossplane.io",
+				Version: "v1",
+				Kind:    "CompositeResourceDefinition",
+			},
+			want: true, // Crossplane XRDs are defined by a CRD
 		},
 		"ConverterError": {
 			reason: "If type conversion fails, should default to requiring a CRD",

@@ -30,6 +30,8 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
+	"github.com/moby/go-archive"
+	mobyclient "github.com/moby/moby/client"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
@@ -49,10 +51,12 @@ import (
 
 	pkgv1beta1 "github.com/crossplane/crossplane/apis/v2/pkg/v1beta1"
 
+	"github.com/crossplane/cli/v2/apis/dev/v1alpha1"
 	"github.com/crossplane/cli/v2/internal/docker"
 	"github.com/crossplane/cli/v2/internal/project"
 	"github.com/crossplane/cli/v2/internal/project/certs"
 	"github.com/crossplane/cli/v2/internal/project/helm"
+	"github.com/crossplane/cli/v2/pkg/images"
 )
 
 const (
@@ -73,6 +77,8 @@ type DevControlPlane interface {
 	Sideload(ctx context.Context, imgMap project.ImageTagMap, tag name.Tag) error
 }
 
+var _ DevControlPlane = (*localDevControlPlane)(nil)
+
 type localDevControlPlane struct {
 	name                string
 	kubeconfig          clientcmd.ClientConfig
@@ -80,6 +86,7 @@ type localDevControlPlane struct {
 	registryDir         string
 	registryContainerID string
 	registryHostname    string
+	registryStorage     docker.Storage
 }
 
 func (l *localDevControlPlane) Info() string {
@@ -195,6 +202,14 @@ func (l *localDevControlPlane) Sideload(ctx context.Context, imgMap project.Imag
 		return errors.Wrap(err, "failed to create image config")
 	}
 
+	if l.registryStorage == nil {
+		return errors.Errorf("registry storage is not initialized")
+	}
+
+	if err := l.registryStorage.Sync(ctx, l.registryContainerID); err != nil {
+		return errors.Wrap(err, "failed to sync packages to registry")
+	}
+
 	return nil
 }
 
@@ -208,6 +223,14 @@ type config struct {
 	clusterAdmin      bool
 	defaultMRAP       bool
 	log               logging.Logger
+	kindConfig        *v1alpha4.Cluster
+	internal          bool
+	attachContainers  []string
+	storageType       v1alpha1.StorageType
+	caBundlePath      string
+	caBundle          []byte
+	extraHelmValues   map[string]any
+	extraFlags        []string
 }
 
 // WithName sets the name of the local dev control plane.
@@ -254,6 +277,66 @@ func WithLogger(l logging.Logger) Option {
 	}
 }
 
+// WithKindConfig sets the kind cluster configuration used to create the local dev control plane.
+func WithKindConfig(kc *v1alpha4.Cluster) Option {
+	return func(c *config) {
+		c.kindConfig = kc
+	}
+}
+
+// WithInternal configures the local development controlplane to use internal addresses
+// in the exported kubeconfig. Set this to true when running crossplane project in a container.
+func WithInternal(internal bool) Option {
+	return func(c *config) {
+		c.internal = internal
+	}
+}
+
+// WithAttachContainers sets the existing containers to attach to the KinD
+// network. Each entry accepts a Docker container name or ID.
+func WithAttachContainers(attachContainers []string) Option {
+	return func(c *config) {
+		c.attachContainers = attachContainers
+	}
+}
+
+// WithStorageType configures which kind of storage type to use in the local registry.
+func WithStorageType(storageType v1alpha1.StorageType) Option {
+	return func(c *config) {
+		c.storageType = storageType
+	}
+}
+
+// WithCustomCABundle makes the dev control plane trust an additional
+// PEM-encoded CA bundle, such as the certificate of a TLS-intercepting
+// proxy: the bundle is mounted into the kind node's trust store and added to
+// the CA bundle Crossplane uses when pulling packages. The node's trust
+// store is configured only when a cluster is created.
+func WithCustomCABundle(path string) Option {
+	return func(c *config) {
+		c.caBundlePath = path
+	}
+}
+
+// WithExtraHelmValues sets additional Helm values for the Crossplane
+// installation, which are deep-merged over the default values.
+func WithExtraHelmValues(v map[string]any) Option {
+	return func(c *config) {
+		c.extraHelmValues = v
+	}
+}
+
+// WithExtraFlags sets additional flags to pass to Crossplane.
+func WithExtraFlags(f []string) Option {
+	return func(c *config) {
+		c.extraFlags = f
+	}
+}
+
+const (
+	certDirName string = ".certs"
+)
+
 // EnsureLocalDevControlPlane creates or reuses a local kind-based development
 // control plane with Crossplane installed.
 func EnsureLocalDevControlPlane(ctx context.Context, opts ...Option) (DevControlPlane, error) { //nolint:gocyclo // Main orchestration function.
@@ -261,6 +344,7 @@ func EnsureLocalDevControlPlane(ctx context.Context, opts ...Option) (DevControl
 		clusterAdmin: true,
 		defaultMRAP:  true,
 		log:          logging.NewNopLogger(),
+		storageType:  v1alpha1.StorageTypeBindMount,
 	}
 	for _, opt := range opts {
 		opt(cfg)
@@ -277,10 +361,21 @@ func EnsureLocalDevControlPlane(ctx context.Context, opts ...Option) (DevControl
 	nameLen = min(nameLen, 63-len("-control-plane"))
 	cfg.name = cfg.name[:nameLen]
 
-	cfg.log.Debug("Ensuring kind cluster", "name", cfg.name)
-	kubeconfig, err := ensureKindCluster(cfg.name)
+	cfg.log.Debug("Ensuring kind cluster", "name", cfg.name, "internal", cfg.internal)
+	if err := loadCustomCABundle(cfg); err != nil {
+		return nil, err
+	}
+
+	kubeconfig, err := ensureKindCluster(*cfg)
 	if err != nil {
 		return nil, err
+	}
+
+	for _, containerRef := range cfg.attachContainers {
+		err := docker.ConnectContainerToNetwork(ctx, containerRef, "kind")
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	restConfig, err := kubeconfig.ClientConfig()
@@ -306,13 +401,12 @@ func EnsureLocalDevControlPlane(ctx context.Context, opts ...Option) (DevControl
 	// Generate a CA and certificate for the local registry.
 	regName := cfg.name + "-registry"
 	cfg.log.Debug("Ensuring local registry certificate")
-	certSecret, ca, err := ensureLocalRegistryCertificate(ctx, cl, regName)
+	certSecret, ca, err := ensureLocalRegistryCertificate(ctx, cl, regName, cfg.caBundle)
 	if err != nil {
 		return nil, errors.Wrap(err, "cannot generate certificate for registry")
 	}
 
-	// Create a directory to store sideloaded images and spin up a registry
-	// container that uses it.
+	// Create a directory to store cert and sideloaded images.
 	registryDir := cfg.registryDir
 	if registryDir == "" {
 		registryDir = filepath.Join(os.TempDir(), "crossplane-local-registry")
@@ -322,14 +416,37 @@ func EnsureLocalDevControlPlane(ctx context.Context, opts ...Option) (DevControl
 		return nil, err
 	}
 
+	if err := writeRegistryCerts(ctx, registryDir, regName, certSecret); err != nil {
+		return nil, err
+	}
+
+	// Create docker registry storage of the specified type (bind-mount or volume).
+	destDir := "/registry-data"
+	var storage docker.Storage
+	switch cfg.storageType {
+	case v1alpha1.StorageTypeBindMount:
+		storage = docker.NewBindMountStorage(registryDir, destDir)
+	case v1alpha1.StorageTypeVolume:
+		certTarball, err := docker.TarDirectory(registryDir, archive.TarOptions{
+			IncludeFiles: []string{certDirName},
+		})
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to tar cert-directory")
+		}
+		storage = docker.NewVolumeStorage(registryDir, destDir, certTarball)
+	default:
+		return nil, errors.Errorf("unknown registry storage type %q", cfg.storageType)
+	}
+
 	cfg.log.Debug("Ensuring local registry container")
-	cid, err := ensureLocalRegistry(ctx, cl, regName, registryDir, certSecret)
+
+	cid, err := ensureLocalRegistry(ctx, cl, storage, regName, certSecret)
 	if err != nil {
 		return nil, err
 	}
 
 	cfg.log.Debug("Ensuring Crossplane is installed")
-	if err := ensureCrossplane(restConfig, cfg.crossplaneVersion, ca.Name, cfg.clusterAdmin, cfg.defaultMRAP); err != nil {
+	if err := ensureCrossplane(restConfig, *cfg, ca.Name); err != nil {
 		return nil, err
 	}
 
@@ -341,6 +458,7 @@ func EnsureLocalDevControlPlane(ctx context.Context, opts ...Option) (DevControl
 		registryDir:         registryDir,
 		registryContainerID: cid,
 		registryHostname:    regName + ":5000",
+		registryStorage:     storage,
 	}, nil
 }
 
@@ -395,7 +513,7 @@ func TeardownLocalDevControlPlane(ctx context.Context, name string, registryDir 
 	return nil
 }
 
-func ensureKindCluster(clusterName string) (clientcmd.ClientConfig, error) {
+func ensureKindCluster(cfg config) (clientcmd.ClientConfig, error) {
 	provider := kind.NewProvider()
 
 	kubeconfigFile, err := os.CreateTemp("", "crossplane-*.kubeconfig")
@@ -410,14 +528,14 @@ func ensureKindCluster(clusterName string) (clientcmd.ClientConfig, error) {
 		return nil, errors.Wrap(err, "failed to list kind clusters")
 	}
 
-	if slices.Contains(existing, clusterName) {
-		if err := provider.ExportKubeConfig(clusterName, kubeconfigFile.Name(), false); err != nil {
-			return nil, errors.Wrap(err, "failed to get kubeconfig for kind cluster")
-		}
-	} else {
-		if err := createNewKindCluster(provider, clusterName, kubeconfigFile.Name()); err != nil {
+	if !slices.Contains(existing, cfg.name) {
+		if err := createNewKindCluster(provider, cfg, kubeconfigFile.Name()); err != nil {
 			return nil, err
 		}
+	}
+
+	if err := provider.ExportKubeConfig(cfg.name, kubeconfigFile.Name(), cfg.internal); err != nil {
+		return nil, errors.Wrap(err, "failed to get kubeconfig for kind cluster")
 	}
 
 	kubeconfigBytes, err := os.ReadFile(kubeconfigFile.Name())
@@ -433,22 +551,31 @@ func ensureKindCluster(clusterName string) (clientcmd.ClientConfig, error) {
 	return kubeconfig, nil
 }
 
-func createNewKindCluster(provider *kind.Provider, clusterName, kubeconfigPath string) error {
+func createNewKindCluster(provider *kind.Provider, c config, kubeconfigPath string) error {
 	cfg := createKindClusterConfig()
+
+	if c.kindConfig != nil {
+		cfg = c.kindConfig
+	}
+
+	mountCustomCABundle(cfg, c.caBundlePath)
 
 	cfgBytes, err := yaml.Marshal(cfg)
 	if err != nil {
 		return errors.Wrap(err, "failed to marshal kind config")
 	}
 
-	if err := provider.Create(
-		clusterName,
+	options := []kind.CreateOption{
 		kind.CreateWithRawConfig(cfgBytes),
-		kind.CreateWithNodeImage(defaults.Image),
 		kind.CreateWithDisplayUsage(false),
 		kind.CreateWithDisplaySalutation(false),
 		kind.CreateWithKubeconfigPath(kubeconfigPath),
-	); err != nil {
+	}
+	if c.kindConfig == nil {
+		options = append(options, kind.CreateWithNodeImage(defaults.Image))
+	}
+
+	if err := provider.Create(c.name, options...); err != nil {
 		return errors.Wrap(err, "failed to create kind cluster")
 	}
 
@@ -468,38 +595,138 @@ func createKindClusterConfig() *v1alpha4.Cluster {
 	}
 }
 
-func ensureCrossplane(restConfig *rest.Config, version, caConfigMap string, clusterAdmin, defaultMRAP bool) error {
+// writeRegistryCerts writes the registry's TLS material under the registry
+// directory, recreating a registry whose persisted CA no longer matches so
+// its storage and the cluster trust agree.
+func writeRegistryCerts(ctx context.Context, registryDir, regName string, certSecret *corev1.Secret) error {
+	certDir := filepath.Join(registryDir, certDirName)
+	if err := os.MkdirAll(certDir, 0o755); err != nil { //nolint:gosec // Container needs to read the dir.
+		return errors.Wrap(err, "failed to create cert directory")
+	}
+	// Check the persisted CA before replacing it. A registry initialized with a
+	// different CA must be recreated so its storage and the cluster trust agree.
+	existing, found, err := docker.GetContainerIDByName(ctx, regName, true)
+	if err != nil {
+		return errors.Wrap(err, "failed to look up existing registry container")
+	}
+	if found {
+		//nolint:gosec // We don't do anything dangerous with the CA data.
+		caData, err := os.ReadFile(filepath.Join(certDir, "ca.crt"))
+		if err != nil || !bytes.Equal(caData, certSecret.Data[certs.SecretKeyCACert]) {
+			if err := teardownLocalRegistry(ctx, existing); err != nil {
+				return errors.Wrap(err, "failed to tear down outdated registry")
+			}
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(certDir, "ca.crt"), certSecret.Data[certs.SecretKeyCACert], 0o644); err != nil { //nolint:gosec // Container needs to read the file.
+		return errors.New("failed to write ca cert")
+	}
+	if err := os.WriteFile(filepath.Join(certDir, "tls.crt"), certSecret.Data[corev1.TLSCertKey], 0o644); err != nil { //nolint:gosec // Container needs to read the file.
+		return errors.New("failed to write tls cert")
+	}
+	if err := os.WriteFile(filepath.Join(certDir, "tls.key"), certSecret.Data[corev1.TLSPrivateKeyKey], 0o644); err != nil { //nolint:gosec // Container needs to read the file.
+		return errors.New("failed to write tls key")
+	}
+
+	return nil
+}
+
+// loadCustomCABundle loads and validates the configured custom CA bundle,
+// if any, before anything is created. The path is bind-mounted into the
+// kind node container, which requires an absolute path.
+func loadCustomCABundle(cfg *config) error {
+	if cfg.caBundlePath == "" {
+		return nil
+	}
+
+	abs, err := filepath.Abs(cfg.caBundlePath)
+	if err != nil {
+		return errors.Wrap(err, "failed to resolve CA bundle path")
+	}
+	cfg.caBundlePath = abs
+	cfg.caBundle, err = certs.LoadCABundle(abs)
+
+	return err
+}
+
+// nodeCustomCACertPath is where a custom CA bundle is mounted in kind
+// nodes. Go programs, including containerd, load all certificates in
+// /etc/ssl/certs in addition to the distribution bundle, so mounting the
+// file there adds the custom CAs to the nodes' trust store without
+// replacing anything.
+const nodeCustomCACertPath = "/etc/ssl/certs/crossplane-custom-ca.pem"
+
+// mountCustomCABundle mounts the CA bundle at path into every node's trust
+// store, so containerd trusts it when pulling images, e.g. through a
+// TLS-intercepting proxy. An empty path mounts nothing.
+func mountCustomCABundle(cfg *v1alpha4.Cluster, path string) {
+	if path == "" {
+		return
+	}
+	for i := range cfg.Nodes {
+		cfg.Nodes[i].ExtraMounts = append(cfg.Nodes[i].ExtraMounts, v1alpha4.Mount{
+			HostPath:      path,
+			ContainerPath: nodeCustomCACertPath,
+			Readonly:      true,
+		})
+	}
+}
+
+func ensureCrossplane(restConfig *rest.Config, cfg config, caConfigMap string) error {
+	dist := currentDistribution()
+
+	mgrOpts := []helm.ManagerOption{helm.Wait()}
+	if dist.VersionFilter != nil {
+		mgrOpts = append(mgrOpts, helm.WithVersionFilter(dist.VersionFilter))
+	}
 	mgr, err := helm.NewManager(restConfig,
-		"crossplane",
-		"https://charts.crossplane.io/stable",
+		dist.Chart,
+		dist.RepoURL,
 		crossplaneNamespace,
-		helm.Wait(),
+		mgrOpts...,
 	)
 	if err != nil {
 		return errors.Wrap(err, "failed to build new helm manager")
 	}
 
-	// If crossplane is already installed, check the version.
+	// If the distribution is already installed, check the version.
 	if v, err := mgr.GetCurrentVersion(); err == nil {
-		if version != "" && v != version {
-			return errors.Errorf("existing cluster has wrong crossplane version installed: got %s, want %s", v, version)
+		if cfg.crossplaneVersion != "" && v != cfg.crossplaneVersion {
+			return errors.Errorf("existing cluster has wrong crossplane version installed: got %s, want %s", v, cfg.crossplaneVersion)
 		}
 		return nil
 	}
 
-	values := map[string]any{
-		"args": []string{
-			"--enable-dependency-version-upgrades",
-		},
-		"registryCaBundleConfig": map[string]string{
-			"name": caConfigMap,
-			"key":  certs.SecretKeyCACert,
-		},
-		"rbac": map[string]any{
-			"clusterAdmin": clusterAdmin,
-		},
+	values, err := crossplaneHelmValues(dist, caConfigMap, cfg)
+	if err != nil {
+		return err
 	}
-	if !defaultMRAP {
+
+	if err = mgr.Install(cfg.crossplaneVersion, values); err != nil {
+		return errors.Wrap(err, "failed to install crossplane")
+	}
+
+	return nil
+}
+
+func crossplaneHelmValues(dist Distribution, caConfigMap string, cfg config) (map[string]any, error) {
+	// The provider's values are merged over the distribution's, so the
+	// provider's flags keep working regardless of the distribution. The
+	// distribution owns its own args, including the defaults.
+	values := dist.Values
+	if values == nil {
+		values = map[string]any{}
+	}
+	values["registryCaBundleConfig"] = map[string]string{
+		"name": caConfigMap,
+		"key":  certs.SecretKeyCACert,
+	}
+	values["rbac"] = map[string]any{
+		"clusterAdmin": cfg.clusterAdmin,
+	}
+
+	if !cfg.defaultMRAP {
 		// The chart defaults provider.defaultActivations to ["*"], which makes
 		// Crossplane create a wildcard ManagedResourceActivationPolicy. An
 		// explicit null removes the chart default during value coalescing, so
@@ -508,16 +735,43 @@ func ensureCrossplane(restConfig *rest.Config, version, caConfigMap string, clus
 			"defaultActivations": nil,
 		}
 	}
-	if err = mgr.Install(version, values); err != nil {
-		return errors.Wrap(err, "failed to install crossplane")
+
+	mergeValues(values, cfg.extraHelmValues)
+
+	if len(cfg.extraFlags) > 0 {
+		var args []any
+		switch a := values["args"].(type) {
+		case nil:
+		case []any:
+			args = slices.Clone(a)
+		default:
+			return nil, errors.Errorf("helm value args must be a list, got %T", a)
+		}
+		for _, f := range cfg.extraFlags {
+			args = append(args, f)
+		}
+		values["args"] = args
 	}
 
-	return nil
+	return values, nil
 }
 
-func ensureLocalRegistry(ctx context.Context, cl client.Client, regName, dir string, certSecret *corev1.Secret) (string, error) {
-	const regImage = "ghcr.io/olareg/olareg:edge"
-	certDir := filepath.Join(dir, ".certs")
+// mergeValues deep-merges src into dst, with src taking precedence.
+func mergeValues(dst, src map[string]any) {
+	for k, sv := range src {
+		sm, sok := sv.(map[string]any)
+		dm, dok := dst[k].(map[string]any)
+		if sok && dok {
+			mergeValues(dm, sm)
+			continue
+		}
+		dst[k] = sv
+	}
+}
+
+func ensureLocalRegistry(ctx context.Context, cl client.Client, storage docker.Storage, regName string, certSecret *corev1.Secret) (string, error) {
+	regImage := images.ToolImage(images.ToolDevRegistry)
+	networkName := "kind"
 
 	// Check for existing registry container.
 	existing, found, err := docker.GetContainerIDByName(ctx, regName, true)
@@ -525,49 +779,60 @@ func ensureLocalRegistry(ctx context.Context, cl client.Client, regName, dir str
 		return "", errors.Wrap(err, "failed to look up existing registry container")
 	}
 	if found {
-		//nolint:gosec // We don't do anything dangerous with the CA data.
-		caData, err := os.ReadFile(filepath.Join(certDir, "ca.crt"))
-		if err == nil && bytes.Equal(caData, certSecret.Data[certs.SecretKeyCACert]) {
+		cli, err := docker.NewClient()
+		if err != nil {
+			return "", errors.Wrap(err, "failed to connect to Docker to reconcile existing registry network")
+		}
+		inspect, err := cli.ContainerInspect(ctx, existing, mobyclient.ContainerInspectOptions{})
+		if err != nil {
+			return "", errors.Wrap(err, "failed to inspect existing registry container")
+		}
+
+		storageMatches := false
+		for _, mount := range inspect.Container.Mounts {
+			if mount.Destination == storage.DestDir() && string(mount.Type) == string(storage.Type()) {
+				storageMatches = true
+				break
+			}
+		}
+
+		if !storageMatches {
+			if err := teardownLocalRegistry(ctx, existing); err != nil {
+				return "", errors.Wrap(err, "failed to recreate registry with selected storage backend")
+			}
+		} else {
 			if err := docker.StartContainerByID(ctx, existing); err != nil {
 				return "", errors.Wrap(err, "failed to start existing registry container")
 			}
 			return existing, nil
 		}
-
-		if err := teardownLocalRegistry(ctx, existing); err != nil {
-			return "", errors.Wrap(err, "failed to tear down outdated registry")
-		}
 	}
 
-	// Write the TLS cert and key files.
-	if err := os.MkdirAll(certDir, 0o755); err != nil { //nolint:gosec // Container needs to read the dir.
-		return "", errors.New("failed to create cert directory")
-	}
-	if err := os.WriteFile(filepath.Join(certDir, "ca.crt"), certSecret.Data[certs.SecretKeyCACert], 0o644); err != nil { //nolint:gosec // Container needs to read the file.
-		return "", errors.New("failed to write ca cert")
-	}
-	if err := os.WriteFile(filepath.Join(certDir, "tls.crt"), certSecret.Data[corev1.TLSCertKey], 0o644); err != nil { //nolint:gosec // Container needs to read the file.
-		return "", errors.New("failed to write tls cert")
-	}
-	if err := os.WriteFile(filepath.Join(certDir, "tls.key"), certSecret.Data[corev1.TLSPrivateKeyKey], 0o644); err != nil { //nolint:gosec // Container needs to read the file.
-		return "", errors.New("failed to write tls key")
-	}
-
-	// Find kind's network.
-	nid, found, err := docker.GetNetworkIDByName(ctx, "kind")
+	// Find the cluster's docker network, so the registry can join it.
+	nid, found, err := docker.GetNetworkIDByName(ctx, networkName)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to get kind network ID")
+		return "", errors.Wrap(err, "failed to get docker network ID")
 	}
 	if !found {
-		return "", errors.New("missing kind network")
+		return "", errors.Errorf("missing docker network %q", networkName)
 	}
 
 	// Start the registry container.
-	cid, err := docker.StartContainer(ctx, regName, regImage,
-		docker.StartWithCommand([]string{"serve", "--dir=/registry-data", "--api-push=false", "--store-ro", "--tls-cert=/registry-data/.certs/tls.crt", "--tls-key=/registry-data/.certs/tls.key"}),
-		docker.StartWithBindMount(dir, "/registry-data"),
-		docker.StartWithNetworkID(nid),
-	)
+	storageOptions := storage.ContainerOptions()
+	startOptions := make([]docker.StartContainerOption, 0, 2+len(storageOptions))
+	startOptions = append(startOptions,
+		docker.StartWithCommand([]string{
+			"serve",
+			"--dir=" + storage.DestDir(),
+			"--api-push=false",
+			"--store-ro",
+			"--tls-cert=" + filepath.Join(storage.DestDir(), certDirName, "tls.crt"),
+			"--tls-key=" + filepath.Join(storage.DestDir(), certDirName, "tls.key"),
+		}),
+		docker.StartWithNetworkID(nid))
+	startOptions = append(startOptions, storageOptions...)
+
+	cid, err := docker.StartContainer(ctx, regName, regImage, startOptions...)
 	if err != nil {
 		return "", errors.Wrap(err, "failed to start registry container")
 	}
@@ -585,7 +850,7 @@ func teardownLocalRegistry(ctx context.Context, cid string) error {
 	return errors.Wrap(docker.StopContainerByID(ctx, cid), "failed to stop registry container")
 }
 
-func ensureLocalRegistryCertificate(ctx context.Context, cl client.Client, hostname string) (*corev1.Secret, *corev1.ConfigMap, error) {
+func ensureLocalRegistryCertificate(ctx context.Context, cl client.Client, hostname string, customCABundle []byte) (*corev1.Secret, *corev1.ConfigMap, error) {
 	const secretName = "local-registry-tls"
 
 	gen := certs.NewTLSCertificateGenerator(crossplaneNamespace, certs.RootCACertSecretName,
@@ -601,11 +866,13 @@ func ensureLocalRegistryCertificate(ctx context.Context, cl client.Client, hostn
 		return nil, nil, errors.Wrap(err, "failed to retrieve local registry certificate")
 	}
 
+	// The custom CA bundle rides along in the configmap Crossplane reads
+	// its registry CA trust from, so package pulls trust it too.
 	cm := &corev1.ConfigMap{
 		Name:      "local-registry-cert",
 		Namespace: crossplaneNamespace,
 		BinaryData: map[string][]byte{
-			certs.SecretKeyCACert: s.Data[certs.SecretKeyCACert],
+			certs.SecretKeyCACert: certs.MergeCABundles(s.Data[certs.SecretKeyCACert], customCABundle),
 		},
 	}
 	if err := cl.Create(ctx, cm); err != nil && !kerrors.IsAlreadyExists(err) {
@@ -637,7 +904,7 @@ func configureContainerdLocalRegistry(ctx context.Context, cl client.Client, reg
 							Name:      "containerd-certs",
 							MountPath: "/containerd-certs",
 						}},
-						Image:   "docker.io/library/alpine:3",
+						Image:   images.ToolImage(images.ToolDevRegistryConfigurator),
 						Command: []string{"sh", "-c", cmd},
 					}},
 					Volumes: []corev1.Volume{{

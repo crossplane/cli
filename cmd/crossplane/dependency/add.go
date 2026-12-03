@@ -19,15 +19,18 @@ package dependency
 import (
 	"cmp"
 	"context"
+	"path/filepath"
 
 	"github.com/spf13/afero"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 
+	"github.com/crossplane/cli/v2/apis/dev/v1alpha1"
 	"github.com/crossplane/cli/v2/cmd/crossplane/common"
 	"github.com/crossplane/cli/v2/internal/config"
 	"github.com/crossplane/cli/v2/internal/dependency"
+	"github.com/crossplane/cli/v2/internal/project/projectfile"
 	"github.com/crossplane/cli/v2/internal/schemas/generator"
 	"github.com/crossplane/cli/v2/internal/terminal"
 	clixpkg "github.com/crossplane/cli/v2/internal/xpkg"
@@ -42,8 +45,8 @@ var addHelp string
 type AddCmd struct {
 	common.GitFlags
 
-	CacheDir string `env:"CROSSPLANE_XPKG_CACHE" help:"Directory for cached xpkg package contents."                                             name:"cache-dir"`
-	Package  string `arg:""                      help:"Package to add (xpkg OCI reference, k8s:<version>, git repository URL, or HTTP(S) URL)."`
+	CacheDir string `env:"CROSSPLANE_XPKG_CACHE" help:"Directory for cached xpkg package contents."                                                                               name:"cache-dir"`
+	Package  string `arg:""                      help:"Package to add (xpkg OCI reference, k8s:<version>, crossplane:<version>, git repository URL, HTTP(S) URL, or local path)."`
 
 	ProjectFile     string   `help:"Path to the project file or package metadata file (crossplane.yaml). Autodetected if not set."                                           optional:""             predictor:"yaml_file" short:"f" type:"path"`
 	SchemasDir      string   `help:"Directory for generated schemas, relative to the project file. Overrides the project's schemas path (default: schemas)."                 name:"schemas-dir"`
@@ -64,7 +67,12 @@ func (c *AddCmd) Help() string {
 func (c *AddCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter, cfg *config.Config) error {
 	ctx := context.Background()
 
-	proj, store, projFS, err := loadProject(c.ProjectFile, Overrides{
+	// Resolved here too: local dependency paths are made relative to the project directory.
+	projFile, err := projectfile.Resolve(c.ProjectFile)
+	if err != nil {
+		return err
+	}
+	proj, store, projFS, err := loadProject(projFile, Overrides{
 		SchemasDir:      c.SchemasDir,
 		SchemaLanguages: c.SchemaLanguages,
 	})
@@ -94,15 +102,9 @@ func (c *AddCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter, cfg *con
 
 	m := dependency.NewManager(proj, projFS, opts...)
 
-	dep, err := dependency.ParseSource(c.Package, c.GitRef, c.GitPath)
+	dep, err := c.buildDependency(filepath.Dir(projFile))
 	if err != nil {
 		return err
-	}
-	if c.APIOnly {
-		if dep.Xpkg == nil {
-			return errors.New("--api-only is only valid for xpkg dependencies")
-		}
-		dep.Xpkg.APIOnly = true
 	}
 
 	desc := dependency.GetSourceDescription(dep)
@@ -110,4 +112,19 @@ func (c *AddCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter, cfg *con
 	return sp.WrapWithSuccessSpinner("Adding "+desc, func() error {
 		return m.AddDependency(ctx, &dep)
 	})
+}
+
+// buildDependency parses the package argument and applies the --api-only flag.
+func (c *AddCmd) buildDependency(projDir string) (v1alpha1.Dependency, error) {
+	dep, err := dependency.ParseSource(c.Package, c.GitRef, c.GitPath, projDir)
+	if err != nil {
+		return v1alpha1.Dependency{}, err
+	}
+	if c.APIOnly {
+		if dep.Xpkg == nil {
+			return v1alpha1.Dependency{}, errors.New("--api-only is only valid for xpkg dependencies")
+		}
+		dep.Xpkg.APIOnly = true
+	}
+	return dep, nil
 }

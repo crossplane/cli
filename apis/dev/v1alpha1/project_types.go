@@ -17,7 +17,10 @@ limitations under the License.
 package v1alpha1
 
 import (
+	"encoding/json"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	pkgmetav1 "github.com/crossplane/crossplane/apis/v2/pkg/meta/v1"
 	pkgv1beta1 "github.com/crossplane/crossplane/apis/v2/pkg/v1beta1"
@@ -31,6 +34,9 @@ const (
 	DependencyTypeCRD = "crd"
 	// DependencyTypeXpkg represents Crossplane package dependencies.
 	DependencyTypeXpkg = "xpkg"
+	// DependencyTypeCrossplane represents a dependency on the Crossplane
+	// core APIs at a given Crossplane version.
+	DependencyTypeCrossplane = "crossplane"
 )
 
 // Function source constants.
@@ -44,6 +50,24 @@ const (
 	// uses the tarball as the runtime image.
 	FunctionSourceTarball = "Tarball"
 )
+
+// StorageType identifies the storage backend used by a container.
+type StorageType string
+
+// Supported container storage backends.
+const (
+	StorageTypeBindMount StorageType = "bind"
+	StorageTypeVolume    StorageType = "volume"
+)
+
+// SupportedStorageTypes returns the set of supported storage types accepted in
+// RegistryConfig.Storage.Type.
+func SupportedStorageTypes() []string {
+	return []string{
+		string(StorageTypeBindMount),
+		string(StorageTypeVolume),
+	}
+}
 
 // Schema language constants. These are the values accepted in
 // ProjectSchemas.Languages. Each corresponds to a schema generator in
@@ -127,6 +151,89 @@ type ProjectSpec struct {
 	// any necessary ImageConfigs for deployment into a cluster must be created
 	// separately at deployment time.
 	ImageConfigs []pkgv1beta1.ImageConfig `json:"imageConfigs,omitempty"`
+
+	// Runtime configures the local development cluster.
+	Runtime *Runtime `json:"runtime,omitempty"`
+
+	// Ignore specifies patterns of files to ignore when building the
+	// project. Patterns are evaluated relative to the project root with the
+	// same semantics as gitignore.
+	Ignore []string `json:"ignore,omitempty"`
+
+	// Extensions holds configuration for tools that extend the project,
+	// keyed by the apiVersion and kind of each entry. Crossplane preserves
+	// extensions when it rewrites the project file but otherwise ignores
+	// them; host CLIs embedding the project commands read their own entries
+	// and must tolerate entries they don't recognize.
+	Extensions []runtime.RawExtension `json:"extensions,omitempty"`
+}
+
+// Runtime is the spec for project runtime configuration.
+type Runtime struct {
+	Crossplane RuntimeCrossplane `json:"crossplane,omitempty"`
+
+	// Provider names the dev control plane provider that runs the project,
+	// e.g. with `crossplane project run`. Defaults to "kind", the built-in
+	// provider; other names must be registered by the CLI in use.
+	Provider string         `json:"provider,omitempty"`
+	Kind     RuntimeKind    `json:"kind,omitempty"`
+	Registry RegistryConfig `json:"registry,omitempty"`
+}
+
+// RuntimeCrossplane configures Crossplane installation in project runtime
+// clusters.
+type RuntimeCrossplane struct {
+	// ExtraHelmValues provides additional helm values, which will be merged
+	// into the default helm values. These values can override the default
+	// values provided by the CLI.
+	ExtraHelmValues json.RawMessage `json:"extraHelmValues,omitempty"`
+	// ExtraFlags provides additional Crossplane flags, which will be added to
+	// the default flags provided by the CLI. Default flags cannot be removed
+	// via this mechanism; use the args value in extraHelmValues for that.
+	ExtraFlags []string `json:"extraFlags,omitempty"`
+}
+
+// RuntimeKind is the runtime configuration options for KinD.
+type RuntimeKind struct {
+	// The KinD configuration to use for local development cluster.
+	Config RuntimeConfig `json:"config,omitempty"`
+	// CABundlePath is the path, relative to the project root, of a
+	// PEM-encoded CA bundle the dev control plane trusts in addition to its
+	// defaults, such as the certificate of a TLS-intercepting proxy. The
+	// --ca-bundle flag overrides it.
+	CABundlePath string `json:"caBundlePath,omitempty"`
+	// Use internal addresses in the exported kubeconfig.
+	// Enable if running crossplane project in a container.
+	Internal bool `json:"internal,omitempty"`
+	// Network configuration options
+	Network RuntimeNetwork `json:"network,omitempty"`
+}
+
+// RuntimeConfig is the spec for a runtime configuration.
+type RuntimeConfig struct {
+	// The path to the configuration file.
+	Path string `json:"path,omitempty"`
+}
+
+// RuntimeNetwork is the spec for runtime network configuration.
+type RuntimeNetwork struct {
+	// AttachContainers lists existing containers to attach to the KinD network.
+	// Each entry accepts a Docker container name or ID. Containers already
+	// attached are left unchanged. Use this when running crossplane project
+	// in a container to give it access to the local development cluster.
+	AttachContainers []string `json:"attachContainers,omitempty"`
+}
+
+// RegistryConfig is the configuration options for the local registry.
+type RegistryConfig struct {
+	Storage StorageConfig `json:"storage,omitempty"`
+}
+
+// StorageConfig is the configuration options for storage.
+type StorageConfig struct {
+	// The type of storage to use.
+	// Options: "bind" (default), "volume".
+	Type string `json:"type,omitempty"`
 }
 
 // ProjectPackageMetadata holds metadata about the project, which will become
@@ -184,7 +291,7 @@ type ProjectPaths struct {
 // determines which sub-fields are relevant.
 type Dependency struct {
 	// Type defines the type of dependency.
-	// +kubebuilder:validation:Enum=k8s;crd;xpkg
+	// +kubebuilder:validation:Enum=k8s;crd;xpkg;crossplane
 	Type string `json:"type"`
 
 	// Xpkg defines the Crossplane package reference for the dependency.
@@ -202,10 +309,20 @@ type Dependency struct {
 	// +optional
 	HTTP *HTTPDependency `json:"http,omitempty"`
 
+	// Local defines a local filesystem source for the dependency.
+	// Only used when Type is "crd".
+	// +optional
+	Local *LocalDependency `json:"local,omitempty"`
+
 	// K8s defines the Kubernetes API version for the dependency.
 	// Only used when Type is "k8s".
 	// +optional
 	K8s *K8sDependency `json:"k8s,omitempty"`
+
+	// Crossplane defines the Crossplane version for the dependency.
+	// Only used when Type is "crossplane".
+	// +optional
+	Crossplane *CrossplaneDependency `json:"crossplane,omitempty"`
 }
 
 // XpkgDependency defines the xpkg-specific fields for a package dependency.
@@ -251,9 +368,26 @@ type HTTPDependency struct {
 	URL string `json:"url"`
 }
 
+// LocalDependency defines a local filesystem source for an API dependency.
+type LocalDependency struct {
+	// Path is the path to a CRD file, or to a directory containing CRDs,
+	// relative to the project directory. Files in a directory that aren't CRDs
+	// are ignored.
+	Path string `json:"path"`
+}
+
 // K8sDependency defines a Kubernetes API version reference.
 type K8sDependency struct {
 	// Version is the Kubernetes API version (e.g., "v1.33.0").
+	Version string `json:"version"`
+}
+
+// CrossplaneDependency defines a dependency on the Crossplane core APIs. The
+// CRDs are taken from the Crossplane image of the given version, so schemas
+// generate for everything the running Crossplane serves, e.g. Compositions
+// and CompositeResourceDefinitions.
+type CrossplaneDependency struct {
+	// Version is the Crossplane version (e.g., "v2.1.4").
 	Version string `json:"version"`
 }
 

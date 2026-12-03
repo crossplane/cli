@@ -17,12 +17,14 @@ limitations under the License.
 package xpkg
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -39,6 +41,7 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/xpkg"
 
 	"github.com/crossplane/cli/v2/internal/terminal"
+	clixpkg "github.com/crossplane/cli/v2/internal/xpkg"
 
 	_ "embed"
 )
@@ -74,6 +77,14 @@ type pushCmd struct {
 
 	// Internal state. These aren't part of the user-exposed CLI structure.
 	fs afero.Fs
+
+	// responseHeaderTimeout overrides the registry transport's response
+	// header timeout when non-zero. Tests shorten it.
+	responseHeaderTimeout time.Duration
+
+	// keychain overrides authn.DefaultKeychain when non-nil. Tests set it so
+	// they don't consult the host's docker config.
+	keychain authn.Keychain
 }
 
 func (c *pushCmd) Help() string {
@@ -87,7 +98,7 @@ func (c *pushCmd) AfterApply() error {
 }
 
 // Run runs the push cmd.
-func (c *pushCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter) error {
+func (c *pushCmd) Run(ctx context.Context, logger logging.Logger, sp terminal.SpinnerPrinter) error {
 	anns, err := parseAnnotations(c.OCIAnnotation)
 	if err != nil {
 		return errors.Wrap(err, errParseAnnotations)
@@ -118,7 +129,7 @@ func (c *pushCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter) error {
 
 			img, err := tarball.ImageFromPath(cleanPath, nil)
 			if err != nil {
-				return err
+				return errors.Wrapf(err, errFmtReadPackage, cleanPath)
 			}
 
 			images = append(images, packageImage{Image: img, Path: cleanPath})
@@ -129,7 +140,7 @@ func (c *pushCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter) error {
 		return err
 	}
 
-	t := http.DefaultTransport.(*http.Transport).Clone() //nolint:forcetypeassert // http.DefaultTransport is always *http.Transport
+	t := clixpkg.NewRegistryTransport(cmp.Or(c.responseHeaderTimeout, clixpkg.RegistryResponseHeaderTimeout), clixpkg.RegistrySendPingTimeout)
 	if c.InsecureSkipTLSVerify {
 		t.TLSClientConfig = &tls.Config{
 			InsecureSkipVerify: true, //nolint:gosec // we need to support insecure connections if requested
@@ -137,11 +148,11 @@ func (c *pushCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter) error {
 	}
 
 	options := []remote.Option{
-		remote.WithAuthFromKeychain(authn.DefaultKeychain),
+		remote.WithAuthFromKeychain(cmp.Or[authn.Keychain](c.keychain, authn.DefaultKeychain)),
 		remote.WithTransport(t),
 	}
 
-	return pushImages(logger, sp, images, c.Package, anns, options...)
+	return pushImages(ctx, logger, sp, images, c.Package, anns, options...)
 }
 
 // packageImage describes a package image that will be pushed.
@@ -203,11 +214,21 @@ func pushSingle(ctx context.Context, adds *[]mutate.IndexAddendum, i int, pi pac
 	return nil
 }
 
+// defaultPushTransport is the transport pushImages uses when called with no
+// options (xpkg batch). It is shared so batch's per-service pushes and retries
+// reuse one connection pool.
+var defaultPushTransport http.RoundTripper = clixpkg.NewRegistryTransport(clixpkg.RegistryResponseHeaderTimeout, clixpkg.RegistrySendPingTimeout) //nolint:gochecknoglobals // One connection pool shared by every push, like http.DefaultTransport.
+
+// defaultPushKeychain is the keychain pushImages uses when called with no
+// options. Tests swap it so they don't consult the host's docker config.
+var defaultPushKeychain authn.Keychain = authn.DefaultKeychain //nolint:gochecknoglobals // pushImages's no-option path (xpkg batch) reads it; tests swap it, like defaultPushTransport.
+
 // pushImages pushes package images to the given URL using the provided options.
-func pushImages(logger logging.Logger, sp terminal.SpinnerPrinter, images []packageImage, url string, annotations map[string]string, options ...remote.Option) error {
+func pushImages(ctx context.Context, logger logging.Logger, sp terminal.SpinnerPrinter, images []packageImage, url string, annotations map[string]string, options ...remote.Option) error {
 	if len(options) == 0 {
 		options = []remote.Option{
-			remote.WithAuthFromKeychain(authn.DefaultKeychain),
+			remote.WithAuthFromKeychain(defaultPushKeychain),
+			remote.WithTransport(defaultPushTransport),
 		}
 	}
 
@@ -228,7 +249,7 @@ func pushImages(logger logging.Logger, sp terminal.SpinnerPrinter, images []pack
 		img = annotateImage(img, annotations)
 
 		push := func() error {
-			if err := remote.Write(tag, img, options...); err != nil {
+			if err := remote.Write(tag, img, append(options, remote.WithContext(ctx))...); err != nil {
 				return errors.Wrapf(err, errFmtPushPackage, pi.Path)
 			}
 
@@ -248,10 +269,10 @@ func pushImages(logger logging.Logger, sp terminal.SpinnerPrinter, images []pack
 	// typically used to create a multi-platform image.
 	adds := make([]mutate.IndexAddendum, len(images))
 
-	g, ctx := errgroup.WithContext(context.Background())
+	g, gctx := errgroup.WithContext(ctx)
 	for i, pi := range images {
 		g.Go(func() error {
-			return pushSingle(ctx, &adds, i, pi, tag, annotations, logger, options...)
+			return pushSingle(gctx, &adds, i, pi, tag, annotations, logger, options...)
 		})
 	}
 
@@ -265,7 +286,7 @@ func pushImages(logger logging.Logger, sp terminal.SpinnerPrinter, images []pack
 
 	pushIndex := func() error {
 		idx := annotateIndex(mutate.AppendManifests(empty.Index, adds...), annotations)
-		if err := remote.WriteIndex(tag, idx, options...); err != nil {
+		if err := remote.WriteIndex(tag, idx, append(options, remote.WithContext(ctx))...); err != nil {
 			return errors.Wrapf(err, errFmtWriteIndex, len(adds))
 		}
 

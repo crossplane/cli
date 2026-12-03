@@ -18,12 +18,10 @@ limitations under the License.
 package load
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -33,6 +31,8 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 
 	v1 "github.com/crossplane/crossplane/apis/v2/apiextensions/v1"
+
+	"github.com/crossplane/cli/v2/internal/filesystem"
 )
 
 // Loader interface defines the contract for different input sources.
@@ -70,20 +70,19 @@ func newLoader(input string) (Loader, error) {
 // the loader doesn't return Composition pipeline step inputs as manifests of
 // their own.
 func newSourceLoader(input string, skipPipelineInputs bool) (Loader, error) {
-	if input == "-" {
-		return &StdinLoader{skipPipelineInputs: skipPipelineInputs}, nil
-	}
-
-	fi, err := os.Stat(input)
+	l, err := newDocumentLoader(input, nil)
 	if err != nil {
-		return nil, errors.Wrap(err, "cannot stat input source")
+		return nil, err
 	}
 
-	if fi.IsDir() {
+	switch {
+	case l.source == StdinSource:
+		return &StdinLoader{skipPipelineInputs: skipPipelineInputs}, nil
+	case l.dir:
 		return &FolderLoader{path: input, skipPipelineInputs: skipPipelineInputs}, nil
+	default:
+		return &FileLoader{path: input, skipPipelineInputs: skipPipelineInputs}, nil
 	}
-
-	return &FileLoader{path: input, skipPipelineInputs: skipPipelineInputs}, nil
 }
 
 // MultiLoader implements the Loader interface for reading from multiple other loaders.
@@ -114,12 +113,7 @@ type StdinLoader struct {
 
 // Load reads the contents from stdin.
 func (s *StdinLoader) Load() ([]*unstructured.Unstructured, error) {
-	stream, err := YamlStream(os.Stdin)
-	if err != nil {
-		return nil, errors.Wrap(err, "cannot load YAML stream from stdin")
-	}
-
-	return streamToUnstructured(stream, s.skipPipelineInputs)
+	return loadUnstructured(&documentLoader{source: StdinSource, stdin: os.Stdin}, s.skipPipelineInputs)
 }
 
 // FileLoader implements the Loader interface for reading from a file and converting input to unstructured objects.
@@ -130,12 +124,7 @@ type FileLoader struct {
 
 // Load reads the contents from a file.
 func (f *FileLoader) Load() ([]*unstructured.Unstructured, error) {
-	stream, err := readFile(f.path)
-	if err != nil {
-		return nil, errors.Wrap(err, "cannot read file")
-	}
-
-	return streamToUnstructured(stream, f.skipPipelineInputs)
+	return loadUnstructured(&documentLoader{source: f.path}, f.skipPipelineInputs)
 }
 
 // FolderLoader implements the Loader interface for reading from a folder.
@@ -146,69 +135,39 @@ type FolderLoader struct {
 
 // Load reads the contents from all files in a folder.
 func (f *FolderLoader) Load() ([]*unstructured.Unstructured, error) {
-	var stream [][]byte
+	return loadUnstructured(&documentLoader{source: f.path, dir: true}, f.skipPipelineInputs)
+}
 
-	err := filepath.Walk(f.path, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-
-		if isYamlFile(info) {
-			s, err := readFile(path)
-			if err != nil {
-				return err
-			}
-
-			stream = append(stream, s...)
-		}
-
-		return nil
-	})
+func loadUnstructured(l *documentLoader, skipPipelineInputs bool) ([]*unstructured.Unstructured, error) {
+	docs, err := l.load()
 	if err != nil {
-		return nil, errors.Wrap(err, "cannot read folder")
+		return nil, err
 	}
 
-	return streamToUnstructured(stream, f.skipPipelineInputs)
+	return streamToUnstructured(raws(docs), skipPipelineInputs)
 }
 
 func isYamlFile(info os.FileInfo) bool {
-	return !info.IsDir() && (filepath.Ext(info.Name()) == ".yaml" || filepath.Ext(info.Name()) == ".yml")
-}
-
-func readFile(path string) ([][]byte, error) {
-	f, err := os.Open(filepath.Clean(path))
-	if err != nil {
-		return nil, errors.Wrap(err, "cannot open file")
-	}
-	defer f.Close() //nolint:errcheck // Only open for reading.
-
-	return YamlStream(f)
+	return !info.IsDir() && filesystem.IsYAML(info.Name())
 }
 
 // YamlStream loads a yaml stream from a reader into a 2d byte slice.
 func YamlStream(r io.Reader) ([][]byte, error) {
-	stream := make([][]byte, 0)
-
-	yr := yaml.NewYAMLReader(bufio.NewReader(r))
-
-	for {
-		bytes, err := yr.Read()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-
-		if err != nil {
-			return nil, errors.Wrap(err, "cannot parse YAML stream")
-		}
-
-		if len(bytes) == 0 {
-			continue
-		}
-
-		stream = append(stream, bytes)
+	docs, err := SplitDocuments("", r)
+	if err != nil {
+		return nil, err
 	}
 
-	return stream, nil
+	return raws(docs), nil
+}
+
+func raws(docs []Document) [][]byte {
+	stream := make([][]byte, 0, len(docs))
+	for _, d := range docs {
+		stream = append(stream, d.Raw)
+	}
+
+	return stream
 }
 
 // streamToUnstructured parses stream. Unless skipPipelineInputs is set, it also

@@ -33,6 +33,7 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 
+	pkgv1 "github.com/crossplane/crossplane/apis/v2/pkg/v1"
 	pkgv1beta1 "github.com/crossplane/crossplane/apis/v2/pkg/v1beta1"
 
 	devv1alpha1 "github.com/crossplane/cli/v2/apis/dev/v1alpha1"
@@ -46,6 +47,7 @@ import (
 	"github.com/crossplane/cli/v2/internal/schemas/generator"
 	"github.com/crossplane/cli/v2/internal/schemas/manager"
 	"github.com/crossplane/cli/v2/internal/schemas/runner"
+	"github.com/crossplane/cli/v2/internal/terminal"
 	clixpkg "github.com/crossplane/cli/v2/internal/xpkg"
 )
 
@@ -65,9 +67,22 @@ const (
 	Kind       = devv1alpha1.Kind
 )
 
+// RegisterRepositoryEnsurer registers the repository ensurer pushes call
+// before pushing, replacing any previously registered one. For host CLIs
+// whose registries require repositories to exist before the first push;
+// call it at startup, before any command runs.
+func RegisterRepositoryEnsurer(e RepositoryEnsurer) {
+	internalproject.RegisterRepositoryEnsurer(e)
+}
+
 // ImageTagMap maps image tags to the images that should be pushed to them,
 // as produced by a project build.
 type ImageTagMap = internalproject.ImageTagMap
+
+// RepositoryEnsurer makes sure the repositories a push targets exist before
+// anything is pushed to them, for registries that require repositories to
+// be created up front rather than on first push.
+type RepositoryEnsurer = internalproject.RepositoryEnsurer
 
 // ParseProject reads, validates, and defaults the project file at
 // projFilePath within projFS.
@@ -194,8 +209,13 @@ func Build(ctx context.Context, cfg *config.Config, proj *devv1alpha1.Project, p
 	if len(o.ExtraPackageAnnotations) > 0 {
 		buildOpts = append(buildOpts, internalproject.BuildWithExtraAnnotations(o.ExtraPackageAnnotations))
 	}
-	if len(o.Ignore) > 0 {
-		buildOpts = append(buildOpts, internalproject.BuildWithIgnore(o.Ignore))
+	// The project's own ignore patterns always apply; option patterns are
+	// the caller's additions on top.
+	if len(proj.Spec.Ignore)+len(o.Ignore) > 0 {
+		ignore := make([]string, 0, len(proj.Spec.Ignore)+len(o.Ignore))
+		ignore = append(ignore, proj.Spec.Ignore...)
+		ignore = append(ignore, o.Ignore...)
+		buildOpts = append(buildOpts, internalproject.BuildWithIgnore(ignore))
 	}
 
 	imgMap, deps, err := b.Build(ctx, proj, projFS, buildOpts...)
@@ -210,6 +230,88 @@ func Build(ctx context.Context, cfg *config.Config, proj *devv1alpha1.Project, p
 // noopCleanup is returned alongside errors so callers can call cleanup
 // unconditionally.
 func noopCleanup() {}
+
+// LoadFunctionsOptions configure LoadFunctions.
+type LoadFunctionsOptions struct {
+	// CacheDir is the xpkg dependency cache directory. Defaults to the
+	// standard per-user crossplane cache location.
+	CacheDir string
+	// GitUsername and GitToken authenticate git-based dependencies over
+	// HTTPS.
+	GitUsername string
+	GitToken    string
+	// GitProxy tunnels git operations via an HTTP CONNECT proxy.
+	GitProxy string
+	// GitInsecureHostKey disables SSH host key verification for git-based
+	// dependencies over SSH.
+	GitInsecureHostKey bool
+	// MaxConcurrency is the most embedded functions built at once.
+	MaxConcurrency uint
+	// Logger for progress; nil for none.
+	Logger logging.Logger
+	// Spinner renders build progress.
+	Spinner SpinnerPrinter
+	// BasePath is the real on-disk base path of projFS, needed to build
+	// embedded functions whose runtimes are built with Docker or whose
+	// sources are symlinked. Defaults to unwrapping projFS, which works
+	// only for an afero.BasePathFs.
+	BasePath string
+}
+
+// SpinnerPrinter renders step progress, as pkg/cli's.
+type SpinnerPrinter = terminal.SpinnerPrinter
+
+// LoadFunctions returns every Function a render of the project needs: its
+// function dependencies resolved through the cache, and its embedded
+// functions built and loaded into the local Docker daemon. It is what the
+// render commands use when running inside a project; test harnesses
+// rendering compositions from a project need exactly the same set.
+func LoadFunctions(ctx context.Context, cfg *config.Config, proj *devv1alpha1.Project, projFS afero.Fs, o LoadFunctionsOptions) ([]pkgv1.Function, map[string]name.Digest, error) {
+	client, err := clixpkg.NewClient(clixpkg.WithCacheDir(afero.NewOsFs(), cmp.Or(o.CacheDir, dependency.DefaultCacheDir())), clixpkg.WithImageConfigs(proj.Spec.ImageConfigs))
+	if err != nil {
+		return nil, nil, errors.Wrap(err, "cannot create xpkg client")
+	}
+
+	generators := generator.Filter(
+		generator.AllLanguages(
+			generator.WithGoModelAccessors(cfg.Features.GenerateGoModelAccessors),
+			generator.WithGoRuntimeObjects(cfg.Features.GenerateGoRuntimeObjects),
+		),
+		proj.Spec.Schemas.GetLanguages(),
+	)
+
+	opts := []dependency.ManagerOption{
+		dependency.WithProjectFile(FileName),
+		dependency.WithSchemaGenerators(generators),
+		dependency.WithXpkgClient(client),
+	}
+	if o.GitToken != "" {
+		opts = append(opts, dependency.WithGitAuthProvider(&git.HTTPSAuthProvider{
+			Username: o.GitUsername,
+			Password: o.GitToken,
+		}))
+	}
+	if o.GitProxy != "" {
+		opts = append(opts, dependency.WithGitProxyURL(o.GitProxy))
+	}
+	if o.GitInsecureHostKey {
+		opts = append(opts, dependency.WithGitInsecureHostKey(true))
+	}
+	m := dependency.NewManager(proj, projFS, opts...)
+
+	log := o.Logger
+	if log == nil {
+		log = logging.NewNopLogger()
+	}
+
+	return internalproject.LoadFunctions(ctx, proj, projFS, m, internalproject.LoadFunctionsOptions{
+		Logger:         log,
+		Spinner:        o.Spinner,
+		Generators:     generators,
+		MaxConcurrency: o.MaxConcurrency,
+		BasePath:       o.BasePath,
+	})
+}
 
 // UpdateSchemasOptions configures UpdateSchemas.
 type UpdateSchemasOptions struct {
@@ -413,6 +515,8 @@ func DependencySchemas(ctx context.Context, proj *devv1alpha1.Project, o Depende
 			src = manager.NewHTTPSource(dep)
 		case dep.K8s != nil:
 			src = manager.NewK8sSource(dep)
+		case dep.Crossplane != nil:
+			src = manager.NewCrossplaneSource(dep)
 		default:
 			continue
 		}

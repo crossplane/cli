@@ -17,6 +17,8 @@ limitations under the License.
 package v1alpha1
 
 import (
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -71,6 +73,24 @@ func TestValidate(t *testing.T) {
 						Examples:   "examples/",
 						Tests:      "tests/",
 						Operations: "operations/",
+					},
+					Runtime: &Runtime{
+						Registry: RegistryConfig{
+							Storage: StorageConfig{
+								Type: "bind",
+							},
+						},
+						Kind: RuntimeKind{
+							Config: RuntimeConfig{
+								Path: "kind.yaml",
+							},
+							Internal: false,
+							Network: RuntimeNetwork{
+								AttachContainers: []string{
+									"container-1",
+								},
+							},
+						},
 					},
 					Architectures: []string{"arch1"},
 				},
@@ -187,6 +207,102 @@ func TestValidate(t *testing.T) {
 				},
 			},
 		},
+		"ValidAPIDependencyLocal": {
+			input: &Project{
+				Name: "my-project",
+				Spec: ProjectSpec{
+					Repository: "xpkg.upbound.io/acmeco/my-project",
+					Dependencies: []Dependency{
+						{
+							Type:  "crd",
+							Local: &LocalDependency{Path: "vendor/crds"},
+						},
+					},
+				},
+			},
+		},
+		"ValidAPIDependencyLocalDotSlash": {
+			input: &Project{
+				Name: "my-project",
+				Spec: ProjectSpec{
+					Repository: "xpkg.upbound.io/acmeco/my-project",
+					Dependencies: []Dependency{
+						{
+							Type:  "crd",
+							Local: &LocalDependency{Path: "./vendor/crds"},
+						},
+					},
+				},
+			},
+		},
+		"InvalidAPIDependencyLocalEmptyPath": {
+			input: &Project{
+				Name: "my-project",
+				Spec: ProjectSpec{
+					Repository: "xpkg.upbound.io/acmeco/my-project",
+					Dependencies: []Dependency{
+						{
+							Type:  "crd",
+							Local: &LocalDependency{Path: ""},
+						},
+					},
+				},
+			},
+			expectedErrors: []string{
+				"dependency 0: local: path must not be empty",
+			},
+		},
+		"InvalidAPIDependencyLocalAbsolutePath": {
+			input: &Project{
+				Name: "my-project",
+				Spec: ProjectSpec{
+					Repository: "xpkg.upbound.io/acmeco/my-project",
+					Dependencies: []Dependency{
+						{
+							Type:  "crd",
+							Local: &LocalDependency{Path: "/etc/crds"},
+						},
+					},
+				},
+			},
+			expectedErrors: []string{
+				"dependency 0: local: path must be relative to the project directory",
+			},
+		},
+		"InvalidAPIDependencyLocalEscapesProject": {
+			input: &Project{
+				Name: "my-project",
+				Spec: ProjectSpec{
+					Repository: "xpkg.upbound.io/acmeco/my-project",
+					Dependencies: []Dependency{
+						{
+							Type:  "crd",
+							Local: &LocalDependency{Path: "../crds"},
+						},
+					},
+				},
+			},
+			expectedErrors: []string{
+				"dependency 0: local: path must not escape the project directory",
+			},
+		},
+		"InvalidAPIDependencyLocalEscapesProjectNested": {
+			input: &Project{
+				Name: "my-project",
+				Spec: ProjectSpec{
+					Repository: "xpkg.upbound.io/acmeco/my-project",
+					Dependencies: []Dependency{
+						{
+							Type:  "crd",
+							Local: &LocalDependency{Path: "vendor/../../crds"},
+						},
+					},
+				},
+			},
+			expectedErrors: []string{
+				"dependency 0: local: path must not escape the project directory",
+			},
+		},
 		"InvalidAPIDependencyNoType": {
 			input: &Project{
 				Name: "my-project",
@@ -218,7 +334,7 @@ func TestValidate(t *testing.T) {
 				},
 			},
 			expectedErrors: []string{
-				"dependency 0: exactly one source (xpkg, git, http, or k8s) must be specified",
+				"dependency 0: exactly one source (xpkg, git, http, local, k8s, or crossplane) must be specified",
 			},
 		},
 		"InvalidAPIDependencyMultipleSources": {
@@ -240,7 +356,7 @@ func TestValidate(t *testing.T) {
 				},
 			},
 			expectedErrors: []string{
-				"dependency 0: exactly one source (xpkg, git, http, or k8s) must be specified",
+				"dependency 0: exactly one source (xpkg, git, http, local, k8s, or crossplane) must be specified",
 			},
 		},
 		"InvalidAPIDependencyGitEmptyRepository": {
@@ -459,6 +575,63 @@ func TestValidate(t *testing.T) {
 				`function 1: name "shared" is already used by function 0`,
 			},
 		},
+		"ValidRuntimeConfig": {
+			input: &Project{
+				Name: "my-project",
+				Spec: ProjectSpec{
+					Repository: "xpkg.upbound.io/acmeco/my-project",
+					Runtime: &Runtime{
+						Registry: RegistryConfig{
+							Storage: StorageConfig{
+								Type: "bind",
+							},
+						},
+					},
+				},
+			},
+		},
+		"InvalidRuntimeConfig": {
+			input: &Project{
+				Name: "my-project",
+				Spec: ProjectSpec{
+					Repository: "xpkg.upbound.io/acmeco/my-project",
+					Runtime: &Runtime{
+						Kind: RuntimeKind{
+							Config: RuntimeConfig{
+								Path: "/tmp/kind.yaml",
+							},
+							CABundlePath: "/etc/ssl/certs/proxy-ca.pem",
+						},
+						Registry: RegistryConfig{
+							Storage: StorageConfig{
+								Type: "invalid",
+							},
+						},
+					},
+				},
+			},
+			expectedErrors: []string{
+				fmt.Sprintf(`"invalid" is not a supported storage type; set it to one of %v`, SupportedStorageTypes()),
+				"runtime kind config path must be relative",
+				"runtime kind CA bundle path must be relative",
+			},
+		},
+		"InvalidRuntimeCrossplaneConfig": {
+			input: &Project{
+				Name: "my-project",
+				Spec: ProjectSpec{
+					Repository: "xpkg.upbound.io/acmeco/my-project",
+					Runtime: &Runtime{
+						Crossplane: RuntimeCrossplane{
+							ExtraHelmValues: json.RawMessage(`"this is just a string"`),
+						},
+					},
+				},
+			},
+			expectedErrors: []string{
+				"extraHelmValues must be a map",
+			},
+		},
 	}
 
 	for name, tc := range tcs {
@@ -554,6 +727,11 @@ func TestDefault(t *testing.T) {
 						Schemas:    "schemas",
 					},
 					Architectures: []string{"arch1"},
+					Runtime: &Runtime{
+						Registry: RegistryConfig{
+							Storage: StorageConfig{Type: string(StorageTypeBindMount)},
+						},
+					},
 				},
 			},
 		},
@@ -577,6 +755,11 @@ func TestDefault(t *testing.T) {
 						Schemas:    "schemas",
 					},
 					Architectures: []string{"amd64", "arm64"},
+					Runtime: &Runtime{
+						Registry: RegistryConfig{
+							Storage: StorageConfig{Type: string(StorageTypeBindMount)},
+						},
+					},
 				},
 			},
 		},

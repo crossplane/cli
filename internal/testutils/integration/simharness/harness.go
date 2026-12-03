@@ -88,6 +88,7 @@ type simArgs struct {
 	FunctionCredentials    string        `help:"Secret credentials to pass to Functions."                      name:"function-credentials"               placeholder:"PATH"`
 	EventualState          bool          `help:"Show eventual state after all reconciliation cycles complete." name:"eventual-state"`
 	DryRunOn               string        `default:"all"                                                        enum:"existing,all"                       help:"Which resources to verify against the apiserver with a dry run." name:"dry-run-on"`
+	FieldManager           string        `help:"Field manager that applies the input composite resources."     name:"field-manager"`
 	Resource               []string      `help:"Composite resources to scope to."                              sep:","`
 	IncludeManual          bool          `help:"Include composites with a manual update policy."               name:"include-manual"`
 	AnalyzeUnchanged       bool          `help:"Analyze compositions identical to their in-cluster version."   name:"analyze-unchanged"`
@@ -168,6 +169,9 @@ func simulateArgv(t *testing.T, testType TestType, a *simArgs) []string {
 	if a.IncludeManual {
 		argv = append(argv, "--include-pinned")
 	}
+	if a.FieldManager != "" {
+		argv = append(argv, "--field-manager="+a.FieldManager)
+	}
 
 	switch {
 	case a.AnalyzeOn != "":
@@ -227,7 +231,7 @@ func RunSimulateArgvWith(t *testing.T, cfg *rest.Config, argv []string, hooks *s
 		kong.Vars{"project_file": clixpkg.ProjectFile},
 		kong.Writers(stdout, stderr),
 		kong.Exit(func(int) { t.Fatal("kong tried to exit the test binary") }),
-		kong.BindTo(context.Background(), (*context.Context)(nil)),
+		kong.BindTo(t.Context(), (*context.Context)(nil)),
 		kong.BindTo(tu.TestLogger(t, true), (*logging.Logger)(nil)),
 		kong.BindTo(terminal.NewNopSpinnerPrinter(), (*terminal.SpinnerPrinter)(nil)),
 		kong.Bind(&config.Config{}),

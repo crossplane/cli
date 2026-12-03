@@ -17,6 +17,7 @@ limitations under the License.
 package dependency
 
 import (
+	"path/filepath"
 	"strings"
 
 	"github.com/google/go-containerregistry/pkg/name"
@@ -27,8 +28,9 @@ import (
 )
 
 // ParseSource builds a dependency from a source string: an xpkg OCI reference,
-// k8s:<version>, an HTTP(S) URL, or a git repository URL when gitRef is set.
-func ParseSource(source, gitRef, gitPath string) (v1alpha1.Dependency, error) {
+// k8s:<version>, crossplane:<version>, an HTTP(S) URL, a git repository URL when gitRef is set,
+// or a local path (./, ../ or file://), which must resolve inside projDir.
+func ParseSource(source, gitRef, gitPath, projDir string) (v1alpha1.Dependency, error) {
 	if version, found := strings.CutPrefix(source, "k8s:"); found {
 		if version == "" {
 			return v1alpha1.Dependency{}, errors.New("k8s version is required (e.g., k8s:v1.33.0)")
@@ -36,6 +38,16 @@ func ParseSource(source, gitRef, gitPath string) (v1alpha1.Dependency, error) {
 		return v1alpha1.Dependency{
 			Type: v1alpha1.DependencyTypeK8s,
 			K8s:  &v1alpha1.K8sDependency{Version: version},
+		}, nil
+	}
+
+	if version, found := strings.CutPrefix(source, "crossplane:"); found {
+		if version == "" {
+			return v1alpha1.Dependency{}, errors.New("crossplane version is required (e.g., crossplane:v2.1.4)")
+		}
+		return v1alpha1.Dependency{
+			Type:       v1alpha1.DependencyTypeCrossplane,
+			Crossplane: &v1alpha1.CrossplaneDependency{Version: version},
 		}, nil
 	}
 
@@ -57,6 +69,17 @@ func ParseSource(source, gitRef, gitPath string) (v1alpha1.Dependency, error) {
 		return v1alpha1.Dependency{
 			Type: v1alpha1.DependencyTypeCRD,
 			HTTP: &v1alpha1.HTTPDependency{URL: source},
+		}, nil
+	}
+
+	if isLocalRef(source) {
+		path, err := localPath(source, projDir)
+		if err != nil {
+			return v1alpha1.Dependency{}, err
+		}
+		return v1alpha1.Dependency{
+			Type:  v1alpha1.DependencyTypeCRD,
+			Local: &v1alpha1.LocalDependency{Path: path},
 		}, nil
 	}
 
@@ -88,4 +111,32 @@ func ParseSource(source, gitRef, gitPath string) (v1alpha1.Dependency, error) {
 			Version: version,
 		},
 	}, nil
+}
+
+// isLocalRef returns true if ref refers to a path on the local filesystem
+// rather than a package. Local paths must start with ./, ../ or file:// since
+// anything else could be a valid xpkg reference.
+func isLocalRef(ref string) bool {
+	for _, prefix := range []string{"./", "../", "file://"} {
+		if strings.HasPrefix(ref, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// localPath converts a local reference to a slash-separated path relative to
+// the project directory. Relative references are resolved against the current
+// working directory, as for any other CLI path argument.
+func localPath(ref, projDir string) (string, error) {
+	path := filepath.FromSlash(strings.TrimPrefix(ref, "file://"))
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", errors.Wrapf(err, "cannot resolve local path %q", ref)
+	}
+	rel, err := filepath.Rel(projDir, abs)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", errors.Errorf("local path %q must be inside the project directory", ref)
+	}
+	return filepath.ToSlash(rel), nil
 }

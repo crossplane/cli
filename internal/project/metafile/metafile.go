@@ -209,7 +209,7 @@ type Store struct {
 // metadata can express.
 func (s *Store) Supports(dep v1alpha1.Dependency) error {
 	if dep.Xpkg == nil || dep.Xpkg.APIOnly {
-		return errors.New("package metadata files support only runtime xpkg dependencies; use a project file for k8s, CRD, or API-only dependencies")
+		return errors.New("package metadata files support only runtime xpkg dependencies; use a project file for k8s, crossplane, CRD, local, or API-only dependencies")
 	}
 	return nil
 }

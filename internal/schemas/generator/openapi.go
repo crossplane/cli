@@ -19,12 +19,10 @@ package generator
 import (
 	"encoding/json"
 	"io/fs"
-	"path/filepath"
 	"strings"
 
 	"github.com/spf13/afero"
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/kube-openapi/pkg/spec3"
 	"k8s.io/kube-openapi/pkg/validation/spec"
 	"sigs.k8s.io/yaml"
@@ -34,6 +32,7 @@ import (
 	xpv1 "github.com/crossplane/crossplane/apis/v2/apiextensions/v1"
 
 	"github.com/crossplane/cli/v2/internal/crd"
+	"github.com/crossplane/cli/v2/internal/filesystem"
 )
 
 // The helpers in this file collect the OpenAPI documents the generators work
@@ -66,19 +65,13 @@ func collectCRDOpenAPIs(fromFS afero.Fs) ([]crdOpenAPI, error) { //nolint:gocogn
 			return nil
 		}
 		// Ignore files without yaml extensions.
-		ext := filepath.Ext(path)
-		if ext != ".yaml" && ext != ".yml" {
+		if !filesystem.IsYAML(path) {
 			return nil
 		}
 
-		var u metav1.TypeMeta
-		bs, err := afero.ReadFile(fromFS, path)
+		u, bs, err := filesystem.ReadTypeMeta(fromFS, path)
 		if err != nil {
-			return errors.Wrapf(err, "failed to read file %q", path)
-		}
-		err = yaml.Unmarshal(bs, &u)
-		if err != nil {
-			return errors.Wrapf(err, "failed to parse file %q", path)
+			return err
 		}
 
 		switch u.GroupVersionKind().Kind {

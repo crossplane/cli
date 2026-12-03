@@ -33,6 +33,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/serializer/json"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/kube-openapi/pkg/spec3"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
@@ -66,22 +67,23 @@ type Cmd struct {
 	render.EngineFlags `prefix:""`
 
 	// Arguments.
-	CompositeResource string `arg:"" help:"A YAML file specifying the composite resource (XR) to render."                                                                            predictor:"yaml_file" type:"existingfile"`
-	Composition       string `arg:"" help:"A YAML file specifying the Composition to use to render the XR. Must be mode: Pipeline."                                                  predictor:"yaml_file" type:"existingfile"`
-	Functions         string `arg:"" help:"A YAML file or directory of YAML files specifying the Composition Functions to use to render the XR. Optional when running in a project." optional:""           predictor:"yaml_file_or_directory" type:"path"`
+	CompositeResource string `arg:"" help:"A YAML file specifying the composite resource (XR) to render."                                                                                                                                                  predictor:"yaml_file" type:"existingfile"`
+	Composition       string `arg:"" help:"A YAML file specifying the Composition to use to render the XR. Must be mode: Pipeline."                                                                                                                        predictor:"yaml_file" type:"existingfile"`
+	Functions         string `arg:"" help:"A YAML file or directory of YAML files specifying the Composition Functions to use to render the XR. Optional when running in a project, or when every pipeline step references its function by OCI reference." optional:""           predictor:"yaml_file_or_directory" type:"path"`
 
 	// Flags. Keep them in alphabetical order.
-	ContextFiles           map[string]string `help:"Comma-separated context key-value pairs to pass to the Function pipeline. Values must be files containing JSON/YAML."                                           mapsep:""               predictor:"file"`
-	ContextValues          map[string]string `help:"Comma-separated context key-value pairs to pass to the Function pipeline. Values must be JSON/YAML. Keys take precedence over --context-files."                 mapsep:""`
-	IncludeFunctionResults bool              `help:"Include informational and warning messages from Functions in the rendered output as resources of kind: Result."                                                 short:"r"`
-	IncludeFullXR          bool              `help:"Include a direct copy of the input XR's spec and metadata fields in the rendered output."                                                                       short:"x"`
-	ObservedResources      string            `help:"A YAML file or directory of YAML files specifying the observed state of composed resources."                                                                    placeholder:"PATH"      predictor:"yaml_file_or_directory" short:"o"   type:"path"`
-	ExtraResources         []string          `help:"A YAML file or directory of YAML files specifying required resources (deprecated, use --required-resources). Provide multiple files by repeating the argument." placeholder:"PATH"      predictor:"yaml_file_or_directory" type:"path"`
-	RequiredResources      []string          `help:"A YAML file or directory of YAML files specifying required resources to pass to the Function pipeline. Provide multiple files by repeating the argument."       placeholder:"PATH"      predictor:"yaml_file_or_directory" short:"e"   type:"path"`
-	RequiredSchemas        string            `help:"A directory of JSON files specifying OpenAPI v3 schemas (from kubectl get --raw /openapi/v3/<group-version>)."                                                  placeholder:"DIR"       predictor:"directory"              short:"s"   type:"path"`
-	IncludeContext         bool              `help:"Include the context in the rendered output as a resource of kind: Context."                                                                                     short:"c"`
-	FunctionCredentials    string            `help:"A YAML file or directory of YAML files specifying credentials to use for Functions to render the XR."                                                           placeholder:"PATH"      predictor:"yaml_file_or_directory" type:"path"`
-	FunctionAnnotations    []string          `help:"Override function annotations for all functions. Provide multiple annotations by repeating the argument."                                                       placeholder:"KEY=VALUE" short:"a"`
+	ContextFiles           map[string]string `help:"Comma-separated context key-value pairs to pass to the Function pipeline. Values must be files containing JSON/YAML."                                                                                             mapsep:""               predictor:"file"`
+	ContextValues          map[string]string `help:"Comma-separated context key-value pairs to pass to the Function pipeline. Values must be JSON/YAML. Keys take precedence over --context-files."                                                                   mapsep:""`
+	IncludeFunctionResults bool              `help:"Include informational and warning messages from Functions in the rendered output as resources of kind: Result."                                                                                                   short:"r"`
+	IncludeFullXR          bool              `help:"Include a direct copy of the input XR's spec and metadata fields in the rendered output."                                                                                                                         short:"x"`
+	ObservedResources      string            `help:"A YAML file or directory of YAML files specifying the observed state of composed resources."                                                                                                                      placeholder:"PATH"      predictor:"yaml_file_or_directory" short:"o"   type:"path"`
+	ExtraResources         []string          `help:"A YAML file or directory of YAML files specifying required resources (deprecated, use --required-resources). Provide multiple files by repeating the argument."                                                   placeholder:"PATH"      predictor:"yaml_file_or_directory" type:"path"`
+	RequiredResources      []string          `help:"A YAML file or directory of YAML files specifying required resources to pass to the Function pipeline. Provide multiple files by repeating the argument."                                                         placeholder:"PATH"      predictor:"yaml_file_or_directory" short:"e"   type:"path"`
+	RequiredSchemas        string            `help:"A directory of JSON files specifying OpenAPI v3 schemas (from kubectl get --raw /openapi/v3/<group-version>)."                                                                                                    placeholder:"DIR"       predictor:"directory"              short:"s"   type:"path"`
+	IncludeContext         bool              `help:"Include the context in the rendered output as a resource of kind: Context."                                                                                                                                       short:"c"`
+	FunctionCredentials    string            `help:"A YAML file or directory of YAML files specifying credentials to use for Functions to render the XR."                                                                                                             placeholder:"PATH"      predictor:"yaml_file_or_directory" type:"path"`
+	FunctionAnnotations    []string          `help:"Override function annotations for all functions. Provide multiple annotations by repeating the argument."                                                                                                         placeholder:"KEY=VALUE" short:"a"`
+	FunctionLogs           bool              `help:"Print each function container's logs on stderr after rendering, for debugging compositions. Functions that write no output are omitted; sdk-go based functions usually return errors in-band instead of logging." name:"function-logs"`
 
 	CacheDir       string        `env:"CROSSPLANE_XPKG_CACHE"                                                                                      help:"Directory for cached xpkg package contents."          name:"cache-dir"`
 	MaxConcurrency uint          `default:"8"                                                                                                      help:"Maximum concurrency for building embedded functions."`
@@ -155,7 +157,11 @@ func (c *Cmd) Run(baseCtx context.Context, k *kong.Context, log logging.Logger, 
 		return errors.Errorf("render only supports Composition Function pipelines: Composition %q must use spec.mode: Pipeline", comp.GetName())
 	}
 
-	fns, err := c.loadFunctions(ctx, log, sp, cfg)
+	if c.needsFunctions(comp) && c.Functions == "" {
+		return errors.New("functions argument is required when not in a project or configuration")
+	}
+
+	fns, err := c.loadFunctions(ctx, log, sp, cfg, comp)
 	if err != nil {
 		return err
 	}
@@ -237,6 +243,18 @@ func (c *Cmd) Run(baseCtx context.Context, k *kong.Context, log logging.Logger, 
 		}),
 	)
 
+	// If any step uses an OCI ref, check that the engine is using a Crossplane
+	// version that supports them.
+	for _, step := range comp.Spec.Pipeline {
+		if step.FunctionRef != nil {
+			continue
+		}
+		if err := sess.CheckOCIFunctionSupport(ctx); err != nil {
+			return err
+		}
+		break
+	}
+
 	seedCtx := len(c.ContextValues) > 0 || len(c.ContextFiles) > 0
 	captureCtx := c.IncludeContext
 
@@ -278,6 +296,21 @@ func (c *Cmd) Run(baseCtx context.Context, k *kong.Context, log logging.Logger, 
 			render.WarnCleanupFailure(k.Stderr, err)
 		}
 	}()
+
+	// Function logs must be collected on the way out, before Close stops the
+	// runtimes and removes their containers (deferred functions run in LIFO
+	// order). Rendering may have failed, so collect on a detached context.
+	var collector *render.FunctionLogCollector
+	if c.FunctionLogs {
+		collector = render.NewFunctionLogCollector(log)
+		collector.AnnotateFunctions(fns)
+		defer func() { //nolint:contextcheck // Intentionally detached collection.
+			collectCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			collector.Collect(collectCtx)
+			collector.WriteLogs(k.Stderr)
+		}()
+	}
 
 	fnAddrs, err := sess.Start(ctx, fns)
 	if err != nil {
@@ -394,7 +427,63 @@ func (c *Cmd) Run(baseCtx context.Context, k *kong.Context, log logging.Logger, 
 	return nil
 }
 
-func (c *Cmd) loadFunctions(ctx context.Context, log logging.Logger, sp terminal.SpinnerPrinter, cfg *config.Config) ([]pkgv1.Function, error) {
+func (c *Cmd) needsFunctions(comp *apiextensionsv1.Composition) bool {
+	if _, err := projectfile.Resolve(c.ProjectFile); err == nil {
+		return false
+	}
+
+	for _, step := range comp.Spec.Pipeline {
+		if step.FunctionRef != nil {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (c *Cmd) loadFunctions(ctx context.Context, log logging.Logger, sp terminal.SpinnerPrinter, cfg *config.Config, comp *apiextensionsv1.Composition) ([]pkgv1.Function, error) {
+	ociRefs := make([]string, 0, len(comp.Spec.Pipeline))
+	for _, step := range comp.Spec.Pipeline {
+		if step.FunctionRef != nil {
+			continue
+		}
+		ociRefs = append(ociRefs, step.Function)
+	}
+
+	// Load named functions from the functions file or project if required. When
+	// all steps use OCI refs we don't need named functions.
+	var fns []pkgv1.Function
+	if c.Functions != "" || len(ociRefs) < len(comp.Spec.Pipeline) {
+		namedFns, err := c.loadNamedFunctions(ctx, log, sp, cfg)
+		if err != nil {
+			return nil, err
+		}
+		fns = namedFns
+	}
+
+	// Convert OCI refs into synthetic functions the render engine can use.
+	ociFns, err := render.OCIRefsToFunctions(ociRefs)
+	if err != nil {
+		return nil, errors.Wrapf(err, "cannot load functions referenced by Composition %q", comp.GetName())
+	}
+
+	// If the user specified OCI ref functions in their functions file, those
+	// take precedence over the ones we create automatically.
+	names := sets.NewString()
+	for _, fn := range fns {
+		names.Insert(fn.Name)
+	}
+	for _, fn := range ociFns {
+		if names.Has(fn.Name) {
+			continue
+		}
+		fns = append(fns, fn)
+	}
+
+	return fns, nil
+}
+
+func (c *Cmd) loadNamedFunctions(ctx context.Context, log logging.Logger, sp terminal.SpinnerPrinter, cfg *config.Config) ([]pkgv1.Function, error) {
 	if c.Functions != "" {
 		fns, err := render.LoadFunctions(c.fs, c.Functions)
 		if err != nil {

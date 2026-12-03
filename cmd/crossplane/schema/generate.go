@@ -19,6 +19,7 @@ package schema
 import (
 	"cmp"
 	"context"
+	"os"
 	"path/filepath"
 
 	"github.com/spf13/afero"
@@ -42,7 +43,7 @@ var generateHelp string
 // generateCmd generates schemas for a single source without touching any
 // project or package metadata file.
 type generateCmd struct {
-	Source string `arg:"" help:"Source to generate schemas for (xpkg OCI reference, k8s:<version>, git repository URL, or HTTP(S) URL)."`
+	Source string `arg:"" help:"Source to generate schemas for (xpkg OCI reference, k8s:<version>, crossplane:<version>, git repository URL, HTTP(S) URL, or local path)."`
 
 	OutputDir string   `default:"schemas"                                                                                   help:"Directory to write schemas to."              short:"o"        type:"path"`
 	Languages []string `help:"Comma-separated schema languages to generate (go, json, kcl, python, rust). Defaults to all."`
@@ -61,7 +62,12 @@ func (c *generateCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter, cfg
 		return err
 	}
 
-	dep, err := dependency.ParseSource(c.Source, c.GitRef, c.GitPath)
+	// The manager reads local sources from the working directory.
+	wd, err := os.Getwd()
+	if err != nil {
+		return errors.Wrap(err, "cannot determine working directory")
+	}
+	dep, err := dependency.ParseSource(c.Source, c.GitRef, c.GitPath, wd)
 	if err != nil {
 		return err
 	}

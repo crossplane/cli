@@ -554,6 +554,12 @@ func (b *MockApplyClientBuilder) WithSuccessfulDryRunCreate() *MockApplyClientBu
 	})
 }
 
+// WithDryRunPatch sets the DryRunPatch behavior.
+func (b *MockApplyClientBuilder) WithDryRunPatch(fn func(context.Context, *un.Unstructured, []byte) (*un.Unstructured, error)) *MockApplyClientBuilder {
+	b.mock.DryRunPatchFn = fn
+	return b
+}
+
 // Build returns the built mock.
 func (b *MockApplyClientBuilder) Build() *MockApplyClient {
 	return b.mock
@@ -1845,7 +1851,7 @@ func (b *CompositionBuilder) WithPipelineStep(step, functionName string, input m
 
 	pipelineStep := xpextv1.PipelineStep{
 		Step:        step,
-		FunctionRef: xpextv1.FunctionReference{Name: functionName},
+		FunctionRef: &xpextv1.FunctionReference{Name: functionName},
 		Input:       rawInput,
 	}
 

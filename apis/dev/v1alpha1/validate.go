@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"k8s.io/apimachinery/pkg/util/validation"
+	"sigs.k8s.io/yaml"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 )
@@ -98,7 +99,51 @@ func (s *ProjectSpec) Validate() error {
 		seen[name] = i
 	}
 
+	// Validate runtime config
+	errs = append(errs, s.Runtime.Validate()...)
+
 	return errors.Join(errs...)
+}
+
+// Validate validates the project Runtime configuration.
+func (r *Runtime) Validate() []error {
+	if r == nil {
+		return nil
+	}
+
+	var errs []error
+
+	if filepath.IsAbs(r.Kind.Config.Path) {
+		errs = append(errs, errors.New("runtime kind config path must be relative"))
+	}
+
+	if filepath.IsAbs(r.Kind.CABundlePath) {
+		errs = append(errs, errors.New("runtime kind CA bundle path must be relative"))
+	}
+
+	if len(r.Registry.Storage.Type) > 0 && !slices.Contains(SupportedStorageTypes(), r.Registry.Storage.Type) {
+		errs = append(errs, errors.Errorf("%q is not a supported storage type; set it to one of %v", r.Registry.Storage.Type, SupportedStorageTypes()))
+	}
+
+	errs = append(errs, r.Crossplane.Validate()...)
+
+	return errs
+}
+
+// Validate validates the project runtime Crossplane configuration.
+func (r *RuntimeCrossplane) Validate() []error {
+	if r == nil {
+		return nil
+	}
+
+	if r.ExtraHelmValues != nil {
+		values := map[string]any{}
+		if err := yaml.Unmarshal(r.ExtraHelmValues, &values); err != nil {
+			return []error{errors.Wrap(err, "extraHelmValues must be a map")}
+		}
+	}
+
+	return nil
 }
 
 // Validate returns errors for an invalid ProjectSchemas. A nil receiver is
@@ -153,6 +198,12 @@ func (d *Dependency) Validate() error {
 			errs = append(errs, fmt.Errorf("http: %w", err))
 		}
 	}
+	if d.Local != nil {
+		sourceCount++
+		if err := d.Local.Validate(); err != nil {
+			errs = append(errs, fmt.Errorf("local: %w", err))
+		}
+	}
 	if d.K8s != nil {
 		sourceCount++
 		if err := d.K8s.Validate(); err != nil {
@@ -160,8 +211,15 @@ func (d *Dependency) Validate() error {
 		}
 	}
 
+	if d.Crossplane != nil {
+		sourceCount++
+		if err := d.Crossplane.Validate(); err != nil {
+			errs = append(errs, fmt.Errorf("crossplane: %w", err))
+		}
+	}
+
 	if sourceCount != 1 {
-		errs = append(errs, errors.New("exactly one source (xpkg, git, http, or k8s) must be specified"))
+		errs = append(errs, errors.New("exactly one source (xpkg, git, http, local, k8s, or crossplane) must be specified"))
 	}
 
 	return errors.Join(errs...)
@@ -209,11 +267,36 @@ func (h *HTTPDependency) Validate() error {
 	return errors.Join(errs...)
 }
 
+// Validate validates a local dependency.
+func (l *LocalDependency) Validate() error {
+	switch {
+	case l.Path == "":
+		return errors.New("path must not be empty")
+	case filepath.IsAbs(l.Path):
+		return errors.New("path must be relative to the project directory")
+	case !filepath.IsLocal(l.Path):
+		return errors.New("path must not escape the project directory")
+	}
+
+	return nil
+}
+
 // Validate validates a Kubernetes API dependency.
 func (k *K8sDependency) Validate() error {
 	var errs []error
 
 	if k.Version == "" {
+		errs = append(errs, errors.New("version must not be empty"))
+	}
+
+	return errors.Join(errs...)
+}
+
+// Validate validates a crossplane dependency.
+func (c *CrossplaneDependency) Validate() error {
+	var errs []error
+
+	if c.Version == "" {
 		errs = append(errs, errors.New("version must not be empty"))
 	}
 

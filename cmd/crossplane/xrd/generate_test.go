@@ -841,7 +841,7 @@ spec:
 				t.Fatal(err)
 			}
 
-			cmd := &generateCmd{
+			cmd := &GenerateCmd{
 				File:    "input.yaml",
 				From:    "xr",
 				Path:    "xeks/definition.yaml",

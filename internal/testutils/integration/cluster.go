@@ -22,8 +22,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
+	"github.com/go-logr/logr"
 	rbacv1 "k8s.io/api/rbac/v1"
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -31,11 +33,15 @@ import (
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	xpextv1 "github.com/crossplane/crossplane/apis/v2/apiextensions/v1"
 	xpextv2 "github.com/crossplane/crossplane/apis/v2/apiextensions/v2"
 	pkgv1 "github.com/crossplane/crossplane/apis/v2/pkg/v1"
 )
+
+// silenceControllerRuntimeLog sets controller-runtime's global logger once per test binary.
+var silenceControllerRuntimeLog = sync.OnceFunc(func() { ctrllog.SetLogger(logr.Discard()) }) //nolint:gochecknoglobals // The logger it sets is process-global.
 
 // XRDAPIVersion is the apiextensions.crossplane.io version of the XRDs a Setup's XRs are defined by. It decides
 // where Start writes an XR's resourceRefs.
@@ -49,10 +55,15 @@ const (
 	XRDV1
 )
 
-// FieldManagerApply is a manifest to server-side apply under a specific field manager.
+// FieldManagerApply is a manifest to write under a specific field manager: server-side applied, or
+// created when Create is set.
 type FieldManagerApply struct {
 	File         string
 	FieldManager string
+	// Create creates the manifest under FieldManager instead, which records an Update, as kubectl's
+	// client-side apply or create does. A manifest carrying kubectl's last-applied-configuration
+	// annotation is then client-side applied.
+	Create bool
 }
 
 // Setup is the state Start puts in a fresh cluster, in the order its fields are listed. Every path is a YAML file
@@ -103,6 +114,20 @@ type Cluster struct {
 	Context context.Context //nolint:containedctx // Handed to the test with the cluster it bounds.
 }
 
+// UseKubeconfig writes the cluster admin's kubeconfig to a temporary file and points KUBECONFIG at it for the rest
+// of the test, for a command that loads its kubeconfig the way kubectl does. The test can't run in parallel, as
+// t.Setenv forbids it.
+func (c *Cluster) UseKubeconfig(t *testing.T) {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "kubeconfig")
+	if err := os.WriteFile(path, c.Kubeconfig, 0o600); err != nil {
+		t.Fatalf("cannot write kubeconfig: %v", err)
+	}
+
+	t.Setenv("KUBECONFIG", path)
+}
+
 // Start starts an envtest cluster and puts s in place. It serves Crossplane's own CRDs, at the version go.mod
 // pins (PinnedCrossplaneCRDsDir), s.CRDDirs' CRDs, and the CRDs CRDsForXRD generates from the XRDs in
 // s.SetupFiles.
@@ -120,6 +145,10 @@ type Cluster struct {
 // cancelled when the test ends.
 func Start(t *testing.T, s Setup) *Cluster {
 	t.Helper()
+
+	// envtest and the controller-runtime client log through controller-runtime's global logger, which warns
+	// "log.SetLogger(...) was never called" until one is set. These tests assert on results, not those logs.
+	silenceControllerRuntimeLog()
 
 	// envtest needs kube-apiserver and etcd binaries it cannot download itself. Only a run that opted in with
 	// the integration tag gets here, so a missing binary is a broken environment, not a reason to skip.
@@ -196,7 +225,13 @@ func Start(t *testing.T, s Setup) *Cluster {
 		}
 
 		for _, r := range resources {
-			if err := applyResourceWithSSA(ctx, k8sClient, r, a.FieldManager); err != nil {
+			if a.Create {
+				err = k8sClient.Create(ctx, r.DeepCopy(), client.FieldOwner(a.FieldManager))
+			} else {
+				err = applyResourceWithSSA(ctx, k8sClient, r, a.FieldManager)
+			}
+
+			if err != nil {
 				t.Fatalf("failed to setup field-managed resources: %v", err)
 			}
 		}

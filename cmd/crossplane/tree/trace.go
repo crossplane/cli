@@ -25,6 +25,8 @@ import (
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 
+	"github.com/crossplane/cli/v2/internal/config"
+
 	_ "embed"
 )
 
@@ -61,8 +63,15 @@ func (c *TraceCmd) Help() string {
 }
 
 // Run runs the trace command.
-func (c *TraceCmd) Run(ctx context.Context, k *kong.Context, logger logging.Logger) error {
+func (c *TraceCmd) Run(ctx context.Context, k *kong.Context, logger logging.Logger, cfg *config.Config) error {
 	logger = logger.WithValues("Resource", c.Resource, "Name", c.Name)
+
+	// Resolve the output format: the --output flag wins, then the
+	// trace.output value from the CLI configuration file, then the default
+	// format.
+	if c.Output == "" {
+		c.Output = cfg.Trace.Output
+	}
 
 	t, err := c.getTarget(ctx, logger)
 	if err != nil {

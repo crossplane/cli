@@ -82,6 +82,22 @@ func TestSetRun(t *testing.T) {
 				loaded: &cfgpkg.Config{Version: 1, Features: cfgpkg.Features{EnableAlpha: true}},
 			},
 		},
+		"SetsStringKey": {
+			reason: "Setting a string key should store the value verbatim, preserving other keys in the file.",
+			args: args{
+				preExisting: "version: 1\nfeatures:\n  enableAlpha: true\n",
+				path:        "/c.yaml",
+				key:         "trace.output",
+				value:       `custom-columns=AGE:.metadata.creationTimestamp,SYNCED:.status.conditions[?(@.type=="Synced")].status`,
+			},
+			want: want{
+				loaded: &cfgpkg.Config{
+					Version:  1,
+					Features: cfgpkg.Features{EnableAlpha: true},
+					Trace:    cfgpkg.Trace{Output: `custom-columns=AGE:.metadata.creationTimestamp,SYNCED:.status.conditions[?(@.type=="Synced")].status`},
+				},
+			},
+		},
 		"UnknownKey": {
 			reason: "An unknown key should return an error.",
 			args: args{

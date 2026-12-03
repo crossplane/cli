@@ -53,7 +53,7 @@ type Flags struct {
 	// TODO(phisco): add support for all the usual kubectl flags; configFlags := genericclioptions.NewConfigFlags(true).AddFlags(...)
 	Context                   string `default:""                                    help:"Kubernetes context."                                                          name:"context"                                                                 predictor:"context"              short:"c"`
 	Namespace                 string `default:""                                    help:"Namespace of the resource."                                                   name:"namespace"                                                               predictor:"namespace"            short:"n"`
-	Output                    string `default:"default"                             enum:"default,wide,json,dot,yaml"                                                   help:"Output format. One of: default, wide, json, dot, yaml."                  name:"output"                    short:"o"`
+	Output                    string `help:"Output format. One of: default, wide, json, dot, yaml, or custom-columns=<spec> with a comma-separated list of HEADER:JSONPATH columns, as kubectl. Defaults to the trace.output value from the CLI configuration file, if set, or default." name:"output" short:"o"`
 	ShowAncestors             bool   `default:"false"                               help:"Show the resource's ancestors too, re-rooting the tree at its topmost owner." name:"show-ancestors"`
 	ShowConnectionSecrets     bool   `help:"Show connection secrets in the output." name:"show-connection-secrets"                                                      short:"s"`
 	ShowOperations            string `default:"none"                                enum:"none,triggered,all"                                                           help:"Show operations related to each resource. One of: none, triggered, all." name:"show-operations"`
@@ -97,12 +97,20 @@ type target struct {
 // getTarget resolves the requested resource and fetches it, or every resource
 // of its kind if no name was supplied. It does not build the resource trees.
 func (c *Flags) getTarget(ctx context.Context, logger logging.Logger) (*target, error) {
-	p, err := printer.New(c.Output)
+	// The flag has no static default so trace can fall back to the
+	// trace.output value from the CLI configuration file; an output left
+	// empty means the default format.
+	output := c.Output
+	if output == "" {
+		output = string(printer.TypeDefault)
+	}
+
+	p, err := printer.New(output)
 	if err != nil {
 		return nil, errors.Wrap(err, errInitPrinter)
 	}
 
-	logger.Debug("Built printer", "output", c.Output)
+	logger.Debug("Built printer", "output", output)
 
 	clientconfig, client, rmapper, err := c.setupKubeClient(logger)
 	if err != nil {

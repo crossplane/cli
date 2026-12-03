@@ -20,6 +20,7 @@ package printer
 
 import (
 	"io"
+	"strings"
 
 	"github.com/pkg/errors"
 
@@ -30,7 +31,8 @@ import (
 )
 
 const (
-	errFmtUnknownPrinterType = "unknown printer output type: %s"
+	errFmtUnknownPrinterType  = "unknown printer output type: %s, must be one of: default, wide, json, dot, yaml, custom-columns=<spec>"
+	errFmtCustomColumnsNoSpec = "invalid custom columns output type: %s, must be in the custom-columns=HEADER:JSONPATH[,HEADER:JSONPATH...] format"
 )
 
 // Type represents the type of printer.
@@ -43,6 +45,11 @@ const (
 	TypeJSON    Type = "json"
 	TypeDot     Type = "dot"
 	TypeYAML    Type = "yaml"
+
+	// TypeCustomColumns is only the prefix of the output type: it must be
+	// followed by '=' and a comma-separated list of HEADER:JSONPATH columns,
+	// as kubectl's custom-columns output.
+	TypeCustomColumns Type = "custom-columns"
 )
 
 // Printer implements the interface which is used by all printers in this package.
@@ -54,6 +61,15 @@ type Printer interface {
 // New creates a new printer based on the specified type.
 func New(typeStr string) (Printer, error) {
 	var p Printer
+
+	if strings.HasPrefix(typeStr, string(TypeCustomColumns)) {
+		spec, found := strings.CutPrefix(typeStr, string(TypeCustomColumns)+"=")
+		if !found {
+			return nil, errors.Errorf(errFmtCustomColumnsNoSpec, typeStr)
+		}
+
+		return NewCustomColumnsPrinter(spec)
+	}
 
 	switch Type(typeStr) {
 	case TypeDefault:

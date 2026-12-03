@@ -56,8 +56,9 @@ func TestPullImage(t *testing.T) {
 	}
 
 	type args struct {
-		ctx  func(t *testing.T) context.Context
-		pull func(ctx context.Context, ref string, options client.ImagePullOptions) (client.ImagePullResponse, error)
+		ctx   func(t *testing.T) context.Context
+		image string
+		pull  func(ctx context.Context, ref string, options client.ImagePullOptions) (client.ImagePullResponse, error)
 	}
 	type want struct {
 		err      error
@@ -115,6 +116,52 @@ func TestPullImage(t *testing.T) {
 				attempts: 3,
 			},
 		},
+		"TransientErrorNamingDeniedRepoRetried": {
+			reason: "A transient EOF should be retried even when the URL's repository is called denied.",
+			args: args{
+				pull: sequence(fake.ImagePullStream(`{"errorDetail":{"message":"failed to do request: Head \"https://ghcr.io/v2/denied/manifests/v1\": EOF"}}`), fake.ImagePullDone),
+			},
+			want: want{attempts: 2},
+		},
+		"TransientErrorNamingDeniedImageRetried": {
+			reason: "A transient error should be retried even when the image reference contains denied.",
+			args: args{
+				image: "ghcr.io/denied/fn:v1",
+				pull:  sequence(fail(errors.New("ghcr.io/denied/fn:v1: connection reset by peer")), fake.ImagePullDone),
+			},
+			want: want{attempts: 2},
+		},
+		"NotFoundNamingEOFImageNotRetried": {
+			reason: "A missing manifest should not be retried even when the URL and image contain eof and timeout.",
+			args: args{
+				image: "ghcr.io/eof/timeout:v1",
+				pull:  fake.ImagePullStream(`{"errorDetail":{"message":"ghcr.io/eof/timeout:v1: manifest unknown: GET https://ghcr.io/v2/eof/timeout/manifests/v1"}}`),
+			},
+			want: want{
+				err:      &jsonstream.Error{Message: "ghcr.io/eof/timeout:v1: manifest unknown: GET https://ghcr.io/v2/eof/timeout/manifests/v1"},
+				attempts: 1,
+			},
+		},
+		"UnknownErrorNamingEOFRepoNotRetried": {
+			reason: "An unrecognised failure should not be retried just because a quoted URL contains eof.",
+			args: args{
+				pull: fail(errors.New(`Head "https://ghcr.io/v2/eof/manifests/v1": no basic auth credentials`)),
+			},
+			want: want{
+				err:      errors.New(`Head "https://ghcr.io/v2/eof/manifests/v1": no basic auth credentials`),
+				attempts: 1,
+			},
+		},
+		"UnauthorizedNotRetried": {
+			reason: "A real authentication failure should not be retried.",
+			args: args{
+				pull: fake.ImagePullStream(`{"errorDetail":{"message":"Head \"https://ghcr.io/v2/fn/manifests/v1\": unauthorized: authentication required"}}`),
+			},
+			want: want{
+				err:      &jsonstream.Error{Message: `Head "https://ghcr.io/v2/fn/manifests/v1": unauthorized: authentication required`},
+				attempts: 1,
+			},
+		},
 		"ContextCancelled": {
 			reason: "A cancelled context should stop the pull without retrying.",
 			args: args{
@@ -144,7 +191,11 @@ func TestPullImage(t *testing.T) {
 				return tc.args.pull(ctx, ref, o)
 			}
 
-			err := cr.PullImage(ctx, &fake.Client{MockImagePull: pull}, "img", client.ImagePullOptions{})
+			image := tc.args.image
+			if image == "" {
+				image = "img"
+			}
+			err := cr.PullImage(ctx, &fake.Client{MockImagePull: pull}, image, client.ImagePullOptions{})
 			if diff := cmp.Diff(tc.want.err, err, test.EquateErrors()); diff != "" {
 				t.Errorf("\n%s\nPullImage(...): -want error, +got error:\n%s", tc.reason, diff)
 			}

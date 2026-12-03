@@ -24,6 +24,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -638,7 +639,7 @@ func PullImage(ctx context.Context, p PullClient, image string, options client.I
 	var lastErr error
 	err := wait.ExponentialBackoffWithContext(ctx, pullBackoff, func(ctx context.Context) (bool, error) {
 		lastErr = pullImageOnce(ctx, p, image, options)
-		if lastErr != nil && isTransientPullError(lastErr) {
+		if lastErr != nil && isTransientPullError(lastErr, image) {
 			return false, nil
 		}
 		return true, lastErr
@@ -650,20 +651,23 @@ func PullImage(ctx context.Context, p PullClient, image string, options client.I
 	return err
 }
 
-// isTransientPullError reports whether a failed image pull is worth retrying.
-// The daemon returns most registry failures as text, either in an HTTP error
-// or in the pull's progress stream, so beyond typed transport errors this
-// matches on the message. Anything that names a permanent problem (missing
-// image, bad credentials, bad reference) is never retried, nor is a cancelled
-// or expired context.
-func isTransientPullError(err error) bool {
+// isTransientPullError reports whether a failed pull of image is worth
+// retrying. Typed signals come first: a cancelled or expired context, and the
+// errdefs category the client derives from the daemon's HTTP status (404, 401,
+// 403 and 400 are permanent). The daemon reports most registry failures only
+// as text, though, either in an HTTP 500 or in the pull's progress stream, so
+// beyond typed transport errors this matches on the message, with the image
+// name and URLs removed first by pullFailureText. Anything that names a
+// permanent problem (missing image, bad credentials, bad reference) is never
+// retried.
+func isTransientPullError(err error, image string) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
 	if errdefs.IsNotFound(err) || errdefs.IsUnauthorized(err) || errdefs.IsPermissionDenied(err) || errdefs.IsInvalidArgument(err) {
 		return false
 	}
-	msg := strings.ToLower(err.Error())
+	msg := pullFailureText(err, image)
 	for _, permanent := range []string{"not found", "manifest unknown", "unauthorized", "denied", "invalid reference"} {
 		if strings.Contains(msg, permanent) {
 			return false
@@ -676,12 +680,43 @@ func isTransientPullError(err error) bool {
 	if errors.As(err, &ne) && ne.Timeout() {
 		return true
 	}
+	if errdefs.IsUnavailable(err) || errdefs.IsResourceExhausted(err) {
+		return true
+	}
 	for _, transient := range []string{"eof", "connection reset", "connection refused", "timeout", "internal server error", "bad gateway", "service unavailable", "too many requests"} {
 		if strings.Contains(msg, transient) {
 			return true
 		}
 	}
 	return false
+}
+
+// pullNoise matches the operands the daemon quotes into pull errors, such as
+// the URL in `Head "https://ghcr.io/v2/fn/manifests/v1": EOF` or the
+// reference in `failed to resolve reference "ghcr.io/fn:v1"`, and bare URLs.
+var pullNoise = regexp.MustCompile(`"[^"]*"|https?://\S+`)
+
+// pullFailureText returns err's message, lower-cased, with the image
+// reference, URLs and other quoted operands removed. They carry repository
+// and host names chosen by users, so a repository called "denied" or a host
+// called "eof.example" must not decide whether a failure is retried; only the
+// daemon's description of the failure should.
+func pullFailureText(err error, image string) string {
+	msg := pullNoise.ReplaceAllString(err.Error(), " ")
+	// The daemon may print the reference fully qualified rather than as given.
+	// ponytail: a bare, unquoted repository name (no registry or tag) is left
+	// in; the daemon quotes references, so strip that form too only if a real
+	// message shows otherwise.
+	names := []string{image}
+	if ref, perr := name.ParseReference(image); perr == nil {
+		names = append(names, ref.Name(), ref.Context().Name())
+	}
+	for _, n := range names {
+		if n != "" {
+			msg = strings.ReplaceAll(msg, n, " ")
+		}
+	}
+	return strings.ToLower(msg)
 }
 
 // pullImageOnce makes a single attempt at pulling the supplied image.

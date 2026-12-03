@@ -2,6 +2,7 @@ package renderer
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -388,8 +389,21 @@ func TestRenderCompDiffHealth(t *testing.T) {
 	c := corev1.ObjectReference{APIVersion: "example.org/v1", Kind: "XBucket", Name: "c"}
 	sn := corev1.ObjectReference{APIVersion: "example.org/v1", Kind: "Subnet", Name: "sn"}
 
+	q := corev1.ObjectReference{APIVersion: "example.org/v1", Kind: "XBucket", Name: "q"}
+	long := strings.Repeat("abcdefghi ", 15)
+	// Expected output is built from long so no literal repeated words sit in the source.
+	cut := long[:119] + "…"
+	wrap1 := strings.TrimSpace(long[:100])
+	wrap2 := strings.TrimSpace(long[100:])
+	failingLong := &health.Health{State: health.Failing, Synced: &health.Condition{Status: "False", Reason: "ReconcileError", Message: long}}
+
 	type args struct {
 		impacts []dt.XRImpact
+		// other, when set, is a second composition's impacts, rendered after the first.
+		other []dt.XRImpact
+		// affected, when set, replaces the first composition's default summary of 2 unchanged.
+		affected *dt.AffectedResourcesSummary
+		full     bool
 	}
 	cases := map[string]struct {
 		reason string
@@ -504,6 +518,254 @@ XR: XBucket/p
 Health: 1 resource failing (Synced=False).
 `,
 		},
+		"NestedTwoLevels": {
+			reason: "A healthy parent's flattened composed list holds the nested XR and what it composes, with Via set; the nested XR, listed with health of its own, lists its resource and the parent lists nothing.",
+			args: args{impacts: []dt.XRImpact{
+				{ObjectReference: p, Status: dt.XRStatusUnchanged, Health: dt.CompositeHealth{XR: healthy, Composed: []dt.ResourceHealth{
+					{ObjectReference: c, Health: notReady},
+					{ObjectReference: rt, Via: &c, Health: failing},
+				}}},
+				{ObjectReference: c, Status: dt.XRStatusUnchanged, ComposedBy: &p, Health: dt.CompositeHealth{XR: notReady, Composed: []dt.ResourceHealth{
+					{ObjectReference: rt, Health: failing},
+				}}},
+			}},
+			want: `=== Composition Changes ===
+
+No changes detected in composition xbuckets.example.org
+
+=== Affected Composite Resources ===
+
+  ✓ XBucket/p (cluster-scoped)
+  ✓ XBucket/c (cluster-scoped) ⚠ not ready (Ready=False, Creating)
+
+Summary: 2 resources unchanged
+
+=== Impact Analysis ===
+
+All composite resources are up-to-date. No downstream resource changes detected.
+
+XR: XBucket/c
+  Unhealthy resources without changes:
+    RouteTable/rt ⚠ failing (Synced=False, ReconcileError): boom
+
+Health: 1 of 2 XRs unhealthy before apply; 1 resource failing (Synced=False).
+`,
+		},
+		"NestedThreeLevels": {
+			reason: "Over a 3-level chain p > c > q, each resource is listed once, under the most deeply nested XR that composes it.",
+			args: args{impacts: []dt.XRImpact{
+				{ObjectReference: p, Status: dt.XRStatusUnchanged, Health: dt.CompositeHealth{XR: healthy, Composed: []dt.ResourceHealth{
+					{ObjectReference: c, Health: notReady},
+					{ObjectReference: q, Via: &c, Health: notReady},
+					{ObjectReference: rt, Via: &c, Health: failing},
+					{ObjectReference: sn, Via: &q, Health: failing},
+				}}},
+				{ObjectReference: c, Status: dt.XRStatusUnchanged, ComposedBy: &p, Health: dt.CompositeHealth{XR: notReady, Composed: []dt.ResourceHealth{
+					{ObjectReference: q, Health: notReady},
+					{ObjectReference: rt, Health: failing},
+					{ObjectReference: sn, Via: &q, Health: failing},
+				}}},
+				{ObjectReference: q, Status: dt.XRStatusUnchanged, ComposedBy: &c, Health: dt.CompositeHealth{XR: notReady, Composed: []dt.ResourceHealth{
+					{ObjectReference: sn, Health: failing},
+				}}},
+			}},
+			want: `=== Composition Changes ===
+
+No changes detected in composition xbuckets.example.org
+
+=== Affected Composite Resources ===
+
+  ✓ XBucket/p (cluster-scoped)
+  ✓ XBucket/c (cluster-scoped) ⚠ not ready (Ready=False, Creating)
+  ✓ XBucket/q (cluster-scoped) ⚠ not ready (Ready=False, Creating)
+
+Summary: 2 resources unchanged
+
+=== Impact Analysis ===
+
+All composite resources are up-to-date. No downstream resource changes detected.
+
+XR: XBucket/c
+  Unhealthy resources without changes:
+    RouteTable/rt ⚠ failing (Synced=False, ReconcileError): boom
+
+XR: XBucket/q
+  Unhealthy resources without changes:
+    Subnet/sn ⚠ failing (Synced=False, ReconcileError): boom
+
+Health: 2 of 3 XRs unhealthy before apply; 2 resources failing (Synced=False).
+`,
+		},
+		"TruncatedMessage": {
+			reason: "Without --full-messages, a long message is cut to 119 runes plus an ellipsis on the affected line and in the block.",
+			args: args{impacts: []dt.XRImpact{
+				{ObjectReference: p, Status: dt.XRStatusUnchanged, Health: dt.CompositeHealth{XR: failingLong, Composed: []dt.ResourceHealth{{ObjectReference: rt, Health: failingLong}}}},
+			}},
+			want: `=== Composition Changes ===
+
+No changes detected in composition xbuckets.example.org
+
+=== Affected Composite Resources ===
+
+  ✓ XBucket/p (cluster-scoped) ⚠ failing (Synced=False, ReconcileError): ` + cut + `
+
+Summary: 2 resources unchanged
+
+=== Impact Analysis ===
+
+All composite resources are up-to-date. No downstream resource changes detected.
+
+XR: XBucket/p
+  Unhealthy resources without changes:
+    RouteTable/rt ⚠ failing (Synced=False, ReconcileError): ` + cut + `
+
+Health: 1 of 1 XR unhealthy before apply; 1 resource failing (Synced=False).
+`,
+		},
+		"FullMessages": {
+			reason: "With --full-messages, a long message prints in full beneath its line, wrapped at 100 runes, on the affected line and in the block.",
+			args: args{full: true, impacts: []dt.XRImpact{
+				{ObjectReference: p, Status: dt.XRStatusUnchanged, Health: dt.CompositeHealth{XR: failingLong, Composed: []dt.ResourceHealth{{ObjectReference: rt, Health: failingLong}}}},
+			}},
+			want: `=== Composition Changes ===
+
+No changes detected in composition xbuckets.example.org
+
+=== Affected Composite Resources ===
+
+  ✓ XBucket/p (cluster-scoped) ⚠ failing (Synced=False, ReconcileError)
+        ` + wrap1 + `
+        ` + wrap2 + `
+
+Summary: 2 resources unchanged
+
+=== Impact Analysis ===
+
+All composite resources are up-to-date. No downstream resource changes detected.
+
+XR: XBucket/p
+  Unhealthy resources without changes:
+    RouteTable/rt ⚠ failing (Synced=False, ReconcileError)
+        ` + wrap1 + `
+        ` + wrap2 + `
+
+Health: 1 of 1 XR unhealthy before apply; 1 resource failing (Synced=False).
+`,
+		},
+		"SharedAcrossCompositions": {
+			reason: "A nested XR listed under a second composition still owns its resources: the parent under the first composition skips it, and the Health: line counts it once.",
+			args: args{
+				impacts: []dt.XRImpact{
+					{ObjectReference: p, Status: dt.XRStatusUnchanged, Health: dt.CompositeHealth{XR: healthy, Composed: []dt.ResourceHealth{
+						{ObjectReference: c, Health: notReady},
+						{ObjectReference: rt, Via: &c, Health: failing},
+					}}},
+				},
+				other: []dt.XRImpact{
+					{ObjectReference: c, Status: dt.XRStatusUnchanged, ComposedBy: &p, Health: dt.CompositeHealth{XR: notReady, Composed: []dt.ResourceHealth{
+						{ObjectReference: rt, Health: failing},
+					}}},
+				},
+			},
+			want: `=== Composition Changes ===
+
+No changes detected in composition xbuckets.example.org
+
+=== Affected Composite Resources ===
+
+  ✓ XBucket/p (cluster-scoped)
+
+Summary: 2 resources unchanged
+
+=== Impact Analysis ===
+
+All composite resources are up-to-date. No downstream resource changes detected.
+
+
+================================================================================
+
+=== Composition Changes ===
+
+No changes detected in composition xnetworks.example.org
+
+=== Affected Composite Resources ===
+
+  ✓ XBucket/c (cluster-scoped) ⚠ not ready (Ready=False, Creating)
+
+Summary: 1 resource unchanged
+
+=== Impact Analysis ===
+
+All composite resources are up-to-date. No downstream resource changes detected.
+
+XR: XBucket/c
+  Unhealthy resources without changes:
+    RouteTable/rt ⚠ failing (Synced=False, ReconcileError): boom
+
+Health: 1 of 2 XRs unhealthy before apply; 1 resource failing (Synced=False).
+`,
+		},
+		"ChangedXRMessageRepeats": {
+			reason: "A changed unhealthy XR's message prints on its affected line and again in its own diff header. Kept for now by decision; a follow-up will print it once.",
+			args: args{affected: &dt.AffectedResourcesSummary{Total: 1, WithChanges: 1}, impacts: []dt.XRImpact{
+				{
+					ObjectReference: p, Status: dt.XRStatusChanged,
+					Health: dt.CompositeHealth{XR: failing},
+					Diffs:  map[string]*dt.ResourceDiff{"p": liveWith(modifiedDiffFor("XBucket", "p"), "boom")},
+				},
+			}},
+			want: `=== Composition Changes ===
+
+No changes detected in composition xbuckets.example.org
+
+=== Affected Composite Resources ===
+
+  ⚠ XBucket/p (cluster-scoped) ⚠ failing (Synced=False, ReconcileError): boom
+
+Summary: 1 resource with changes
+
+=== Impact Analysis ===
+
+~~~ XBucket/p ⚠ failing (Synced=False, ReconcileError): boom
+- spec:
+-   field: old
++ spec:
++   field: new
+
+---
+
+Summary: 1 modified
+
+Health: 1 of 1 XR unhealthy before apply.
+`,
+		},
+		"FilteredImpact": {
+			reason: "A filtered impact has no health and no diffs; it adds nothing to the blocks or the Health: line.",
+			args: args{impacts: []dt.XRImpact{
+				{ObjectReference: p, Status: dt.XRStatusUnchanged, Health: dt.CompositeHealth{XR: failing, Composed: []dt.ResourceHealth{{ObjectReference: rt, Health: notReady}}}},
+				{ObjectReference: c, Status: dt.XRStatusFiltered},
+			}},
+			want: `=== Composition Changes ===
+
+No changes detected in composition xbuckets.example.org
+
+=== Affected Composite Resources ===
+
+  ✓ XBucket/p (cluster-scoped) ⚠ failing (Synced=False, ReconcileError): boom
+
+Summary: 2 resources unchanged
+
+=== Impact Analysis ===
+
+All composite resources are up-to-date. No downstream resource changes detected.
+
+XR: XBucket/p
+  Unhealthy resources without changes:
+    RouteTable/rt ⚠ not ready (Ready=False, Creating)
+
+Health: 1 of 1 XR unhealthy before apply; 1 resource not ready.
+`,
+		},
 	}
 
 	for name, tc := range cases {
@@ -514,6 +776,7 @@ Health: 1 resource failing (Synced=False).
 			opts.Stdout = &stdout
 			opts.Stderr = &bytes.Buffer{}
 			opts.UseColors = false
+			opts.FullMessages = tc.args.full
 
 			r := NewDefaultCompDiffRenderer(tu.TestLogger(t, false), NewDiffRenderer(tu.TestLogger(t, false), opts), opts)
 			comp := dt.CompositionDiff{
@@ -521,8 +784,20 @@ Health: 1 resource failing (Synced=False).
 				AffectedResources: dt.AffectedResourcesSummary{Total: 2, Unchanged: 2},
 				ImpactAnalysis:    tc.args.impacts,
 			}
+			if tc.args.affected != nil {
+				comp.AffectedResources = *tc.args.affected
+			}
 
-			if err := r.RenderCompDiff(&dt.CompDiffOutput{Compositions: []dt.CompositionDiff{comp}}); err != nil {
+			comps := []dt.CompositionDiff{comp}
+			if tc.args.other != nil {
+				comps = append(comps, dt.CompositionDiff{
+					Name:              "xnetworks.example.org",
+					AffectedResources: dt.AffectedResourcesSummary{Total: 1, Unchanged: 1},
+					ImpactAnalysis:    tc.args.other,
+				})
+			}
+
+			if err := r.RenderCompDiff(&dt.CompDiffOutput{Compositions: comps}); err != nil {
 				t.Fatalf("\n%s\nRenderCompDiff(...): unexpected error: %v", tc.reason, err)
 			}
 

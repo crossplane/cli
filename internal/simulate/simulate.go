@@ -130,6 +130,9 @@ func (p *Planner) Plan(ctx context.Context, desired *unstructured.Unstructured) 
 	rp := p.planWithLive(ctx, desired, live, a, onFallback)
 	// Health before apply, read from the live resource; nil for a create.
 	rp.Health = health.Of(live)
+	if live != nil {
+		rp.LiveNamespace = live.GetNamespace()
+	}
 	return rp
 }
 

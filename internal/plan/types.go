@@ -133,6 +133,13 @@ type ResourcePlan struct {
 	// conditions and paused annotation before apply; nil when there is no
 	// live object, as for a create.
 	Health *health.Health `json:"health,omitempty"`
+
+	// LiveNamespace is the namespace the live object was fetched from, which
+	// differs from Namespace when the manifest leaves it to the default
+	// namespace. Health counts key on it, so manifests that spell one live
+	// object's namespace differently count it once. Empty when unknown or
+	// cluster scoped; it is never written out.
+	LiveNamespace string `json:"-"`
 }
 
 // ResourceRef identifies a resource.

@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"sigs.k8s.io/yaml"
 
 	"github.com/crossplane/cli/v2/internal/health"
@@ -430,6 +431,20 @@ func TestRenderJSONHealth(t *testing.T) {
 				summary: `{"create":0,"update":0,"destroy":0,"replace":0,"noop":2,"approximate":0,"errored":0,"health":{"unhealthyComposites":0,"failing":1,"notReady":0,"paused":1}}`,
 			},
 		},
+		"OneLiveObjectTwoSpellings": {
+			reason: "Manifests that leave the namespace to the default and ones that name it reach one live object, which counts once, while each plan keeps the namespace its manifest wrote.",
+			args: args{plans: []*ResourcePlan{
+				{APIVersion: "v1", Kind: "ConfigMap", Name: "cm", Action: ActionNoOp, Health: failing, LiveNamespace: "default"},
+				{APIVersion: "v1", Kind: "ConfigMap", Name: "cm", Namespace: "default", Action: ActionNoOp, Health: failing, LiveNamespace: "default"},
+				{APIVersion: "v1", Kind: "Namespace", Name: "ns", Action: ActionNoOp, Health: &health.Health{State: health.Paused}},
+			}},
+			want: want{
+				plans: `[{"apiVersion":"v1","kind":"ConfigMap","name":"cm","action":"no-op","health":{"state":"failing","synced":{"status":"False","reason":"ReconcileError","message":"boom"}}},` +
+					`{"apiVersion":"v1","kind":"ConfigMap","name":"cm","namespace":"default","action":"no-op","health":{"state":"failing","synced":{"status":"False","reason":"ReconcileError","message":"boom"}}},` +
+					`{"apiVersion":"v1","kind":"Namespace","name":"ns","action":"no-op","health":{"state":"paused"}}]`,
+				summary: `{"create":0,"update":0,"destroy":0,"replace":0,"noop":3,"approximate":0,"errored":0,"health":{"unhealthyComposites":0,"failing":1,"notReady":0,"paused":1}}`,
+			},
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -452,12 +467,13 @@ func TestRenderJSONHealth(t *testing.T) {
 				t.Errorf("\n%s\nRender(json): -want, +got:\n%s", tc.reason, diff)
 			}
 
-			// What is written decodes back to what was rendered.
+			// What is written decodes back to what was rendered, except
+			// LiveNamespace, which is never written.
 			var back Result
 			if err := json.Unmarshal(buf.Bytes(), &back); err != nil {
 				t.Fatalf("\n%s\nRender(json): cannot decode: %v", tc.reason, err)
 			}
-			if diff := cmp.Diff(NewResult(tc.args.plans), back); diff != "" {
+			if diff := cmp.Diff(NewResult(tc.args.plans), back, cmpopts.IgnoreFields(ResourcePlan{}, "LiveNamespace")); diff != "" {
 				t.Errorf("\n%s\nRender(json) round trip: -want, +got:\n%s", tc.reason, diff)
 			}
 		})

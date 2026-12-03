@@ -858,3 +858,66 @@ func TestPlannerHealth(t *testing.T) {
 		})
 	}
 }
+
+func TestPlannerLiveNamespace(t *testing.T) {
+	ctx := context.Background()
+	gvk := schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: "Thing"}
+
+	s := runtime.NewScheme()
+	s.AddKnownTypeWithName(gvk, &unstructured.Unstructured{})
+	s.AddKnownTypeWithName(gvk.GroupVersion().WithKind("ThingList"), &unstructured.UnstructuredList{})
+
+	rm := meta.NewDefaultRESTMapper([]schema.GroupVersion{gvk.GroupVersion()})
+	rm.Add(gvk, meta.RESTScopeNamespace)
+
+	thing := func(ns string) *unstructured.Unstructured {
+		u := &unstructured.Unstructured{}
+		u.SetGroupVersionKind(gvk)
+		u.SetName("t")
+		u.SetNamespace(ns)
+		return u
+	}
+
+	type args struct {
+		desired *unstructured.Unstructured
+		live    bool
+	}
+	type want struct {
+		namespace     string
+		liveNamespace string
+	}
+	cases := map[string]struct {
+		reason string
+		args   args
+		want   want
+	}{
+		"DefaultedNamespace": {
+			reason: "A manifest without a namespace keeps it unset, and records the default namespace its live object came from.",
+			args:   args{desired: thing(""), live: true},
+			want:   want{liveNamespace: "default"},
+		},
+		"NamedNamespace": {
+			reason: "A manifest that names the namespace records it both ways.",
+			args:   args{desired: thing("default"), live: true},
+			want:   want{namespace: "default", liveNamespace: "default"},
+		},
+		"Create": {
+			reason: "With no live object there is no live namespace.",
+			args:   args{desired: thing("")},
+			want:   want{},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			b := fake.NewClientBuilder().WithScheme(s)
+			if tc.args.live {
+				b = b.WithObjects(thing("default"))
+			}
+			rp := NewPlanner(b.Build(), rm, noCRDs(t), "default", &fakeRouter{}, time.Second).Plan(ctx, tc.args.desired)
+			got := want{namespace: rp.Namespace, liveNamespace: rp.LiveNamespace}
+			if diff := cmp.Diff(tc.want, got, cmp.AllowUnexported(want{})); diff != "" {
+				t.Errorf("\n%s\nPlan(...): -want, +got:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}

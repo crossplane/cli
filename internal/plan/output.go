@@ -118,7 +118,11 @@ type HealthSummary struct {
 func HealthCounts(plans []*ResourcePlan) health.Counts {
 	t := &health.Tally{}
 	for _, p := range plans {
-		t.Resource(health.Key(p.APIVersion, p.Kind, p.Namespace, p.Name), p.Health)
+		ns := p.Namespace
+		if p.LiveNamespace != "" {
+			ns = p.LiveNamespace
+		}
+		t.Resource(health.Key(p.APIVersion, p.Kind, ns, p.Name), p.Health)
 	}
 	return t.Counts()
 }

@@ -17,11 +17,10 @@ limitations under the License.
 package function
 
 import (
-	"archive/tar"
-	"bytes"
 	"context"
 	"embed"
 	"fmt"
+	"io"
 	"io/fs"
 	"path"
 	"path/filepath"
@@ -31,7 +30,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/spf13/afero"
-	"github.com/spf13/afero/tarfs"
+	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
 	"k8s.io/apimachinery/pkg/util/validation"
 
@@ -53,21 +52,17 @@ import (
 var generateHelp string
 
 var (
-	//go:embed templates/kcl/*
+	//go:embed testdata/kcl/*
 	kclTemplates embed.FS
-	//go:embed all:templates/python
+	//go:embed all:testdata/python
 	pythonTemplates embed.FS
 	// The rust template contains a .gitignore, which embed skips without all.
-	//go:embed all:templates/rust
+	//go:embed all:testdata/rust
 	rustTemplates embed.FS
-	//go:embed templates/go-templating/*
+	//go:embed testdata/go-templating/*
 	goTemplatingTemplates embed.FS
-
-	// The go template contains a go.mod, so we can't embed it as an
-	// embed.FS. Instead we have to embed it as a tar archive and extract it
-	// in code.
-	//go:embed templates/go.tar
-	goTemplate []byte
+	//go:embed testdata/go
+	goTemplate embed.FS
 )
 
 type generateCmd struct {
@@ -281,7 +276,7 @@ type kclImportStatement struct {
 }
 
 func (c *generateCmd) generateKCLFiles(fs afero.Fs) error {
-	tmpls := template.Must(template.ParseFS(kclTemplates, "templates/kcl/*"))
+	tmpls := template.Must(template.ParseFS(kclTemplates, "testdata/kcl/*"))
 
 	foundFolders, _ := filesystem.FindNestedFoldersWithPattern(c.schemasFS, "kcl", "*.k")
 
@@ -364,7 +359,7 @@ func (c *generateCmd) generatePythonFiles(targetFS afero.Fs) error {
 		HasSchemas:  hasSchemas,
 		SchemasPath: schemasPath,
 	}
-	return renderTemplateTree(targetFS, pythonTemplates, "templates/python", "function", data)
+	return renderTemplateTree(targetFS, pythonTemplates, "testdata/python", "function", data)
 }
 
 type rustTemplateData struct {
@@ -384,21 +379,15 @@ func (c *generateCmd) generateRustFiles(targetFS afero.Fs) error {
 		HasSchemas:  hasSchemas,
 		SchemasPath: schemasPath,
 	}
-	return renderTemplateTree(targetFS, rustTemplates, "templates/rust", "src", data)
+	return renderTemplateTree(targetFS, rustTemplates, "testdata/rust", "src", data)
 }
 
-type goTemplateData struct {
-	ModulePath string
-	Imports    []goImport
-}
+func (c *generateCmd) generateGoFiles(destFS afero.Fs) error {
+	const (
+		schemasModule  = "dev.crossplane.io/models"
+		schemasVersion = "v0.0.0"
+	)
 
-type goImport struct {
-	Module  string
-	Version string
-	Replace string
-}
-
-func (c *generateCmd) generateGoFiles(fs afero.Fs) error {
 	source := strings.TrimPrefix(c.projectSource, "https://")
 	goModPath := path.Join(source, "functions", c.Name)
 	if source == "" || module.CheckPath(goModPath) != nil {
@@ -415,30 +404,81 @@ func (c *generateCmd) generateGoFiles(fs afero.Fs) error {
 		return errors.Wrap(err, "cannot determine path to models directory")
 	}
 
-	var imports []goImport
 	schemasGoPath := filepath.Join(relRoot, c.proj.Spec.Paths.Schemas, "go")
 	hasSchemas, err := afero.DirExists(c.schemasFS, "go")
 	if err != nil {
 		return errors.Wrap(err, "cannot inspect go schemas directory")
 	}
+
+	// Parse the template's module file, update its module path, and add the
+	// schemas to the requirements if necessary.
+	mf, err := goTemplate.Open("testdata/go/go.mod.tmpl")
+	if err != nil {
+		return errors.Wrap(err, "cannot open go.mod from template")
+	}
+	defer func() { _ = mf.Close() }()
+
+	bs, err := io.ReadAll(mf)
+	if err != nil {
+		return errors.Wrap(err, "cannot read go.mod from template")
+	}
+
+	modFile, err := modfile.Parse("go.mod", bs, nil)
+	if err != nil {
+		return errors.Wrap(err, "cannot parse go.mod from template")
+	}
+
+	if err := modFile.AddModuleStmt(goModPath); err != nil {
+		return errors.Wrap(err, "cannot update module path")
+	}
+
 	if hasSchemas {
-		imports = []goImport{{
-			Module:  "dev.crossplane.io/models",
-			Version: "v0.0.0",
-			Replace: schemasGoPath,
-		}}
+		if err := modFile.AddRequire(schemasModule, schemasVersion); err != nil {
+			return errors.Wrap(err, "cannot add models import to go.mod")
+		}
+		if err := modFile.AddReplace(schemasModule, schemasVersion, schemasGoPath, ""); err != nil {
+			return errors.Wrap(err, "cannot add models replace to go.mod")
+		}
 	}
 
-	tr := tar.NewReader(bytes.NewReader(goTemplate))
-	templateFS := afero.NewIOFS(tarfs.New(tr))
-
-	tmpls := template.Must(template.ParseFS(templateFS, "*"))
-	tmplData := goTemplateData{
-		ModulePath: goModPath,
-		Imports:    imports,
+	// Write the go.mod into the destination FS.
+	modBytes, err := modFile.Format()
+	if err != nil {
+		return errors.Wrap(err, "cannot format go.mod")
+	}
+	if err := afero.WriteFile(destFS, "go.mod", modBytes, 0o0644); err != nil {
+		return errors.Wrap(err, "cannot write go.mod")
 	}
 
-	return renderTemplates(fs, tmpls, tmplData)
+	// Now, copy the rest of the files over.
+	return fs.WalkDir(goTemplate, "testdata/go", func(path string, de fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if de.IsDir() {
+			// The go template is flat - the only directory we get is the base
+			// directory.
+			return nil
+		}
+
+		fname := filepath.Base(path)
+
+		if fname == "go.mod.tmpl" {
+			// We already updated and wrote go.mod.
+			return nil
+		}
+		if fname == "models.go" {
+			// This file is a placeholder for renovate.
+			return nil
+		}
+
+		bs, err := goTemplate.ReadFile(path)
+		if err != nil {
+			return errors.Wrapf(err, "cannot read file %s from template", path)
+		}
+
+		return afero.WriteFile(destFS, fname, bs, 0o644)
+	})
 }
 
 type goTemplatingTemplateData struct {
@@ -458,7 +498,7 @@ func (c *generateCmd) generateGoTemplatingFiles(fs afero.Fs) error {
 		}
 	}
 
-	tmpls := template.Must(template.ParseFS(goTemplatingTemplates, "templates/go-templating/*"))
+	tmpls := template.Must(template.ParseFS(goTemplatingTemplates, "testdata/go-templating/*"))
 	tmplData := goTemplatingTemplateData{
 		ModelIndexPath: modelPath,
 	}

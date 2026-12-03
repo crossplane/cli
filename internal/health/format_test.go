@@ -368,3 +368,125 @@ func TestSummaryLine(t *testing.T) {
 		})
 	}
 }
+
+func TestKey(t *testing.T) {
+	type args struct {
+		apiVersion, kind, namespace, name string
+	}
+	cases := map[string]struct {
+		reason string
+		args   args
+		want   string
+	}{
+		"CoreGroup": {
+			reason: "A core group resource's key is just its kind, namespace and name.",
+			args:   args{apiVersion: "v1", kind: "ConfigMap", namespace: "ns", name: "cm"},
+			want:   "ConfigMap/ns/cm",
+		},
+		"NamedGroup": {
+			reason: "A named group resource's key includes its group after the kind.",
+			args:   args{apiVersion: "example.org/v1", kind: "XBucket", namespace: "ns", name: "b"},
+			want:   "XBucket.example.org/ns/b",
+		},
+		"VersionIgnored": {
+			reason: "Another version of the same kind gives the same key.",
+			args:   args{apiVersion: "example.org/v2", kind: "XBucket", namespace: "ns", name: "b"},
+			want:   "XBucket.example.org/ns/b",
+		},
+		"ClusterScoped": {
+			reason: "A cluster-scoped resource's key has an empty namespace.",
+			args:   args{apiVersion: "example.org/v1", kind: "XBucket", name: "b"},
+			want:   "XBucket.example.org//b",
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := Key(tc.args.apiVersion, tc.args.kind, tc.args.namespace, tc.args.name)
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("\n%s\nKey(...): -want, +got:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}
+
+func TestOwnedElsewhere(t *testing.T) {
+	type args struct {
+		entries []Entry
+	}
+	cases := map[string]struct {
+		reason string
+		args   args
+		want   []map[string]bool
+	}{
+		"Single": {
+			reason: "A lone entry lists everything it composes.",
+			args:   args{entries: []Entry{{Key: "a", HasHealth: true, Composes: []string{"r"}}}},
+			want:   []map[string]bool{{}},
+		},
+		"ChildWithHealth": {
+			reason: "A parent doesn't list a child with health, nor what the child composes.",
+			args: args{entries: []Entry{
+				{Key: "a", HasHealth: true, Composes: []string{"b", "r1"}},
+				{Key: "b", HasHealth: true, Composes: []string{"r2"}},
+			}},
+			want: []map[string]bool{{"b": true, "r2": true}, {}},
+		},
+		"ChildWithoutHealth": {
+			reason: "A child without health stays listed by its parent, with what it composes.",
+			args: args{entries: []Entry{
+				{Key: "a", HasHealth: true, Composes: []string{"b"}},
+				{Key: "b", Composes: []string{"r"}},
+			}},
+			want: []map[string]bool{{}, {}},
+		},
+		"ThreeLevels": {
+			reason: "Each entry drops its child and the child's direct compositions only, not the grandchild's.",
+			args: args{entries: []Entry{
+				{Key: "a", HasHealth: true, Composes: []string{"b"}},
+				{Key: "b", HasHealth: true, Composes: []string{"c"}},
+				{Key: "c", HasHealth: true, Composes: []string{"r"}},
+			}},
+			want: []map[string]bool{{"b": true, "c": true}, {"c": true, "r": true}, {}},
+		},
+		"MiddleHasNoEntry": {
+			reason: "With no entry for the middle level, the top lists it and the bottom entry is owned by nobody.",
+			args: args{entries: []Entry{
+				{Key: "a", HasHealth: true, Composes: []string{"b"}},
+				{Key: "c", HasHealth: true, Composes: []string{"r"}},
+			}},
+			want: []map[string]bool{{}, {}},
+		},
+		"DuplicateKeys": {
+			reason: "Entries sharing a key with health have their compositions merged.",
+			args: args{entries: []Entry{
+				{Key: "a", HasHealth: true, Composes: []string{"b"}},
+				{Key: "b", HasHealth: true, Composes: []string{"r1"}},
+				{Key: "b", HasHealth: true, Composes: []string{"r2"}},
+			}},
+			want: []map[string]bool{{"b": true, "r1": true, "r2": true}, {}, {}},
+		},
+		"ComposesItself": {
+			reason: "An entry that composes itself drops itself and everything it composes.",
+			args:   args{entries: []Entry{{Key: "a", HasHealth: true, Composes: []string{"a", "r"}}}},
+			want:   []map[string]bool{{"a": true, "r": true}},
+		},
+		"OrderIndependent": {
+			reason: "The child listed before its parent gives the same result, by position.",
+			args: args{entries: []Entry{
+				{Key: "b", HasHealth: true, Composes: []string{"r2"}},
+				{Key: "a", HasHealth: true, Composes: []string{"b", "r1"}},
+			}},
+			want: []map[string]bool{{}, {"b": true, "r2": true}},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := OwnedElsewhere(tc.args.entries)
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("\n%s\nOwnedElsewhere(...): -want, +got:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}

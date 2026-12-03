@@ -464,8 +464,8 @@ Health: 1 resource failing (Synced=False).
 			if diff := cmp.Diff(tc.want, buf.String()); diff != "" {
 				t.Errorf("\n%s\nRender(plan): -want, +got:\n%s", tc.reason, diff)
 			}
-			if got, line := Failing(tc.args.plans), HealthCounts(tc.args.plans).Failing > 0; got != line {
-				t.Errorf("\n%s\nFailing(...) = %t, but the Health: line counts failing = %t", tc.reason, got, line)
+			if run := HealthRun(tc.args.plans); run.Failing != (run.Counts.Failing > 0) {
+				t.Errorf("\n%s\nHealthRun(...).Failing = %t, but the Health: line counts failing = %t", tc.reason, run.Failing, run.Counts.Failing > 0)
 			}
 		})
 	}
@@ -652,13 +652,21 @@ func TestFailing(t *testing.T) {
 			args:   args{plans: []*ResourcePlan{{Action: ActionDelete, Health: &health.Health{State: health.Failing}}}},
 			want:   true,
 		},
+		"FailingAmongUnnamed": {
+			reason: "Plans with no kind and no name each get their own key, so one failing among healthy ones is counted and failing.",
+			args: args{plans: []*ResourcePlan{
+				{Health: ht.NewHealth(health.Healthy).Build()},
+				{Health: ht.NewHealth(health.Failing).Build()},
+			}},
+			want: true,
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			if diff := cmp.Diff(tc.want, Failing(tc.args.plans)); diff != "" {
-				t.Errorf("\n%s\nFailing(...): -want, +got:\n%s", tc.reason, diff)
+			if diff := cmp.Diff(tc.want, HealthRun(tc.args.plans).Failing); diff != "" {
+				t.Errorf("\n%s\nHealthRun(...).Failing: -want, +got:\n%s", tc.reason, diff)
 			}
-			if line := HealthCounts(tc.args.plans).Failing > 0; line != tc.want {
+			if line := HealthRun(tc.args.plans).Counts.Failing > 0; line != tc.want {
 				t.Errorf("\n%s\nthe Health: line counts failing = %t, want %t", tc.reason, line, tc.want)
 			}
 		})

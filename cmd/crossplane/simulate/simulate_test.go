@@ -119,7 +119,7 @@ func TestExitStatus(t *testing.T) {
 			if diff := cmp.Diff(tc.want, got); diff != "" {
 				t.Errorf("\n%s\nexitStatus(...): -want exit code, +got:\n%s", tc.reason, diff)
 			}
-			if bit, line := got != 1 && got&isimulate.ExitCodeFailing != 0, plan.HealthCounts(tc.args.plans).Failing > 0 && got != 1; bit != line {
+			if bit, line := got != 1 && got&isimulate.ExitCodeFailing != 0, plan.HealthRun(tc.args.plans).Counts.Failing > 0 && got != 1; bit != line {
 				t.Errorf("\n%s\nexit bit 4 = %t, but the Health: line counts failing = %t", tc.reason, bit, line)
 			}
 		})

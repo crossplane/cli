@@ -18,11 +18,14 @@ package load
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"github.com/crossplane/cli/v2/pkg/load/sourced"
 )
 
 var (
@@ -594,7 +597,17 @@ spec:
 	}
 }
 
-func TestDecodeDocuments(t *testing.T) {
+// manifestNames describes the manifests as "Kind/name@source".
+func manifestNames(manifests []sourced.Resource) []string {
+	names := make([]string, 0, len(manifests))
+	for _, r := range manifests {
+		names = append(names, fmt.Sprintf("%s/%s@%s", r.GetKind(), r.GetName(), r.Source))
+	}
+
+	return names
+}
+
+func TestDecodeDocument(t *testing.T) {
 	composition := `apiVersion: apiextensions.crossplane.io/v1
 kind: Composition
 metadata:
@@ -615,65 +628,248 @@ spec:
         name: input
 `
 
-	cases := map[string]struct {
-		reason             string
-		docs               []Document
+	type args struct {
+		doc                Document
 		skipPipelineInputs bool
-		want               []string // "Kind/name@source"
-		err                error
+	}
+
+	// skip is what is expected of a skipped document: why, and whether there is an
+	// underlying error.
+	type skip struct {
+		reason SkipReason
+		hasErr bool
+	}
+
+	type want struct {
+		manifests []string // "Kind/name@source"
+		skipped   *skip
+	}
+
+	cases := map[string]struct {
+		reason string
+		args   args
+		want   want
 	}{
-		"SourceAndLine": {
-			reason: "Each manifest has the source of its document.",
-			docs: []Document{
-				{Source: "a.yaml", Raw: []byte("apiVersion: v1\nkind: A\nmetadata:\n  name: a\n")},
-				{Source: "a.yaml", Raw: []byte("apiVersion: v1\nkind: B\nmetadata:\n  name: b\n")},
-			},
-			want: []string{"A/a@a.yaml", "B/b@a.yaml"},
-		},
-		"EmptyDocumentsAreDropped": {
-			reason: "A document with no content is not a manifest.",
-			docs: []Document{
-				{Source: "a.yaml", Raw: []byte("# only a comment\n")},
-				{Source: "b.yaml", Raw: []byte("apiVersion: v1\nkind: B\nmetadata:\n  name: b\n")},
-			},
-			want: []string{"B/b@b.yaml"},
+		"Manifest": {
+			reason: "A manifest is decoded, with the source of its document, and is not skipped.",
+			args:   args{doc: Document{Source: "a.yaml", Raw: []byte("apiVersion: v1\nkind: A\nmetadata:\n  name: a\n")}},
+			want:   want{manifests: []string{"A/a@a.yaml"}},
 		},
 		"PipelineInputs": {
 			reason: "A Composition's pipeline inputs come with the source of the Composition.",
-			docs:   []Document{{Source: "c.yaml", Raw: []byte(composition)}},
-			want:   []string{"Input/input@c.yaml", "Composition/comp@c.yaml"},
-		},
-		"NotAManifest": {
-			reason: "A document that is not a Kubernetes object cannot be decoded.",
-			docs:   []Document{{Source: "bad.yaml", Raw: []byte("name: ci\njobs: {}\n")}},
-			err:    cmpopts.AnyError,
+			args:   args{doc: Document{Source: "c.yaml", Raw: []byte(composition)}},
+			want:   want{manifests: []string{"Input/input@c.yaml", "Composition/comp@c.yaml"}},
 		},
 		"SkipPipelineInputs": {
-			reason:             "With skipPipelineInputs, only the Composition is returned.",
-			docs:               []Document{{Source: "c.yaml", Raw: []byte(composition)}},
-			skipPipelineInputs: true,
-			want:               []string{"Composition/comp@c.yaml"},
+			reason: "With skipPipelineInputs, only the Composition is returned.",
+			args:   args{doc: Document{Source: "c.yaml", Raw: []byte(composition)}, skipPipelineInputs: true},
+			want:   want{manifests: []string{"Composition/comp@c.yaml"}},
+		},
+		"Empty": {
+			reason: "A document with no content is skipped, with no error.",
+			args:   args{doc: Document{Source: "a.yaml", Raw: []byte("# only a comment\n")}},
+			want:   want{skipped: &skip{reason: SkipEmpty}},
+		},
+		"NotManifest": {
+			reason: "Valid YAML with no kind is skipped, with no error.",
+			args:   args{doc: Document{Source: "a.yaml", Raw: []byte("name: ci\njobs: {}\n")}},
+			want:   want{skipped: &skip{reason: SkipNotManifest}},
+		},
+		"InvalidYAML": {
+			reason: "YAML that cannot be parsed is skipped, with the error of the parser.",
+			args:   args{doc: Document{Source: "a.yaml", StartLine: 3, Raw: []byte("key: [unclosed\n")}},
+			want:   want{skipped: &skip{reason: SkipInvalidYAML, hasErr: true}},
+		},
+		"ManifestFromMerge": {
+			reason: "A manifest whose kind comes from a merge key is decoded, as the loaders decode it.",
+			args:   args{doc: Document{Source: "a.yaml", Raw: []byte("<<: {apiVersion: v1, kind: A}\nmetadata:\n  name: a\n")}},
+			want:   want{manifests: []string{"A/a@a.yaml"}},
+		},
+		"EmptyMapping": {
+			reason: "A document that is an empty mapping is empty.",
+			args:   args{doc: Document{Source: "a.yaml", Raw: []byte("{}\n")}},
+			want:   want{skipped: &skip{reason: SkipEmpty}},
+		},
+		"List": {
+			reason: "A list, such as an Ansible playbook, is not a manifest.",
+			args:   args{doc: Document{Source: "play.yaml", Raw: []byte("- hosts: all\n  tasks: []\n")}},
+			want:   want{skipped: &skip{reason: SkipNotManifest}},
+		},
+		"HelmTemplate": {
+			reason: "A Helm template is YAML with a mapping as a key, which cannot be converted to JSON: it is invalid, as it is for the decoder.",
+			args:   args{doc: Document{Source: "a.yaml", Raw: []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .Release.Name }}\n")}},
+			want:   want{skipped: &skip{reason: SkipInvalidYAML, hasErr: true}},
+		},
+		"NotConvertibleWithoutKind": {
+			reason: "A document with no kind that cannot be converted to JSON is invalid, not a document that is not a manifest.",
+			args:   args{doc: Document{Source: "a.yaml", Raw: []byte("value: .nan\n")}},
+			want:   want{skipped: &skip{reason: SkipInvalidYAML, hasErr: true}},
+		},
+		"Undecodable": {
+			reason: "A document that has a kind but cannot be decoded is skipped, with the error of the decoder.",
+			args:   args{doc: Document{Source: "a.yaml", Raw: []byte("kind: 5\n")}},
+			want:   want{skipped: &skip{reason: SkipUndecodable, hasErr: true}},
 		},
 	}
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			got, err := DecodeDocuments(tc.docs, tc.skipPipelineInputs)
-			if diff := cmp.Diff(tc.err, err, cmpopts.EquateErrors()); diff != "" {
-				t.Fatalf("%s\nDecodeDocuments(...): -want error, +got error:\n%s", tc.reason, diff)
+			got, skipped := DecodeDocument(tc.args.doc, tc.args.skipPipelineInputs)
+
+			if diff := cmp.Diff(tc.want.manifests, manifestNames(got), cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("%s\nDecodeDocument(...): -want, +got:\n%s", tc.reason, diff)
 			}
 
-			if tc.err != nil {
+			if (skipped != nil) != (tc.want.skipped != nil) {
+				t.Fatalf("%s\nDecodeDocument(...): want skipped %v, got %v", tc.reason, tc.want.skipped, skipped)
+			}
+
+			if skipped == nil {
 				return
 			}
 
-			gotStrings := make([]string, 0, len(got))
-			for _, r := range got {
-				gotStrings = append(gotStrings, fmt.Sprintf("%s/%s@%s", r.GetKind(), r.GetName(), r.Source))
+			if skipped.Reason != tc.want.skipped.reason {
+				t.Errorf("%s\nDecodeDocument(...): want reason %v, got %v", tc.reason, tc.want.skipped.reason, skipped.Reason)
 			}
 
-			if diff := cmp.Diff(tc.want, gotStrings); diff != "" {
+			if (skipped.Err != nil) != tc.want.skipped.hasErr {
+				t.Errorf("%s\nDecodeDocument(...): want an error %t, got %v", tc.reason, tc.want.skipped.hasErr, skipped.Err)
+			}
+
+			// The error of invalid YAML is the one of the parser, without the
+			// wrapper of the unmarshaler.
+			if skipped.Reason == SkipInvalidYAML && skipped.Err != nil && strings.Contains(skipped.Err.Error(), "converting YAML to JSON") {
+				t.Errorf("%s\nDecodeDocument(...): want the error of the parser, got: %v", tc.reason, skipped.Err)
+			}
+
+			// The document says where it was, so that the caller can.
+			if diff := cmp.Diff(tc.args.doc, skipped.Document); diff != "" {
+				t.Errorf("%s\nDecodeDocument(...): -want document, +got document:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}
+
+// TestDecodeDocuments tests what DecodeDocuments adds to DecodeDocument: the
+// results of all the documents, in two lists. What happens to one document is
+// tested in TestDecodeDocument.
+func TestDecodeDocuments(t *testing.T) {
+	manifest := func(source, kind, name string) Document {
+		return Document{Source: source, Raw: []byte("apiVersion: v1\nkind: " + kind + "\nmetadata:\n  name: " + name + "\n")}
+	}
+
+	composition := Document{Source: "c.yaml", Raw: []byte(`apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: comp
+spec:
+  compositeTypeRef:
+    apiVersion: example.org/v1
+    kind: XExample
+  mode: Pipeline
+  pipeline:
+  - step: one
+    functionRef:
+      name: function-one
+    input:
+      apiVersion: example.org/v1
+      kind: Input
+      metadata:
+        name: input
+`)}
+
+	type args struct {
+		docs               []Document
+		skipPipelineInputs bool
+	}
+
+	type skipped struct {
+		source string
+		reason SkipReason
+	}
+
+	type want struct {
+		manifests []string // "Kind/name@source"
+		skipped   []skipped
+	}
+
+	cases := map[string]struct {
+		reason string
+		args   args
+		want   want
+	}{
+		"NoDocuments": {
+			reason: "No documents give no manifests and nothing skipped.",
+		},
+		"ManifestsOfAllTheDocuments": {
+			reason: "The manifests of the documents are in the order of the documents, each with the source of its own.",
+			args: args{docs: []Document{
+				manifest("a.yaml", "A", "a"),
+				manifest("a.yaml", "B", "b"),
+				manifest("c.yaml", "C", "c"),
+			}},
+			want: want{manifests: []string{"A/a@a.yaml", "B/b@a.yaml", "C/c@c.yaml"}},
+		},
+		"SkippedOfAllTheDocuments": {
+			reason: "The skipped documents are in the order of the documents, each with its own reason.",
+			args: args{docs: []Document{
+				{Source: "a.yaml", Raw: []byte("# only a comment\n")},
+				{Source: "b.yaml", Raw: []byte("name: ci\njobs: {}\n")},
+				{Source: "c.yaml", Raw: []byte("key: [unclosed\n")},
+				{Source: "d.yaml", Raw: []byte("kind: 5\n")},
+			}},
+			want: want{skipped: []skipped{
+				{source: "a.yaml", reason: SkipEmpty},
+				{source: "b.yaml", reason: SkipNotManifest},
+				{source: "c.yaml", reason: SkipInvalidYAML},
+				{source: "d.yaml", reason: SkipUndecodable},
+			}},
+		},
+		"TwoLists": {
+			reason: "The manifests and the skipped documents are in two lists, so the order between them is not kept.",
+			args: args{docs: []Document{
+				manifest("a.yaml", "A", "a"),
+				{Source: "b.yaml", Raw: []byte("name: ci\njobs: {}\n")},
+				manifest("c.yaml", "C", "c"),
+			}},
+			want: want{
+				manifests: []string{"A/a@a.yaml", "C/c@c.yaml"},
+				skipped:   []skipped{{source: "b.yaml", reason: SkipNotManifest}},
+			},
+		},
+		"BadDocumentDoesNotStopTheOthers": {
+			reason: "A document that is skipped does not stop the ones after it.",
+			args: args{docs: []Document{
+				{Source: "bad.yaml", Raw: []byte("key: [unclosed\n")},
+				manifest("b.yaml", "B", "b"),
+			}},
+			want: want{
+				manifests: []string{"B/b@b.yaml"},
+				skipped:   []skipped{{source: "bad.yaml", reason: SkipInvalidYAML}},
+			},
+		},
+		"PassesSkipPipelineInputs": {
+			reason: "skipPipelineInputs is the one of every document.",
+			args:   args{docs: []Document{composition, manifest("b.yaml", "B", "b")}, skipPipelineInputs: true},
+			want:   want{manifests: []string{"Composition/comp@c.yaml", "B/b@b.yaml"}},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got, gotSkipped := DecodeDocuments(tc.args.docs, tc.args.skipPipelineInputs)
+
+			if diff := cmp.Diff(tc.want.manifests, manifestNames(got), cmpopts.EquateEmpty()); diff != "" {
 				t.Errorf("%s\nDecodeDocuments(...): -want, +got:\n%s", tc.reason, diff)
+			}
+
+			gotSkippedDescribed := make([]skipped, 0, len(gotSkipped))
+			for _, s := range gotSkipped {
+				gotSkippedDescribed = append(gotSkippedDescribed, skipped{source: s.Document.Source, reason: s.Reason})
+			}
+
+			if diff := cmp.Diff(tc.want.skipped, gotSkippedDescribed, cmpopts.EquateEmpty(), cmp.AllowUnexported(skipped{})); diff != "" {
+				t.Errorf("%s\nDecodeDocuments(...): -want skipped, +got skipped:\n%s", tc.reason, diff)
 			}
 		})
 	}

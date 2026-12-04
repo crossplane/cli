@@ -21,6 +21,7 @@ package fake
 import (
 	"context"
 	"io"
+	"strings"
 
 	"github.com/moby/moby/client"
 
@@ -94,16 +95,25 @@ func (c *Client) NetworkRemove(ctx context.Context, networkID string, options cl
 // ImagePullDone is a MockImagePull that reports an image pull that has
 // already completed.
 func ImagePullDone(context.Context, string, client.ImagePullOptions) (client.ImagePullResponse, error) {
-	return pullDoneResponse{}, nil
+	return pullResponse{Reader: strings.NewReader("")}, nil
 }
 
-// pullDoneResponse is an ImagePullResponse whose body is empty. Only the
-// io.ReadCloser methods PullImage uses are implemented; the embedded
+// ImagePullStream returns a MockImagePull whose response body is the supplied
+// stream of JSON progress messages, as the Docker daemon would send it.
+func ImagePullStream(body string) func(context.Context, string, client.ImagePullOptions) (client.ImagePullResponse, error) {
+	return func(context.Context, string, client.ImagePullOptions) (client.ImagePullResponse, error) {
+		return pullResponse{Reader: strings.NewReader(body)}, nil
+	}
+}
+
+// pullResponse is an ImagePullResponse that reads its body from Reader. Only
+// the io.ReadCloser methods PullImage uses are implemented; the embedded
 // interface is nil.
-type pullDoneResponse struct {
+type pullResponse struct {
 	client.ImagePullResponse
+	io.Reader
 }
 
-func (pullDoneResponse) Read([]byte) (int, error) { return 0, io.EOF }
+func (r pullResponse) Read(p []byte) (int, error) { return r.Reader.Read(p) }
 
-func (pullDoneResponse) Close() error { return nil }
+func (pullResponse) Close() error { return nil }

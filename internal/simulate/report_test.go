@@ -659,10 +659,8 @@ func TestHealth(t *testing.T) {
 		plans      map[string]*health.Health // plan name -> health
 		composites []CompositeResult
 		summary    plan.HealthSummary
-		// diffLine, when checkDiff is set, is the Health: line -o diff prints
-		// for args.xr.
-		diffLine  string
-		checkDiff bool
+		// diffLine, when set, is the Health: line -o diff prints for args.xr.
+		diffLine *string
 	}
 	type args struct {
 		xr   *dt.XRReport
@@ -844,7 +842,7 @@ func TestHealth(t *testing.T) {
 			want: want{
 				plans:      map[string]*health.Health{},
 				composites: []CompositeResult{{Ref: xrPlan, Status: CompositeUnchanged}},
-				checkDiff:  true,
+				diffLine:   new(""),
 			},
 		},
 	}
@@ -873,7 +871,7 @@ func TestHealth(t *testing.T) {
 			if line, want := got.HealthLine(), anyFailing(got); got.Failing() != want {
 				t.Errorf("%s\nFailing(): want %t, got %t; HealthLine() is %q", tc.reason, want, got.Failing(), line)
 			}
-			if tc.want.checkDiff {
+			if tc.want.diffLine != nil {
 				var buf bytes.Buffer
 				opts := renderer.DefaultDiffOptions()
 				opts.Stdout, opts.Stderr = &buf, &bytes.Buffer{}
@@ -888,7 +886,7 @@ func TestHealth(t *testing.T) {
 						line = strings.TrimSpace(l)
 					}
 				}
-				if diff := cmp.Diff(tc.want.diffLine, line); diff != "" {
+				if diff := cmp.Diff(*tc.want.diffLine, line); diff != "" {
 					t.Errorf("%s\n-o diff Health: line: -want, +got:\n%s", tc.reason, diff)
 				}
 			}

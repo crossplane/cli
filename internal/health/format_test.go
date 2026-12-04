@@ -279,7 +279,7 @@ func TestTally(t *testing.T) {
 	notReady := &Health{State: NotReady}
 
 	type args struct {
-		add func(*Tally)
+		add func(*tally)
 	}
 	cases := map[string]struct {
 		reason string
@@ -288,11 +288,11 @@ func TestTally(t *testing.T) {
 	}{
 		"Empty": {
 			reason: "Nothing added counts nothing.",
-			args:   args{add: func(*Tally) {}},
+			args:   args{add: func(*tally) {}},
 		},
 		"EachOnce": {
 			reason: "A resource added twice counts once, under the health it was first added with.",
-			args: args{add: func(t *Tally) {
+			args: args{add: func(t *tally) {
 				t.Resource("a", failing)
 				t.Resource("a", notReady)
 				t.Resource("b", &Health{State: Paused})
@@ -302,7 +302,7 @@ func TestTally(t *testing.T) {
 		},
 		"CompositesCountedAsComposites": {
 			reason: "Composites count once each, the unhealthy ones apart, and not again as resources, whichever is added first.",
-			args: args{add: func(t *Tally) {
+			args: args{add: func(t *tally) {
 				t.Resource("x", failing)
 				t.Composite("x", failing)
 				t.Composite("y", nil)
@@ -316,7 +316,7 @@ func TestTally(t *testing.T) {
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			var tl Tally
+			var tl tally
 			tc.args.add(&tl)
 			if diff := cmp.Diff(tc.want, tl.Counts()); diff != "" {
 				t.Errorf("\n%s\nCounts(): -want, +got:\n%s", tc.reason, diff)
@@ -412,7 +412,7 @@ func TestKey(t *testing.T) {
 
 func TestOwnedElsewhere(t *testing.T) {
 	type args struct {
-		entries []Entry
+		entries []entry
 	}
 	cases := map[string]struct {
 		reason string
@@ -421,12 +421,12 @@ func TestOwnedElsewhere(t *testing.T) {
 	}{
 		"Single": {
 			reason: "A lone entry lists everything it composes.",
-			args:   args{entries: []Entry{{Key: "a", HasHealth: true, Composes: []string{"r"}}}},
+			args:   args{entries: []entry{{Key: "a", HasHealth: true, Composes: []string{"r"}}}},
 			want:   []map[string]bool{{}},
 		},
 		"ChildWithHealth": {
 			reason: "A parent doesn't list a child with health, nor what the child composes.",
-			args: args{entries: []Entry{
+			args: args{entries: []entry{
 				{Key: "a", HasHealth: true, Composes: []string{"b", "r1"}},
 				{Key: "b", HasHealth: true, Composes: []string{"r2"}},
 			}},
@@ -434,7 +434,7 @@ func TestOwnedElsewhere(t *testing.T) {
 		},
 		"ChildWithoutHealth": {
 			reason: "A child without health stays listed by its parent, with what it composes.",
-			args: args{entries: []Entry{
+			args: args{entries: []entry{
 				{Key: "a", HasHealth: true, Composes: []string{"b"}},
 				{Key: "b", Composes: []string{"r"}},
 			}},
@@ -442,7 +442,7 @@ func TestOwnedElsewhere(t *testing.T) {
 		},
 		"ThreeLevels": {
 			reason: "Each entry drops its child and the child's direct compositions only, not the grandchild's.",
-			args: args{entries: []Entry{
+			args: args{entries: []entry{
 				{Key: "a", HasHealth: true, Composes: []string{"b"}},
 				{Key: "b", HasHealth: true, Composes: []string{"c"}},
 				{Key: "c", HasHealth: true, Composes: []string{"r"}},
@@ -451,7 +451,7 @@ func TestOwnedElsewhere(t *testing.T) {
 		},
 		"MiddleHasNoEntry": {
 			reason: "With no entry for the middle level, the top lists it and the bottom entry is owned by nobody.",
-			args: args{entries: []Entry{
+			args: args{entries: []entry{
 				{Key: "a", HasHealth: true, Composes: []string{"b"}},
 				{Key: "c", HasHealth: true, Composes: []string{"r"}},
 			}},
@@ -459,7 +459,7 @@ func TestOwnedElsewhere(t *testing.T) {
 		},
 		"DuplicateKeys": {
 			reason: "Entries sharing a key with health have their compositions merged.",
-			args: args{entries: []Entry{
+			args: args{entries: []entry{
 				{Key: "a", HasHealth: true, Composes: []string{"b"}},
 				{Key: "b", HasHealth: true, Composes: []string{"r1"}},
 				{Key: "b", HasHealth: true, Composes: []string{"r2"}},
@@ -468,12 +468,12 @@ func TestOwnedElsewhere(t *testing.T) {
 		},
 		"ComposesItself": {
 			reason: "An entry that composes itself drops itself and everything it composes.",
-			args:   args{entries: []Entry{{Key: "a", HasHealth: true, Composes: []string{"a", "r"}}}},
+			args:   args{entries: []entry{{Key: "a", HasHealth: true, Composes: []string{"a", "r"}}}},
 			want:   []map[string]bool{{"a": true, "r": true}},
 		},
 		"OrderIndependent": {
 			reason: "The child listed before its parent gives the same result, by position.",
-			args: args{entries: []Entry{
+			args: args{entries: []entry{
 				{Key: "b", HasHealth: true, Composes: []string{"r2"}},
 				{Key: "a", HasHealth: true, Composes: []string{"b", "r1"}},
 			}},
@@ -483,7 +483,7 @@ func TestOwnedElsewhere(t *testing.T) {
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			got := OwnedElsewhere(tc.args.entries)
+			got := ownedElsewhere(tc.args.entries)
 			if diff := cmp.Diff(tc.want, got); diff != "" {
 				t.Errorf("\n%s\nOwnedElsewhere(...): -want, +got:\n%s", tc.reason, diff)
 			}

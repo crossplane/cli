@@ -527,7 +527,7 @@ func renderTemplates(targetFS afero.Fs, tmpls *template.Template, data any) erro
 }
 
 func copyFiles(src, dst afero.Fs, dstDir string) error {
-	return afero.Walk(src, "", func(p string, info fs.FileInfo, err error) error {
+	return afero.Walk(src, ".", func(p string, info fs.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}

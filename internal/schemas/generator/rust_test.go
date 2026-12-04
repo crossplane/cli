@@ -1943,7 +1943,7 @@ func rustReadTree(t *testing.T, from afero.Fs) map[string]string {
 	t.Helper()
 
 	tree := make(map[string]string)
-	err := afero.Walk(from, "", func(p string, info fs.FileInfo, err error) error {
+	err := afero.Walk(from, ".", func(p string, info fs.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}

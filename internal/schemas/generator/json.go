@@ -277,7 +277,7 @@ func mutateJSONSchema(s *jsonschema.Schema) *jsonschema.Schema {
 // GenerateFromOpenAPI generates jsonschemas from OpenAPI v3 specs.
 func (jsonGenerator) GenerateFromOpenAPI(_ context.Context, fromFS afero.Fs, _ runner.SchemaRunner) (afero.Fs, error) {
 	var openAPISpecs []*spec3.OpenAPI
-	err := afero.Walk(fromFS, "", func(path string, info fs.FileInfo, err error) error {
+	err := afero.Walk(fromFS, ".", func(path string, info fs.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}

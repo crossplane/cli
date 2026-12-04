@@ -40,6 +40,25 @@ render an image:
 crossplane resource trace cluster.aws.platformref.upbound.io platform-ref-aws -o dot | dot -Tpng -o graph.png
 ```
 
+## Print ancestors
+
+By default, `trace` only walks down: from a claim to its XR, and from an XR to
+the resources it composes. Use `--show-ancestors` to also walk up from the
+requested resource: the tree is re-rooted at its topmost ancestor, climbing
+controller owner references (a composed resource is owned by its XR) and, at
+the top, the claim a legacy XR is bound to. Each ancestor shows only the path
+down to the requested resource, not its other children.
+
+This is useful to see the whole hierarchy a managed resource belongs to, or,
+combined with `--show-operations`, the operations that applied changes to one
+of its ancestors:
+
+```shell
+crossplane resource trace mykind my-res -n my-ns --show-ancestors --show-operations=all
+```
+
+The flag has no effect when tracing packages.
+
 ## Print connection secrets
 
 Use `--show-connection-secrets` to include connection-secret names alongside the

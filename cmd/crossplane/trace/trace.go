@@ -71,16 +71,17 @@ type Cmd struct {
 	Name     string `arg:"" help:"Name of the Crossplane resource, if not passed as part of the resource."              optional:""              predictor:"k8s_resource_name"`
 
 	// TODO(phisco): add support for all the usual kubectl flags; configFlags := genericclioptions.NewConfigFlags(true).AddFlags(...)
-	Context                   string `default:""                                    help:"Kubernetes context."                         name:"context"                                                                 predictor:"context"              short:"c"`
-	Namespace                 string `default:""                                    help:"Namespace of the resource."                  name:"namespace"                                                               predictor:"namespace"            short:"n"`
-	Output                    string `default:"default"                             enum:"default,wide,json,dot,yaml"                  help:"Output format. One of: default, wide, json, dot, yaml."                  name:"output"                    short:"o"`
-	ShowConnectionSecrets     bool   `help:"Show connection secrets in the output." name:"show-connection-secrets"                     short:"s"`
-	ShowOperations            string `default:"none"                                enum:"none,triggered,all"                          help:"Show operations related to each resource. One of: none, triggered, all." name:"show-operations"`
-	ShowPackageDependencies   string `default:"unique"                              enum:"unique,all,none"                             help:"Show package dependencies in the output. One of: unique, all, none."     name:"show-package-dependencies"`
-	ShowPackageRevisions      string `default:"active"                              enum:"active,all,none"                             help:"Show package revisions in the output. One of: active, all, none."        name:"show-package-revisions"`
-	ShowPackageRuntimeConfigs bool   `default:"false"                               help:"Show package runtime configs in the output." name:"show-package-runtime-configs"`
-	Concurrency               int    `default:"5"                                   help:"load concurrency"                            name:"concurrency"`
-	Watch                     bool   `default:"false"                               help:"Watch for changes until resource deletion."  name:"watch"                                                                   short:"w"`
+	Context                   string `default:""                                    help:"Kubernetes context."                                                          name:"context"                                                                 predictor:"context"              short:"c"`
+	Namespace                 string `default:""                                    help:"Namespace of the resource."                                                   name:"namespace"                                                               predictor:"namespace"            short:"n"`
+	Output                    string `default:"default"                             enum:"default,wide,json,dot,yaml"                                                   help:"Output format. One of: default, wide, json, dot, yaml."                  name:"output"                    short:"o"`
+	ShowAncestors             bool   `default:"false"                               help:"Show the resource's ancestors too, re-rooting the tree at its topmost owner." name:"show-ancestors"`
+	ShowConnectionSecrets     bool   `help:"Show connection secrets in the output." name:"show-connection-secrets"                                                      short:"s"`
+	ShowOperations            string `default:"none"                                enum:"none,triggered,all"                                                           help:"Show operations related to each resource. One of: none, triggered, all." name:"show-operations"`
+	ShowPackageDependencies   string `default:"unique"                              enum:"unique,all,none"                                                              help:"Show package dependencies in the output. One of: unique, all, none."     name:"show-package-dependencies"`
+	ShowPackageRevisions      string `default:"active"                              enum:"active,all,none"                                                              help:"Show package revisions in the output. One of: active, all, none."        name:"show-package-revisions"`
+	ShowPackageRuntimeConfigs bool   `default:"false"                               help:"Show package runtime configs in the output."                                  name:"show-package-runtime-configs"`
+	Concurrency               int    `default:"5"                                   help:"load concurrency"                                                             name:"concurrency"`
+	Watch                     bool   `default:"false"                               help:"Watch for changes until resource deletion."                                   name:"watch"                                                                   short:"w"`
 
 	Impersonation kube.ImpersonationFlags `embed:""`
 
@@ -225,14 +226,21 @@ func (c *Cmd) Run(ctx context.Context, k *kong.Context, logger logging.Logger) e
 		return errors.Wrapf(err, errFmtGetResource, mapping.GroupVersionKind.Kind, nameDisplay, rootRef.Namespace)
 	}
 
-	if err := c.getResourceTrees(ctx, resourceList, mapping, client, logger); err != nil {
+	// getResourceTrees mutates the items in place and, with --show-ancestors,
+	// re-roots them at their topmost owner; watch mode keeps watching the
+	// resource that was actually requested.
+	var requested *resource.Resource
+	if !shouldPrintAsList && len(resourceList.Items) > 0 {
+		requested = resourceList.Items[0]
+	}
+
+	if err := c.getResourceTrees(ctx, resourceList, mapping, client, rmapper, logger); err != nil {
 		return err
 	}
 
 	// Watch mode for a single resource
-	if c.Watch && !shouldPrintAsList && len(resourceList.Items) > 0 {
-		root := resourceList.Items[0]
-		return c.watchResourceTree(ctx, k, logger, client, root, mapping, p)
+	if c.Watch && !shouldPrintAsList && requested != nil {
+		return c.watchResourceTree(ctx, k, logger, client, requested, mapping, rmapper, p)
 	}
 
 	if shouldPrintAsList {
@@ -290,8 +298,9 @@ func (c *Cmd) getResourceAndName() (string, string, error) {
 }
 
 // getResourceTrees builds the resource tree of each resource in the list in
-// place, attaching the related operations if requested.
-func (c *Cmd) getResourceTrees(ctx context.Context, resourceList *resource.ResourceList, mapping *meta.RESTMapping, client client.Client, logger logging.Logger) error {
+// place, re-rooting each tree at its topmost ancestor and attaching the
+// related operations, if requested.
+func (c *Cmd) getResourceTrees(ctx context.Context, resourceList *resource.ResourceList, mapping *meta.RESTMapping, client client.Client, rmapper meta.RESTMapper, logger logging.Logger) error {
 	for i := range resourceList.Items {
 		root := resourceList.Items[i]
 		itemKind, itemName, itemNamespace := root.Unstructured.GetKind(), root.Unstructured.GetName(), root.Unstructured.GetNamespace()
@@ -306,10 +315,21 @@ func (c *Cmd) getResourceTrees(ctx context.Context, resourceList *resource.Resou
 		resourceList.Items[i] = root
 	}
 
+	isPackage := xpkg.IsPackageType(mapping.GroupVersionKind.GroupKind())
+
+	// Re-root each tree at its topmost ancestor, if requested, before the
+	// operations attach, so they attach to the ancestors too. Packages don't
+	// compose, so there's nothing to climb on package trees.
+	if c.ShowAncestors && !isPackage {
+		for i := range resourceList.Items {
+			resourceList.Items[i] = xrm.WithAncestors(ctx, client, rmapper, resourceList.Items[i])
+		}
+	}
+
 	// Attach related operations, if requested. Operations target Crossplane
 	// resources, not packages, so there's nothing to attach on package trees.
 	// An empty list has nothing to attach to either.
-	if len(resourceList.Items) > 0 && !xpkg.IsPackageType(mapping.GroupVersionKind.GroupKind()) {
+	if len(resourceList.Items) > 0 && !isPackage {
 		if err := c.enrichOperations(ctx, client, resourceList.Items...); err != nil {
 			return errors.Wrap(err, errGetOperations)
 		}

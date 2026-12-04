@@ -213,6 +213,18 @@ NopClaim/test-claim (test-namespace)                 -        -
 				{Kind: "NopResource", Name: "standalone-xr-only", Synced: "True ReconcileSuccess", Ready: "True Available"},
 			}}},
 		},
+		"ShowAncestors": {
+			reason: "With --show-ancestors a composed resource should be traced from the top of its owner chain: the claim, then its XR, each with the path down as its only child.",
+			args:   []string{"nopresources", "test-claim-xr-ready", "--show-ancestors", "-o", "json"},
+			want: want{tree: &node{Kind: "NopClaim", Name: "test-claim", Namespace: "test-namespace", Children: []*node{
+				{Kind: "XNop", Name: "test-claim-xr", Children: []*node{ready}},
+			}}},
+		},
+		"ShowAncestorsAtTheTop": {
+			reason: "With --show-ancestors a resource with no owners should print its tree unchanged.",
+			args:   []string{"nopclaim", "test-claim", "--namespace=test-namespace", "--show-ancestors", "-o", "json"},
+			want:   want{tree: claimTree},
+		},
 		"Nonexistent": {
 			reason: "A resource that does not exist should be reported as such.",
 			args:   []string{"nopclaim", "missing", "--namespace=test-namespace"},

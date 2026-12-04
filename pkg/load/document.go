@@ -55,7 +55,8 @@ type DocumentLoader interface {
 type DocumentLoaderOption func(*documentLoaderOptions)
 
 type documentLoaderOptions struct {
-	stdin io.Reader
+	stdin   io.Reader
+	shallow bool
 }
 
 // WithStdin sets the reader the source "-" reads from. The default is
@@ -64,11 +65,19 @@ func WithStdin(r io.Reader) DocumentLoaderOption {
 	return func(o *documentLoaderOptions) { o.stdin = r }
 }
 
+// WithoutRecursion makes the loader read only the files directly in a
+// directory, not the files in its subdirectories, which it reads by default. It
+// is for a command that checks the files of a directory that also holds other
+// files in subdirectories, such as the fixtures of tests.
+func WithoutRecursion() DocumentLoaderOption {
+	return func(o *documentLoaderOptions) { o.shallow = true }
+}
+
 // NewDocumentLoader returns a DocumentLoader for input. It accepts the same
 // sources as NewLoader: a comma-separated list of files, directories (searched
-// recursively for .yaml and .yml files) and "-" for stdin. Documents are split
-// as Load splits them, but are not decoded, so empty documents and documents
-// that are not Kubernetes objects are returned too.
+// recursively for .yaml and .yml files, unless WithoutRecursion is given) and
+// "-" for stdin. Documents are split as Load splits them, but are not decoded,
+// so empty documents and documents that are not Kubernetes objects are returned too.
 func NewDocumentLoader(input string, opts ...DocumentLoaderOption) (DocumentLoader, error) {
 	return NewExactDocumentLoader(strings.Split(input, ","), opts...)
 }
@@ -101,6 +110,7 @@ func NewExactDocumentLoader(sources []string, opts ...DocumentLoaderOption) (Doc
 			}
 			return nil, errors.Wrapf(err, "cannot create loader for %q", source)
 		}
+		l.shallow = o.shallow
 		loaders = append(loaders, l)
 	}
 	return multiDocumentLoader(loaders), nil

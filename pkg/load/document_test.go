@@ -551,3 +551,44 @@ func TestDocumentLoaderErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestNewExactDocumentLoaderWithoutRecursion(t *testing.T) {
+	cases := map[string]struct {
+		reason string
+		opts   []DocumentLoaderOption
+		want   []string
+	}{
+		"Recursive": {
+			reason: "A directory is searched recursively by default.",
+			want:   []string{"testdata/folder/nested-folder/resource-a.yaml", "testdata/folder/resource-b.yaml"},
+		},
+		"WithoutRecursion": {
+			reason: "WithoutRecursion loads only the files directly in the directory.",
+			opts:   []DocumentLoaderOption{WithoutRecursion()},
+			want:   []string{"testdata/folder/resource-b.yaml"},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			l, err := NewExactDocumentLoader([]string{"testdata/folder"}, tc.opts...)
+			if err != nil {
+				t.Fatalf("NewExactDocumentLoader(...): unexpected error: %v", err)
+			}
+
+			docs, err := l.Load()
+			if err != nil {
+				t.Fatalf("Load(...): unexpected error: %v", err)
+			}
+
+			got := make([]string, 0, len(docs))
+			for _, d := range docs {
+				got = append(got, d.Source)
+			}
+
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("%s\nLoad(...): -want, +got:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}

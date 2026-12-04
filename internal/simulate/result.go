@@ -30,6 +30,7 @@ import (
 
 	"github.com/crossplane/cli/v2/internal/health"
 	"github.com/crossplane/cli/v2/internal/plan"
+	"github.com/crossplane/cli/v2/internal/plural"
 )
 
 // CompositeStatus is the outcome of simulating one composite resource.
@@ -379,7 +380,7 @@ func (pr planRenderer) Render(w io.Writer, r Result) error {
 		_, _ = fmt.Fprintln(w, line)
 	}
 	if d := r.Deferred(); d > 0 {
-		_, _ = fmt.Fprintf(w, "%s deferred (pinned to a composition revision).\n", pluralize(d, "composite resource", "composite resources"))
+		_, _ = fmt.Fprintf(w, "%s deferred (pinned to a composition revision).\n", plural.Format(d, "composite resource", "composite resources"))
 	}
 	plan.RenderSummaryWarnings(w, r.Plans, r.Summary)
 	if len(r.Notes) > 0 {
@@ -402,7 +403,7 @@ func revisionImpactLines(comps []CompositionResult) map[plan.ResourceRef]string 
 		switch ri := c.RevisionImpact; {
 		case ri == nil:
 		case ri.CreatesRevision:
-			parts = append(parts, fmt.Sprintf("Applying this creates a new CompositionRevision, which %s would adopt.", pluralize(ri.RepointedComposites, "composite", "composites")))
+			parts = append(parts, fmt.Sprintf("Applying this creates a new CompositionRevision, which %s would adopt.", plural.Format(ri.RepointedComposites, "composite", "composites")))
 		default:
 			parts = append(parts, "Applying this creates no new CompositionRevision.")
 		}
@@ -563,11 +564,4 @@ func compositeHeader(c CompositeResult, ref plan.ResourceRef) string {
 		h += " (pinned)"
 	}
 	return h
-}
-
-func pluralize(n int, singular, plural string) string {
-	if n == 1 {
-		return fmt.Sprintf("%d %s", n, singular)
-	}
-	return fmt.Sprintf("%d %s", n, plural)
 }

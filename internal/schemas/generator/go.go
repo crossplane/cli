@@ -102,6 +102,7 @@ const goImportsTemplate = `// Package {{.PackageName}} contains generated models
 package {{.PackageName}}
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -119,6 +120,7 @@ import (
 
 // Use the following to avoid unused import errors.
 var (
+	_ *bytes.Buffer   = nil
 	_ *time.Time      = nil
 	_ json.RawMessage = nil
 	_ = fmt.Errorf

@@ -114,7 +114,7 @@ func TestRun(t *testing.T) {
 				if !strings.Contains(out, "[✓] cmd.example.org/v1alpha1, Kind=Test, ok-instance") {
 					t.Errorf("missing success line in output:\n%s", out)
 				}
-				if !strings.Contains(out, "Total 1 resources: 0 missing schemas, 1 success cases, 0 failure cases") {
+				if !strings.Contains(out, "Total 1 resource: 0 missing schemas, 1 success case, 0 failure cases") {
 					t.Errorf("missing summary line in output:\n%s", out)
 				}
 			},
@@ -215,7 +215,7 @@ func TestRun(t *testing.T) {
 				if strings.Contains(out, "[✓]") {
 					t.Errorf("--skip-success-results should suppress [✓] lines; got:\n%s", out)
 				}
-				if !strings.Contains(out, "1 success cases") {
+				if !strings.Contains(out, "1 success case") {
 					t.Errorf("summary should still report success cases; got:\n%s", out)
 				}
 			},

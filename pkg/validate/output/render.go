@@ -26,6 +26,7 @@ import (
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 
+	"github.com/crossplane/cli/v2/internal/plural"
 	"github.com/crossplane/cli/v2/pkg/symbols"
 	pkgvalidate "github.com/crossplane/cli/v2/pkg/validate"
 )
@@ -150,8 +151,7 @@ func (textRenderer) Render(result *pkgvalidate.ValidationResult, w io.Writer, op
 			return errors.Wrap(err, "cannot write validation result")
 		}
 	}
-	_, err := fmt.Fprintf(w, "Total %d resources: %d missing schemas, %d success cases, %d failure cases\n",
-		result.Summary.Total, result.Summary.MissingSchemas, result.Summary.Valid, result.Summary.Invalid)
+	_, err := fmt.Fprintln(w, summaryLine(result.Summary))
 	return errors.Wrap(err, "cannot write validation result")
 }
 
@@ -163,6 +163,16 @@ func sourcePrefix(r pkgvalidate.ResourceValidationResult) string {
 	}
 
 	return r.Source + ": "
+}
+
+// summaryLine builds the trailing summary line, pluralizing each noun
+// according to its count.
+func summaryLine(s pkgvalidate.ValidationSummary) string {
+	return fmt.Sprintf("Total %s: %s, %s, %s",
+		plural.Format(s.Total, "resource", "resources"),
+		plural.Format(s.MissingSchemas, "missing schema", "missing schemas"),
+		plural.Format(s.Valid, "success case", "success cases"),
+		plural.Format(s.Invalid, "failure case", "failure cases"))
 }
 
 // textErrorLine returns the rendered text for a single

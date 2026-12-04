@@ -36,6 +36,62 @@ func equalDiffFor(kind, name string) *dt.ResourceDiff {
 	return d
 }
 
+// groupsHealth returns the run's health for groups, each a composite, which
+// show their diffs themselves, as simulate builds it. An identity-less group
+// is an empty composite.
+func groupsHealth(groups []dt.XRDiffGroup) *health.Run {
+	composites := make([]health.Composite, len(groups))
+
+	var shown []health.Item
+
+	for i, g := range groups {
+		if !hasIdentity(g) {
+			continue
+		}
+
+		composites[i] = health.Composite{Key: refKey(g.XR), Health: g.Health.XR}
+		for _, r := range g.Health.Composed {
+			composites[i].Composed = append(composites[i].Composed, health.Item{ID: refKey(r.ObjectReference), Health: r.Health})
+		}
+
+		for _, d := range g.Diffs {
+			shown = append(shown, health.Item{ID: diffKey(d), Health: health.Of(d.Current.Raw)})
+		}
+	}
+
+	run := health.Build(composites, shown)
+
+	return &run
+}
+
+// compHealth returns the run's health for comps: every impact of each
+// composition in order, each a composite, which shows its diffs itself.
+func compHealth(comps []dt.CompositionDiff) *health.Run {
+	var (
+		composites []health.Composite
+		shown      []health.Item
+	)
+
+	for _, comp := range comps {
+		for _, impact := range comp.ImpactAnalysis {
+			c := health.Composite{Key: refKey(impact.ObjectReference), Health: impact.Health.XR}
+			for _, r := range impact.Health.Composed {
+				c.Composed = append(c.Composed, health.Item{ID: refKey(r.ObjectReference), Health: r.Health})
+			}
+
+			composites = append(composites, c)
+
+			for _, d := range impact.Diffs {
+				shown = append(shown, health.Item{ID: diffKey(d), Health: health.Of(d.Current.Raw)})
+			}
+		}
+	}
+
+	run := health.Build(composites, shown)
+
+	return &run
+}
+
 func TestRenderDiffsHealth(t *testing.T) {
 	failing := &health.Health{State: health.Failing, Synced: &health.Condition{Status: "False", Reason: "ReconcileError", Message: "vpc does not exist"}}
 	notReady := &health.Health{State: health.NotReady, Ready: &health.Condition{Status: "False", Reason: "Creating"}}
@@ -368,6 +424,7 @@ Health: 1 of 1 XR unhealthy before apply; 2 resources failing (Synced=False).
 			opts.FullMessages = tc.args.full
 			opts.Stdout = &buf
 			opts.Stderr = &bytes.Buffer{}
+			opts.Health = groupsHealth(tc.args.groups)
 
 			if err := NewDiffRenderer(tu.TestLogger(t, false), opts).RenderDiffs(tc.args.groups, nil, nil); err != nil {
 				t.Fatalf("\n%s\nRenderDiffs(...): unexpected error: %v", tc.reason, err)
@@ -778,7 +835,6 @@ Health: 1 of 1 XR unhealthy before apply; 1 resource not ready.
 			opts.UseColors = false
 			opts.FullMessages = tc.args.full
 
-			r := NewDefaultCompDiffRenderer(tu.TestLogger(t, false), NewDiffRenderer(tu.TestLogger(t, false), opts), opts)
 			comp := dt.CompositionDiff{
 				Name:              "xbuckets.example.org",
 				AffectedResources: dt.AffectedResourcesSummary{Total: 2, Unchanged: 2},
@@ -796,6 +852,10 @@ Health: 1 of 1 XR unhealthy before apply; 1 resource not ready.
 					ImpactAnalysis:    tc.args.other,
 				})
 			}
+
+			inner := NewDiffRenderer(tu.TestLogger(t, false), opts)
+			opts.Health = compHealth(comps)
+			r := NewDefaultCompDiffRenderer(tu.TestLogger(t, false), inner, opts)
 
 			if err := r.RenderCompDiff(&dt.CompDiffOutput{Compositions: comps}); err != nil {
 				t.Fatalf("\n%s\nRenderCompDiff(...): unexpected error: %v", tc.reason, err)

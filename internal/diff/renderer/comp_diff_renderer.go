@@ -67,7 +67,18 @@ func NewDefaultCompDiffRenderer(logger logging.Logger, diffRenderer DiffRenderer
 // to r.opts.Stdout. Top-level errors are not printed; see CompDiffRenderer.
 func (r *DefaultCompDiffRenderer) RenderCompDiff(output *dt.CompDiffOutput) error {
 	stdout := r.opts.Stdout
-	run := compRun(r.opts, output.Compositions)
+	var composed []int
+	for _, comp := range output.Compositions {
+		for _, impact := range comp.ImpactAnalysis {
+			composed = append(composed, len(impact.Health.Composed))
+		}
+	}
+
+	allOwned, counts, err := runHealth(r.opts, composed)
+	if err != nil {
+		return err
+	}
+
 	base := 0
 
 	for i, comp := range output.Compositions {
@@ -77,7 +88,7 @@ func (r *DefaultCompDiffRenderer) RenderCompDiff(output *dt.CompDiffOutput) erro
 			}
 		}
 
-		owned := run.Owned[base : base+len(comp.ImpactAnalysis)]
+		owned := allOwned[base : base+len(comp.ImpactAnalysis)]
 		base += len(comp.ImpactAnalysis)
 
 		if err := r.renderComposition(&comp, owned); err != nil {
@@ -86,7 +97,7 @@ func (r *DefaultCompDiffRenderer) RenderCompDiff(output *dt.CompDiffOutput) erro
 	}
 
 	// What is not healthy before apply is summarized once for the run, as in plan output.
-	if line := health.SummaryLine(run.Counts); line != "" {
+	if line := health.SummaryLine(counts); line != "" {
 		if _, err := fmt.Fprintf(stdout, "\n%s\n", line); err != nil {
 			return errors.Wrap(err, "cannot write health summary")
 		}
@@ -484,37 +495,6 @@ func (r *DefaultCompDiffRenderer) renderUnhealthyBlocks(comp *dt.CompositionDiff
 	}
 
 	return write(r.opts.Stdout, sb.String())
-}
-
-// compRun returns the run's health for comps: opts' when set, else one built
-// from every impact of each composition in order, each a composite, which
-// shows its diffs itself.
-func compRun(opts DiffOptions, comps []dt.CompositionDiff) health.Run {
-	if opts.Health != nil {
-		return *opts.Health
-	}
-
-	var (
-		composites []health.Composite
-		shown      []health.Item
-	)
-
-	for _, comp := range comps {
-		for _, impact := range comp.ImpactAnalysis {
-			c := health.Composite{Key: refKey(impact.ObjectReference), Health: impact.Health.XR}
-			for _, r := range impact.Health.Composed {
-				c.Composed = append(c.Composed, health.Item{ID: refKey(r.ObjectReference), Health: r.Health})
-			}
-
-			composites = append(composites, c)
-
-			for _, d := range impact.Diffs {
-				shown = append(shown, health.Item{ID: diffKey(d), Health: health.Of(d.Current.Raw)})
-			}
-		}
-	}
-
-	return health.Build(composites, shown)
 }
 
 // impactTitle names an affected composite, e.g. "XNetwork/prod/net", as the

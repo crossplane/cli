@@ -74,34 +74,41 @@ func blockItem(r dt.ResourceHealth) health.Item {
 	return it
 }
 
-// groupsRun returns the run's health for groups: opts' when set, else one
-// built from groups, each a composite, which show their diffs themselves. An
-// identity-less group is an empty composite, so it counts nothing.
-func groupsRun(opts DiffOptions, groups []dt.XRDiffGroup) health.Run {
-	if opts.Health != nil {
-		return *opts.Health
+// runHealth returns, for a run of composites where composed[i] is the number
+// of composed resources composite i has in the report, which of them each
+// lists and the Health: line's counts, from opts.Health. When it is nil no
+// composite lists any and the counts are zero, so no Health: line prints. It
+// returns an error when opts.Health is not for that many composites, or lists
+// a composed resource a composite does not have.
+func runHealth(opts DiffOptions, composed []int) ([][]int, health.Counts, error) {
+	n := len(composed)
+	if opts.Health == nil {
+		return make([][]int, n), health.Counts{}, nil
 	}
 
-	composites := make([]health.Composite, len(groups))
+	if len(opts.Health.Owned) != n {
+		return nil, health.Counts{}, errors.Errorf("run's health has %d composites, but the report has %d", len(opts.Health.Owned), n)
+	}
 
-	var shown []health.Item
+	for i, owned := range opts.Health.Owned {
+		for _, j := range owned {
+			if j < 0 || j >= composed[i] {
+				return nil, health.Counts{}, errors.Errorf("run's health lists composed resource %d of composite %d, but the report has %d", j, i, composed[i])
+			}
+		}
+	}
 
+	return opts.Health.Owned, opts.Health.Counts, nil
+}
+
+// composedCounts returns the number of composed resources each of groups has.
+func composedCounts(groups []dt.XRDiffGroup) []int {
+	counts := make([]int, len(groups))
 	for i, g := range groups {
-		if !hasIdentity(g) {
-			continue
-		}
-
-		composites[i] = health.Composite{Key: refKey(g.XR), Health: g.Health.XR}
-		for _, r := range g.Health.Composed {
-			composites[i].Composed = append(composites[i].Composed, health.Item{ID: refKey(r.ObjectReference), Health: r.Health})
-		}
-
-		for _, d := range g.Diffs {
-			shown = append(shown, health.Item{ID: diffKey(d), Health: health.Of(d.Current.Raw)})
-		}
+		counts[i] = len(g.Health.Composed)
 	}
 
-	return health.Build(composites, shown)
+	return counts
 }
 
 // joinLines returns lines, each ended by a newline, or "" when there are

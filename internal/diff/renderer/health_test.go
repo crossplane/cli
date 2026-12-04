@@ -867,3 +867,78 @@ Health: 1 of 1 XR unhealthy before apply; 1 resource not ready.
 		})
 	}
 }
+
+func TestRenderHealthMismatch(t *testing.T) {
+	g := xrGroup("XNetwork", "net", map[string]*dt.ResourceDiff{})
+	impact := dt.XRImpact{APIVersion: "example.org/v1", Kind: "XNetwork", Name: "net", Status: dt.XRStatusUnchanged}
+
+	type args struct {
+		groups []dt.XRDiffGroup
+		comps  []dt.CompositionDiff
+		owned  [][]int
+	}
+	cases := map[string]struct {
+		reason string
+		args   args
+		want   string
+	}{
+		"XRDiffFlat": {
+			reason: "A run's health for another number of groups is an error, not a panic.",
+			args:   args{groups: []dt.XRDiffGroup{g}},
+			want:   "run's health has 2 composites, but the report has 1",
+		},
+		"XRDiffGrouped": {
+			reason: "A run's health for another number of groups is an error in the grouped layout too.",
+			args:   args{groups: []dt.XRDiffGroup{g, xrGroup("XNetwork", "qa", map[string]*dt.ResourceDiff{}), xrGroup("XNetwork", "dev", map[string]*dt.ResourceDiff{})}},
+			want:   "run's health has 2 composites, but the report has 3",
+		},
+		"CompDiff": {
+			reason: "A run's health for another number of impacts is an error, not a panic.",
+			args:   args{comps: []dt.CompositionDiff{{Name: "net", ImpactAnalysis: []dt.XRImpact{impact}}, {Name: "other", ImpactAnalysis: []dt.XRImpact{impact, impact}}}},
+			want:   "run's health has 2 composites, but the report has 3",
+		},
+		"XRDiffFlatIndexOutOfRange": {
+			reason: "A run's health listing a composed resource the group does not have is an error, not a panic.",
+			args:   args{groups: []dt.XRDiffGroup{g}, owned: [][]int{{0}}},
+			want:   "run's health lists composed resource 0 of composite 0, but the report has 0",
+		},
+		"XRDiffGroupedIndexOutOfRange": {
+			reason: "A negative composed resource index is an error in the grouped layout too.",
+			args:   args{groups: []dt.XRDiffGroup{g, xrGroup("XNetwork", "qa", map[string]*dt.ResourceDiff{})}, owned: [][]int{nil, {-1}}},
+			want:   "run's health lists composed resource -1 of composite 1, but the report has 0",
+		},
+		"CompDiffIndexOutOfRange": {
+			reason: "A run's health listing a composed resource the impact does not have is an error, not a panic.",
+			args:   args{comps: []dt.CompositionDiff{{Name: "net", ImpactAnalysis: []dt.XRImpact{impact}}, {Name: "other", ImpactAnalysis: []dt.XRImpact{impact}}}, owned: [][]int{nil, {1}}},
+			want:   "run's health lists composed resource 1 of composite 1, but the report has 0",
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			opts := DefaultDiffOptions()
+			opts.UseColors = false
+			opts.Stdout, opts.Stderr = &bytes.Buffer{}, &bytes.Buffer{}
+			opts.Health = &health.Run{Owned: make([][]int, 2)}
+			if tc.args.owned != nil {
+				opts.Health.Owned = tc.args.owned
+			}
+
+			var err error
+			if tc.args.comps != nil {
+				err = NewDefaultCompDiffRenderer(tu.TestLogger(t, false), NewDiffRenderer(tu.TestLogger(t, false), opts), opts).RenderCompDiff(&dt.CompDiffOutput{Compositions: tc.args.comps})
+			} else {
+				err = NewDiffRenderer(tu.TestLogger(t, false), opts).RenderDiffs(tc.args.groups, nil, nil)
+			}
+
+			got := ""
+			if err != nil {
+				got = err.Error()
+			}
+
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("\n%s\nRender...(...): -want, +got:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}

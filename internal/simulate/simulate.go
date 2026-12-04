@@ -41,6 +41,7 @@ import (
 	pkgv1 "github.com/crossplane/crossplane/apis/v2/pkg/v1"
 
 	k8client "github.com/crossplane/cli/v2/internal/diff/client/kubernetes"
+	"github.com/crossplane/cli/v2/internal/health"
 	"github.com/crossplane/cli/v2/internal/plan"
 	clixpkg "github.com/crossplane/cli/v2/internal/xpkg"
 )
@@ -104,8 +105,9 @@ func NewPlanner(kubeClient client.Client, rmapper meta.RESTMapper, crds CRDs, de
 // Plan plans a single resource the user supplied: fetch its live
 // counterpart, then plan it as PlanWithLive does, except that the approximate
 // fallback removes fields as the applier plan.ResolveApplier resolves from
-// live and the WithApplierFlags flags. Failures become per-resource errors so
-// one resource never fails the whole run.
+// live and the WithApplierFlags flags. The plan carries the live
+// counterpart's health. Failures become per-resource errors so one resource
+// never fails the whole run.
 func (p *Planner) Plan(ctx context.Context, desired *unstructured.Unstructured) *plan.ResourcePlan {
 	if desired.GetName() == "" {
 		rp := plan.NewResourcePlan(desired)
@@ -125,7 +127,13 @@ func (p *Planner) Plan(ctx context.Context, desired *unstructured.Unstructured) 
 	if a.Mode == plan.ApplyUndetermined && a.HasCandidates() && p.warn != nil {
 		onFallback = func() { p.warnUndetermined(desired, a) }
 	}
-	return p.planWithLive(ctx, desired, live, a, onFallback)
+	rp := p.planWithLive(ctx, desired, live, a, onFallback)
+	// Health before apply, read from the live resource; nil for a create.
+	rp.Health = health.Of(live)
+	if live != nil {
+		rp.LiveNamespace = live.GetNamespace()
+	}
+	return rp
 }
 
 // warnUndetermined warns that the fallback's removals, guessed from every

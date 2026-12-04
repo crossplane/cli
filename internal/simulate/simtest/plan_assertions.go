@@ -116,7 +116,7 @@ func assertHealthSummary(t *testing.T, jsonOutput string, want expectedHealth) {
 
 	var out struct {
 		Summary struct {
-			Health simulate.HealthSummary `json:"health"`
+			Health *plan.HealthSummary `json:"health"`
 		} `json:"summary"`
 	}
 	if err := json.Unmarshal([]byte(jsonOutput), &out); err != nil {
@@ -124,6 +124,10 @@ func assertHealthSummary(t *testing.T, jsonOutput string, want expectedHealth) {
 	}
 
 	got := out.Summary.Health
+	if got == nil {
+		t.Errorf("summary.health: expected %+v, got none", want)
+		return
+	}
 	if g := (expectedHealth{composites: got.Composites, failing: got.Failing, notReady: got.NotReady, paused: got.Paused}); g != want {
 		t.Errorf("summary.health: expected %+v, got %+v", want, g)
 	}

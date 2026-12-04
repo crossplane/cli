@@ -323,7 +323,7 @@ func TestFromCompReport(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			got := FromCompReport(tc.in, nil, nil)
-			if diff := cmp.Diff(tc.want, got, cmpopts.IgnoreFields(plan.ResourcePlan{}, "Before", "After"), cmpopts.EquateEmpty()); diff != "" {
+			if diff := cmp.Diff(tc.want, got, cmpopts.IgnoreFields(plan.ResourcePlan{}, "Before", "After"), cmpopts.EquateEmpty(), cmpopts.IgnoreUnexported(Result{})); diff != "" {
 				t.Errorf("%s\nFromCompReport(...): -want, +got:\n%s", tc.reason, diff)
 			}
 		})
@@ -877,8 +877,7 @@ func TestHealth(t *testing.T) {
 				var buf bytes.Buffer
 				opts := renderer.DefaultDiffOptions()
 				opts.Stdout, opts.Stderr = &buf, &bytes.Buffer{}
-				run := xrRun(tc.args.xr, got)
-				opts.Health = &run
+				opts.Health = got.run
 				r := AnnotateXRReport(tc.args.xr, nil)
 				if err := renderer.NewDiffRenderer(tu.TestLogger(t, false), opts).RenderDiffs(r.Groups, r.Errors, r.Warnings); err != nil {
 					t.Fatalf("%s\nRenderDiffs(...): unexpected error: %v", tc.reason, err)

@@ -286,48 +286,14 @@ func (a *assembler) unhealthy(run health.Run) {
 // run builds the run's health from every composite, what it composed, and
 // the plans.
 func (a *assembler) run() health.Run {
-	return buildRun(a.composites, a.composed, a.plans)
-}
-
-// buildRun builds a run's health from its composites, what each composed, by
-// index, and its plans.
-func buildRun(composites []CompositeResult, composed [][]dt.ResourceHealth, plans []*plan.ResourcePlan) health.Run {
-	cs := make([]health.Composite, len(composites))
-	for i, c := range composites {
+	cs := make([]health.Composite, len(a.composites))
+	for i, c := range a.composites {
 		cs[i] = health.Composite{Key: healthKey(c.Ref), Health: c.Health}
-		for _, r := range composed[i] {
+		for _, r := range a.composed[i] {
 			cs[i].Composed = append(cs[i].Composed, health.Item{ID: health.Key(r.APIVersion, r.Kind, r.Namespace, r.Name), Health: r.Health})
 		}
 	}
-	return health.Build(cs, planItems(plans))
-}
-
-// xrRun returns the Run FromXRReport built res's health from, given the
-// report r it came from: one composite per group of r, in order, as the xr
-// diff renderer indexes them.
-func xrRun(r *dt.XRReport, res Result) health.Run {
-	var composed [][]dt.ResourceHealth
-	if r != nil {
-		for _, g := range r.Groups {
-			composed = append(composed, g.Health.Composed)
-		}
-	}
-	return buildRun(res.Composites, composed, res.Plans)
-}
-
-// compRun returns the Run FromCompReport built res's health from, given the
-// report o it came from: one composite per impact of each composition of o,
-// in order, as the composition diff renderer indexes them.
-func compRun(o *dt.CompDiffOutput, res Result) health.Run {
-	var composed [][]dt.ResourceHealth
-	if o != nil {
-		for _, comp := range o.Compositions {
-			for _, impact := range comp.ImpactAnalysis {
-				composed = append(composed, impact.Health.Composed)
-			}
-		}
-	}
-	return buildRun(res.Composites, composed, res.Plans)
+	return health.Build(cs, planItems(a.plans))
 }
 
 // addDiffs adds a plan per diff, in the structured renderer's canonical order.
@@ -461,6 +427,7 @@ func (a *assembler) result(warnings []dt.OutputWarning) Result {
 	run := a.run()
 	a.unhealthy(run)
 	res := NewResult(a.plans, a.composites, a.errors)
+	res.run = &run
 	if a.provider == nil {
 		res.Notes = []string{noteProviderPlanNotRun}
 	}

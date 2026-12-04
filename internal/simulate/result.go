@@ -181,6 +181,10 @@ type Result struct {
 	// Notes are statements about how the result was produced, e.g. that the
 	// provider plans did not run.
 	Notes []string `json:"notes,omitempty"`
+
+	// run is the run's health the assembler resolved Unhealthy from; nil
+	// for a Result it didn't build.
+	run *health.Run
 }
 
 // NewResult assembles the Result for the given plans and
@@ -211,12 +215,16 @@ func (r Result) Health() plan.HealthSummary {
 	return plan.HealthSummary{Composites: c.UnhealthyComposites, Failing: c.Failing, NotReady: c.NotReady, Paused: c.Paused}
 }
 
-// healthRun builds the run's health from Composites and Plans. Each
+// healthRun returns the run's health: the Run the assembler stored, else
+// one built from Composites and Plans. Each
 // Unhealthy list is already resolved, which Build leaves as it is, so this
 // matches the Run the assembler built them from. A composite with no health of its own here (one not
 // simulated) isn't added as a composite, so it counts as a resource where its
 // parent lists it, if anywhere.
 func (r Result) healthRun() health.Run {
+	if r.run != nil {
+		return *r.run
+	}
 	composites := make([]health.Composite, len(r.Composites))
 	for i, c := range r.Composites {
 		composites[i] = health.Composite{Key: healthKey(c.Ref), Health: c.Health}

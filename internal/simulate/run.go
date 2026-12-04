@@ -519,8 +519,7 @@ func (c *Runner) renderXRReport(k *kong.Context, logger logging.Logger, r *dt.XR
 	res := FromXRReport(r, plans, c.keep)
 	return c.renderReport(k, logger, runErr, res, r.HasChanges(), dt.XRDryRunWarnings(r.Groups), func(opts renderer.DiffOptions) error {
 		// The Health: line counts the plans, as summary.health does.
-		run := xrRun(r, res)
-		opts.Health = &run
+		opts.Health = res.run
 		// Annotated even without plans, so a Secret's values are redacted.
 		r = AnnotateXRReport(r, plans)
 		return renderer.NewDiffRenderer(logger, opts).RenderDiffs(r.Groups, r.Errors, r.Warnings)
@@ -535,8 +534,7 @@ func (c *Runner) renderCompReport(k *kong.Context, logger logging.Logger, o *dt.
 	return c.renderReport(k, logger, runErr, res, o.HasChanges(), dt.CompDryRunWarnings(o), func(opts renderer.DiffOptions) error {
 		opts.MinimizeComposition = c.sel.MinimizeComposition
 		// The Health: line counts the plans, as summary.health does.
-		run := compRun(o, res)
-		opts.Health = &run
+		opts.Health = res.run
 		// Annotated even without plans, so a Secret's values are redacted.
 		o = AnnotateCompReport(o, plans)
 		return renderer.NewDefaultCompDiffRenderer(logger, renderer.NewDiffRenderer(logger, opts), opts).RenderCompDiff(o)

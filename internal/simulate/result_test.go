@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	corev1 "k8s.io/api/core/v1"
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
@@ -208,7 +209,7 @@ func TestRenderJSONProjectFields(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
 		t.Fatalf("Render(json): output is not valid JSON: %v", err)
 	}
-	if diff := cmp.Diff(in, got); diff != "" {
+	if diff := cmp.Diff(in, got, cmpopts.IgnoreUnexported(Result{})); diff != "" {
 		t.Errorf("Render(json): -want, +got:\n%s", diff)
 	}
 
@@ -414,8 +415,18 @@ func TestRenderJSONHealth(t *testing.T) {
 			if err := json.Unmarshal(buf.Bytes(), &back); err != nil {
 				t.Fatalf("%s\nRender(json): cannot decode: %v", tc.reason, err)
 			}
-			if diff := cmp.Diff(tc.args.in, back); diff != "" {
+			if diff := cmp.Diff(tc.args.in, back, cmpopts.IgnoreUnexported(Result{})); diff != "" {
 				t.Errorf("%s\nRender(json) round trip: -want, +got:\n%s", tc.reason, diff)
+			}
+			// The decoded result has no stored run, so it rebuilds the same health.
+			if diff := cmp.Diff(tc.args.in.Health(), back.Health()); diff != "" {
+				t.Errorf("%s\nRender(json) round trip Health(): -want, +got:\n%s", tc.reason, diff)
+			}
+			if diff := cmp.Diff(tc.args.in.HealthLine(), back.HealthLine()); diff != "" {
+				t.Errorf("%s\nRender(json) round trip HealthLine(): -want, +got:\n%s", tc.reason, diff)
+			}
+			if diff := cmp.Diff(tc.args.in.Failing(), back.Failing()); diff != "" {
+				t.Errorf("%s\nRender(json) round trip Failing(): -want, +got:\n%s", tc.reason, diff)
 			}
 		})
 	}

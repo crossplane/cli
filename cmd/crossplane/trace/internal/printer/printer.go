@@ -72,6 +72,10 @@ func New(typeStr string) (Printer, error) {
 	}
 
 	switch Type(typeStr) {
+	case TypeCustomColumns:
+		// Unreachable, the custom-columns prefix is handled above; here only
+		// to make the switch exhaustive.
+		return nil, errors.Errorf(errFmtCustomColumnsNoSpec, typeStr)
 	case TypeDefault:
 		p = &DefaultPrinter{}
 	case TypeWide:

@@ -677,12 +677,10 @@ func TestHealth(t *testing.T) {
 		plans      map[string]*health.Health // plan name -> health
 		composites []CompositeResult
 		summary    plan.HealthSummary
-		// diffLine, when checkDiff is set, is the Health: line -o diff prints
-		// for the run.
-		diffLine  string
-		checkDiff bool
 		// run, when set, is the health Run the assembler stores on the result.
 		run *health.Run
+		// diffLine, when set, is the Health: line -o diff prints for the run.
+		diffLine *string
 	}
 	type args struct {
 		xr   *dt.XRReport
@@ -864,7 +862,7 @@ func TestHealth(t *testing.T) {
 			want: want{
 				plans:      map[string]*health.Health{},
 				composites: []CompositeResult{{Ref: xrPlan, Status: CompositeUnchanged}},
-				checkDiff:  true,
+				diffLine:   new(""),
 			},
 		},
 		"CompSharedAndFiltered": {
@@ -885,8 +883,7 @@ func TestHealth(t *testing.T) {
 					Counts:  health.Counts{Composites: 3, UnhealthyComposites: 2, Failing: 1, NotReady: 1, Paused: 1},
 					Failing: true,
 				},
-				diffLine:  "Health: 2 of 3 XRs unhealthy before apply; 1 resource failing (Synced=False), 1 not ready, 1 paused.",
-				checkDiff: true,
+				diffLine: new("Health: 2 of 3 XRs unhealthy before apply; 1 resource failing (Synced=False), 1 not ready, 1 paused."),
 			},
 		},
 		"XRDiffGrouped": {
@@ -908,8 +905,7 @@ func TestHealth(t *testing.T) {
 					Counts:  health.Counts{Composites: 1, UnhealthyComposites: 1, Failing: 1, NotReady: 3},
 					Failing: true,
 				},
-				diffLine:  "Health: 1 of 1 XR unhealthy before apply; 1 resource failing (Synced=False), 3 not ready.",
-				checkDiff: true,
+				diffLine: new("Health: 1 of 1 XR unhealthy before apply; 1 resource failing (Synced=False), 3 not ready."),
 			},
 		},
 	}
@@ -943,7 +939,7 @@ func TestHealth(t *testing.T) {
 					t.Errorf("%s\nFrom...Report(...) run: -want, +got:\n%s", tc.reason, diff)
 				}
 			}
-			if tc.want.checkDiff {
+			if tc.want.diffLine != nil {
 				var buf bytes.Buffer
 				opts := renderer.DefaultDiffOptions()
 				opts.Stdout, opts.Stderr = &buf, &bytes.Buffer{}
@@ -964,7 +960,7 @@ func TestHealth(t *testing.T) {
 						line = strings.TrimSpace(l)
 					}
 				}
-				if diff := cmp.Diff(tc.want.diffLine, line); diff != "" {
+				if diff := cmp.Diff(*tc.want.diffLine, line); diff != "" {
 					t.Errorf("%s\n-o diff Health: line: -want, +got:\n%s", tc.reason, diff)
 				}
 			}

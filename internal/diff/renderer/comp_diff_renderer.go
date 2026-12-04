@@ -371,19 +371,20 @@ func (r *DefaultCompDiffRenderer) renderMinimizedCompositionChanges(comp *dt.Com
 // them: the user asked about those composites by name. Default discovery reports them only through
 // the AffectedResources filter counters.
 func listedImpacts(comp *dt.CompositionDiff) []dt.XRImpact {
-	if comp.Scoped {
-		return comp.ImpactAnalysis
-	}
-
-	listed := make([]dt.XRImpact, 0, len(comp.ImpactAnalysis))
+	out := make([]dt.XRImpact, 0, len(comp.ImpactAnalysis))
 
 	for _, impact := range comp.ImpactAnalysis {
-		if impact.Status != dt.XRStatusFiltered {
-			listed = append(listed, impact)
+		if listed(comp, impact) {
+			out = append(out, impact)
 		}
 	}
 
-	return listed
+	return out
+}
+
+// listed reports whether the output lists impact one by one; see listedImpacts.
+func listed(comp *dt.CompositionDiff, impact dt.XRImpact) bool {
+	return comp.Scoped || impact.Status != dt.XRStatusFiltered
 }
 
 // renderAffectedResourcesList renders the affected XRs list with status indicators.
@@ -474,8 +475,8 @@ func (r *DefaultCompDiffRenderer) renderUnhealthyBlocks(comp *dt.CompositionDiff
 	var sb strings.Builder
 
 	for i, impact := range comp.ImpactAnalysis {
-		if !comp.Scoped && impact.Status == dt.XRStatusFiltered {
-			continue // not listed; see listedImpacts
+		if !listed(comp, impact) {
+			continue
 		}
 
 		block := ownedBlock(impact.Health, owned[i], impact.Diffs, r.opts.FullMessages)

@@ -252,15 +252,10 @@ func (a *assembler) addComposite(c CompositeResult, h dt.CompositeHealth) {
 	a.composed = append(a.composed, h.Composed)
 }
 
-// unhealthy sets each composite's Unhealthy: what it composed that is not
-// healthy and has no plan in the run, matched across API versions. A
-// resource with a plan shows its health there.
-//
-// A nested composite with an entry and health of its own, as a composition
-// run gives one of a diffed composition's type, shows its health on that
-// entry and lists what it composes itself; its parent lists neither. So a
-// resource is listed under the most deeply nested composite entry that
-// composes it, once.
+// unhealthy sets each composite's Unhealthy from run.Owned, which already
+// lists each unhealthy resource under the most deeply nested composite entry
+// that composes it, once. It drops each resource with a plan in the run,
+// matched across API versions: that resource shows its health on its plan.
 func (a *assembler) unhealthy(run health.Run) {
 	planned := map[string]bool{}
 	for _, p := range a.plans {

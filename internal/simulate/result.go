@@ -215,12 +215,12 @@ func (r Result) Health() plan.HealthSummary {
 	return plan.HealthSummary{Composites: c.UnhealthyComposites, Failing: c.Failing, NotReady: c.NotReady, Paused: c.Paused}
 }
 
-// healthRun returns the run's health: the Run the assembler stored, else
-// one built from Composites and Plans. Each
-// Unhealthy list is already resolved, which Build leaves as it is, so this
-// matches the Run the assembler built them from. A composite with no health of its own here (one not
-// simulated) isn't added as a composite, so it counts as a resource where its
-// parent lists it, if anywhere.
+// healthRun returns the run's health: the Run the assembler stored, else one
+// built from Composites and Plans. Each Unhealthy list is already resolved,
+// which Build leaves as it is, so this matches the Run the assembler built
+// them from. A composite with no health of its own here (one not simulated)
+// isn't added as a composite, so it counts as a resource where its parent
+// lists it, if anywhere.
 func (r Result) healthRun() health.Run {
 	if r.run != nil {
 		return *r.run

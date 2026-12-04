@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource/unstructured/composite"
 
 	"github.com/crossplane/cli/v2/pkg/resource"
@@ -42,8 +43,8 @@ const maxAncestorDepth = 16
 // claim a legacy XR is bound to (through its claim reference). Each ancestor
 // holds the next resource as its only child, so the result shows the path up
 // without the ancestors' other children. A resource with no ancestors is
-// returned as is; an ancestor that cannot be fetched still tops the chain,
-// carrying the error.
+// returned as is; an ancestor that cannot be fetched, or whose UID no longer
+// matches the owner reference, still tops the chain, carrying the error.
 func WithAncestors(ctx context.Context, c client.Client, rm meta.RESTMapper, r *resource.Resource) *resource.Resource {
 	cur := r
 	for range maxAncestorDepth {
@@ -52,7 +53,7 @@ func WithAncestors(ctx context.Context, c client.Client, rm meta.RESTMapper, r *
 			break
 		}
 
-		parent := resource.GetResource(ctx, c, ref)
+		parent := getParent(ctx, c, ref)
 		parent.Children = []*resource.Resource{cur}
 		cur = parent
 
@@ -62,6 +63,30 @@ func WithAncestors(ctx context.Context, c client.Client, rm meta.RESTMapper, r *
 	}
 
 	return cur
+}
+
+// getParent fetches the parent the reference points at. An owner reference
+// identifies its owner by UID, so when the reference carries one, a fetched
+// object with another UID is a replacement reusing the owner's name, e.g.
+// after the owner was deleted and recreated, not the owner itself. Rather
+// than show the replacement as the ancestor, it is reported like an owner
+// that cannot be fetched: a bare node carrying the error. A claim reference
+// carries no UID, so claims are fetched by name alone.
+func getParent(ctx context.Context, c client.Client, ref *v1.ObjectReference) *resource.Resource {
+	parent := resource.GetResource(ctx, c, ref)
+	if parent.Error != nil || ref.UID == "" || parent.Unstructured.GetUID() == ref.UID {
+		return parent
+	}
+
+	gone := unstructured.Unstructured{}
+	gone.SetGroupVersionKind(ref.GroupVersionKind())
+	gone.SetName(ref.Name)
+	gone.SetNamespace(ref.Namespace)
+
+	return &resource.Resource{
+		Unstructured: gone,
+		Error:        errors.Errorf("owner UID mismatch: %s %q has UID %q, the owner reference expects %q", ref.Kind, ref.Name, parent.Unstructured.GetUID(), ref.UID),
+	}
 }
 
 // parentRef returns the reference to the resource's parent: its controller
@@ -81,7 +106,7 @@ func parentRef(u *unstructured.Unstructured, rm meta.RESTMapper) *v1.ObjectRefer
 			return nil
 		}
 
-		ref := &v1.ObjectReference{APIVersion: owner.APIVersion, Kind: owner.Kind, Name: owner.Name}
+		ref := &v1.ObjectReference{APIVersion: owner.APIVersion, Kind: owner.Kind, Name: owner.Name, UID: owner.UID}
 		if mapping.Scope.Name() == meta.RESTScopeNameNamespace {
 			ref.Namespace = u.GetNamespace()
 		}

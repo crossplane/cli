@@ -17,7 +17,6 @@ limitations under the License.
 package xrm
 
 import (
-	"context"
 	"fmt"
 	"testing"
 
@@ -27,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -46,14 +46,23 @@ func buildObject(apiVersion, kind, namespace, name string) *unstructured.Unstruc
 }
 
 // controlledBy sets the given owner as the object's controller owner
-// reference, the way Crossplane links a composed resource to its XR.
-func controlledBy(u *unstructured.Unstructured, apiVersion, kind, name string) *unstructured.Unstructured {
+// reference, the way Crossplane links a composed resource to its XR. The uid
+// may be empty for cases where the owner's identity doesn't matter.
+func controlledBy(u *unstructured.Unstructured, apiVersion, kind, name string, uid types.UID) *unstructured.Unstructured {
 	u.SetOwnerReferences([]metav1.OwnerReference{{
 		APIVersion: apiVersion,
 		Kind:       kind,
 		Name:       name,
+		UID:        uid,
 		Controller: new(true),
 	}})
+
+	return u
+}
+
+// withUID sets the object's UID, which the fake client preserves.
+func withUID(u *unstructured.Unstructured, uid types.UID) *unstructured.Unstructured {
+	u.SetUID(uid)
 
 	return u
 }
@@ -136,16 +145,16 @@ func TestWithAncestors(t *testing.T) {
 			want: []string{"XNop/standalone"},
 		},
 		"OwnerChainAndClaim": {
-			reason: "A composed resource should climb to its XR through the controller owner reference and on to the claim through the XR's claim reference.",
+			reason: "A composed resource should climb to its XR through the controller owner reference, matching the owner's UID, and on to the claim through the XR's claim reference.",
 			args: args{
 				objects: []client.Object{
-					boundTo(buildObject("trace.example.org/v1alpha1", "XNop", "", "my-xr"),
-						"trace.example.org/v1alpha1", "NopClaim", "my-ns", "my-claim"),
+					withUID(boundTo(buildObject("trace.example.org/v1alpha1", "XNop", "", "my-xr"),
+						"trace.example.org/v1alpha1", "NopClaim", "my-ns", "my-claim"), "uid-my-xr"),
 					buildObject("trace.example.org/v1alpha1", "NopClaim", "my-ns", "my-claim"),
 				},
 				root: &resource.Resource{Unstructured: *controlledBy(
 					buildObject("nop.example.org/v1alpha1", "NopResource", "", "my-mr"),
-					"trace.example.org/v1alpha1", "XNop", "my-xr")},
+					"trace.example.org/v1alpha1", "XNop", "my-xr", "uid-my-xr")},
 			},
 			want: []string{"NopClaim/my-claim (my-ns)", "XNop/my-xr", "NopResource/my-mr"},
 		},
@@ -157,7 +166,7 @@ func TestWithAncestors(t *testing.T) {
 				},
 				root: &resource.Resource{Unstructured: *controlledBy(
 					buildObject("modern.example.org/v1", "Composed", "my-ns", "my-composed"),
-					"modern.example.org/v1", "XModern", "my-xr")},
+					"modern.example.org/v1", "XModern", "my-xr", "")},
 			},
 			want: []string{"XModern/my-xr (my-ns)", "Composed/my-composed (my-ns)"},
 		},
@@ -166,16 +175,28 @@ func TestWithAncestors(t *testing.T) {
 			args: args{
 				root: &resource.Resource{Unstructured: *controlledBy(
 					buildObject("modern.example.org/v1", "Composed", "my-ns", "my-composed"),
-					"modern.example.org/v1", "XModern", "gone")},
+					"modern.example.org/v1", "XModern", "gone", "")},
 			},
 			want: []string{"XModern/gone (my-ns) error", "Composed/my-composed (my-ns)"},
+		},
+		"ReplacedOwner": {
+			reason: "An object reusing a deleted owner's name is not the owner, which the owner reference identifies by UID, so it should top the chain as an unavailable ancestor, not impersonate it.",
+			args: args{
+				objects: []client.Object{
+					withUID(buildObject("modern.example.org/v1", "XModern", "my-ns", "my-xr"), "uid-new"),
+				},
+				root: &resource.Resource{Unstructured: *controlledBy(
+					buildObject("modern.example.org/v1", "Composed", "my-ns", "my-composed"),
+					"modern.example.org/v1", "XModern", "my-xr", "uid-old")},
+			},
+			want: []string{"XModern/my-xr (my-ns) error", "Composed/my-composed (my-ns)"},
 		},
 		"UnknownOwnerKind": {
 			reason: "An owner whose kind the mapper does not know cannot be fetched, so the climb should end at the resource itself.",
 			args: args{
 				root: &resource.Resource{Unstructured: *controlledBy(
 					buildObject("nop.example.org/v1alpha1", "NopResource", "", "my-mr"),
-					"unknown.example.org/v1", "Mystery", "who-knows")},
+					"unknown.example.org/v1", "Mystery", "who-knows", "")},
 			},
 			want: []string{"NopResource/my-mr"},
 		},
@@ -185,7 +206,7 @@ func TestWithAncestors(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := fake.NewClientBuilder().WithScheme(s).WithObjects(tc.args.objects...).Build()
 
-			got := WithAncestors(context.Background(), c, rm, tc.args.root)
+			got := WithAncestors(t.Context(), c, rm, tc.args.root)
 
 			if diff := cmp.Diff(tc.want, chain(got)); diff != "" {
 				t.Errorf("\n%s\nWithAncestors(...): -want, +got:\n%s", tc.reason, diff)
@@ -207,12 +228,12 @@ func TestWithAncestorsCycle(t *testing.T) {
 	rm.Add(gvk, meta.RESTScopeNamespace)
 
 	// Two XRs owning each other.
-	a := controlledBy(buildObject("modern.example.org/v1", "XModern", "my-ns", "a"), "modern.example.org/v1", "XModern", "b")
-	b := controlledBy(buildObject("modern.example.org/v1", "XModern", "my-ns", "b"), "modern.example.org/v1", "XModern", "a")
+	a := controlledBy(buildObject("modern.example.org/v1", "XModern", "my-ns", "a"), "modern.example.org/v1", "XModern", "b", "")
+	b := controlledBy(buildObject("modern.example.org/v1", "XModern", "my-ns", "b"), "modern.example.org/v1", "XModern", "a", "")
 
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(a, b).Build()
 
-	got := WithAncestors(context.Background(), c, rm, &resource.Resource{Unstructured: *a})
+	got := WithAncestors(t.Context(), c, rm, &resource.Resource{Unstructured: *a})
 
 	if depth := len(chain(got)); depth != maxAncestorDepth+1 {
 		t.Errorf("WithAncestors(...): cycle should stop at maxAncestorDepth ancestors, got a chain of %d", depth)

@@ -397,8 +397,9 @@ func (c *CompositionFlags) scope() (string, []k8stypes.NamespacedName, error) {
 // processorOptions returns the diff processor options for this run. Both the
 // XR and composition processors get the same options, so they share one advisory collector. fns are the project's
 // functions, of which embedded are the locally built ones, and ics rewrite
-// the other functions' images.
-func (c *Runner) processorOptions(advisories *dp.AdvisoryCollector, logger logging.Logger, creds []corev1.Secret, fns []pkgv1.Function, embedded map[string]name.Digest, ics []pkgv1beta1.ImageConfig) []dp.ProcessorOption {
+// the other functions' images. m, when set, runs functions whose images only
+// a dev control plane's local registry has from its storage.
+func (c *Runner) processorOptions(advisories *dp.AdvisoryCollector, logger logging.Logger, creds []corev1.Secret, fns []pkgv1.Function, embedded map[string]name.Digest, ics []pkgv1beta1.ImageConfig, m dp.PackageMaterializer) []dp.ProcessorOption {
 	c.SetDefaultCrossplaneDockerNetwork(fns)
 
 	opts := []dp.ProcessorOption{
@@ -414,8 +415,8 @@ func (c *Runner) processorOptions(advisories *dp.AdvisoryCollector, logger loggi
 		dp.WithMaxRenderIterations(c.MaxIterations),
 	}
 
-	if len(fns) > 0 || len(ics) > 0 {
-		opts = append(opts, dp.WithFunctionProviderFactory(functionProviderFactory(fns, embedded, ics)))
+	if len(fns) > 0 || len(ics) > 0 || m != nil {
+		opts = append(opts, dp.WithFunctionProviderFactory(functionProviderFactory(fns, embedded, ics, m)))
 	}
 
 	if len(creds) > 0 {
@@ -444,7 +445,10 @@ func (c *Runner) processorOptions(advisories *dp.AdvisoryCollector, logger loggi
 // functions in place of the cluster's of the same name, with every image
 // except the embedded functions' rewritten by ics. Embedded functions run
 // from the images loaded into the Docker daemon, so they keep their package.
-func functionProviderFactory(fns []pkgv1.Function, embedded map[string]name.Digest, ics []pkgv1beta1.ImageConfig) func(xpclient.FunctionClient, logging.Logger) dp.FunctionProvider {
+// m, when set, replaces the package of the cluster's functions whose images
+// only a dev control plane's local registry has, before ics apply to the
+// original packages of the rest.
+func functionProviderFactory(fns []pkgv1.Function, embedded map[string]name.Digest, ics []pkgv1beta1.ImageConfig, m dp.PackageMaterializer) func(xpclient.FunctionClient, logging.Logger) dp.FunctionProvider {
 	var deps, own []pkgv1.Function
 	for _, fn := range fns {
 		if _, ok := embedded[fn.GetName()]; ok {
@@ -456,6 +460,9 @@ func functionProviderFactory(fns []pkgv1.Function, embedded map[string]name.Dige
 
 	return func(fnClient xpclient.FunctionClient, logger logging.Logger) dp.FunctionProvider {
 		p := dp.NewCachedFunctionProvider(fnClient, logger)
+		if m != nil {
+			p = dp.NewMaterializingFunctionProvider(p, m, logger)
+		}
 		if len(deps) > 0 {
 			p = dp.NewProjectFunctionProvider(p, deps, logger)
 		}
@@ -683,13 +690,21 @@ func (c *Runner) Run(sigCtx context.Context, k *kong.Context, logger logging.Log
 		return err
 	}
 
+	// Functions whose images only the cluster's local registry has, e.g. the
+	// embedded functions a `crossplane project run` control plane runs, run
+	// from its storage. A project run builds its own functions instead.
+	var materializer dp.PackageMaterializer
+	if !project && c.LocalRegistry != LocalRegistryOff {
+		materializer = localRegistryMaterializer(sigCtx, clients.K8sClients.Resource, logger)
+	}
+
 	// Both processors share one advisory collector; summarize the advisory
 	// families it withheld from streaming once the run is done.
 	advisories := dp.NewAdvisoryCollector(k.Stderr)
 	defer advisories.Summarize()
 
 	progress := dp.NewProgress()
-	opts := append(c.processorOptions(advisories, logger, creds, fns, digests, pkgs.ICs), dp.WithChangedFunctions(changed...), dp.WithXRTimeout(c.Timeout), dp.WithProgress(progress))
+	opts := append(c.processorOptions(advisories, logger, creds, fns, digests, pkgs.ICs, materializer), dp.WithChangedFunctions(changed...), dp.WithXRTimeout(c.Timeout), dp.WithProgress(progress))
 
 	// xrPlanner and servers are for rendering the plans; they stay nil with
 	// --skip-plan, and servers also when hooks.Router supplies the router.
@@ -774,6 +789,9 @@ func warnIgnoredFlags(stderr io.Writer, set map[string]bool, output string, skip
 func WarnIgnoredFullMessages(stderr io.Writer, set map[string]bool, output string) {
 	if set["full-messages"] && (output == plan.FormatJSON || output == plan.FormatYAML) {
 		_, _ = fmt.Fprintf(stderr, "Warning: ignoring --full-messages; -o %s always prints messages in full.\n", output)
+	}
+	if project && set["local-registry"] {
+		_, _ = fmt.Fprintln(stderr, "Warning: ignoring --local-registry; a project build loads its own functions.")
 	}
 }
 

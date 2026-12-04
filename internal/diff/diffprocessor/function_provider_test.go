@@ -26,6 +26,8 @@ import (
 
 	gcmp "github.com/google/go-cmp/cmp"
 
+	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
+
 	apiextensionsv1 "github.com/crossplane/crossplane/apis/v2/apiextensions/v1"
 	pkgv1 "github.com/crossplane/crossplane/apis/v2/pkg/v1"
 	pkgv1beta1 "github.com/crossplane/crossplane/apis/v2/pkg/v1beta1"
@@ -372,6 +374,89 @@ func TestImageConfigFunctionProvider(t *testing.T) {
 			}
 			if tt.wantErr {
 				return
+			}
+			if diff := gcmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("\n%s\nGetFunctionsForComposition(): -want, +got:\n%s", tt.reason, diff)
+			}
+		})
+	}
+}
+
+// stubMaterializer materializes the packages in refs, returning the mapped
+// replacement, and errors on the package set as fail.
+type stubMaterializer struct {
+	refs map[string]string
+	fail string
+}
+
+func (m *stubMaterializer) Materialize(_ context.Context, pkg string) (string, error) {
+	if pkg == m.fail {
+		return "", errors.New("boom")
+	}
+	return m.refs[pkg], nil
+}
+
+func TestMaterializingFunctionProvider(t *testing.T) {
+	fn := func(name, pkg string) pkgv1.Function {
+		return pkgv1.Function{
+			Name: name,
+			Spec: pkgv1.FunctionSpec{PackageSpec: pkgv1.PackageSpec{Package: pkg}},
+		}
+	}
+
+	const (
+		embedded = "xpkg.example.org/acme/net_compose@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		public   = "xpkg.crossplane.io/crossplane-contrib/function-auto-ready:v1.0.0"
+	)
+
+	tests := map[string]struct {
+		reason  string
+		m       PackageMaterializer
+		want    []string
+		wantErr bool
+	}{
+		"ReplacesMaterializedPackages": {
+			reason: "A package the materializer loads into the daemon should be replaced with the returned reference; the rest keep theirs.",
+			m:      &stubMaterializer{refs: map[string]string{embedded: "xpkg.example.org/acme/net_compose:v0.0.0-1"}},
+			want: []string{
+				"xpkg.example.org/acme/net_compose:v0.0.0-1",
+				public,
+			},
+		},
+		"NothingToMaterialize": {
+			reason: "Every package the materializer has nothing for should be kept.",
+			m:      &stubMaterializer{},
+			want:   []string{embedded, public},
+		},
+		"MaterializeFails": {
+			reason:  "A materializer error should fail the fetch, it means the function cannot run at all.",
+			m:       &stubMaterializer{fail: embedded},
+			wantErr: true,
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			fnClient := tu.NewMockFunctionClient().
+				WithSuccessfulFunctionsFetch([]pkgv1.Function{
+					fn("net-compose", embedded),
+					fn("function-auto-ready", public),
+				}).
+				Build()
+			logger := tu.TestLogger(t, false)
+			provider := NewMaterializingFunctionProvider(NewCachedFunctionProvider(fnClient, logger), tt.m, logger)
+
+			fns, err := provider.GetFunctionsForComposition(t.Context(), &apiextensionsv1.Composition{Name: "test-composition"})
+			if gotErr := err != nil; gotErr != tt.wantErr {
+				t.Fatalf("\n%s\nGetFunctionsForComposition(): want error %t, got %v", tt.reason, tt.wantErr, err)
+			}
+			if tt.wantErr {
+				return
+			}
+
+			got := make([]string, 0, len(fns))
+			for _, f := range fns {
+				got = append(got, f.Spec.Package)
 			}
 			if diff := gcmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("\n%s\nGetFunctionsForComposition(): -want, +got:\n%s", tt.reason, diff)

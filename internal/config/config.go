@@ -36,6 +36,16 @@ type Config struct {
 	Version int `json:"version"`
 
 	Features Features `json:"features,omitzero"`
+
+	Trace Trace `json:"trace,omitzero"`
+}
+
+// Trace configures defaults for the trace command.
+type Trace struct {
+	// Output is the output format trace uses when the --output flag is not
+	// set. Accepts the same values as the flag, for example "wide" or
+	// "custom-columns=HEADER:JSONPATH[,HEADER:JSONPATH...]".
+	Output string `json:"output,omitempty"`
 }
 
 // Features configures feature visibility.

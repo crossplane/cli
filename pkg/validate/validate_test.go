@@ -26,6 +26,8 @@ import (
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/test"
+
+	"github.com/crossplane/cli/v2/pkg/load/sourced"
 )
 
 // testCRD is a minimal CRD whose schema requires spec.replicas as an integer.
@@ -498,5 +500,40 @@ func TestResultError(t *testing.T) {
 				t.Errorf("%s\nResultError(): -want err, +got err:\n%s", tc.reason, diff)
 			}
 		})
+	}
+}
+
+func TestSchemaValidateSourced(t *testing.T) {
+	valid := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "test.org/v1alpha1",
+		"kind":       "Test",
+		"metadata":   map[string]any{"name": "ok"},
+		"spec":       map[string]any{"replicas": int64(1)},
+	}}
+	invalid := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "test.org/v1alpha1",
+		"kind":       "Test",
+		"metadata":   map[string]any{"name": "bad"},
+		"spec":       map[string]any{"replicas": "not-an-int"},
+	}}
+
+	resources := []sourced.Resource{
+		{Unstructured: valid, Source: "a.yaml"},
+		{Unstructured: invalid, Source: "dir/b.yaml"},
+	}
+
+	result, err := SchemaValidateSourced(t.Context(), resources, []*extv1.CustomResourceDefinition{testCRD})
+	if err != nil {
+		t.Fatalf("SchemaValidateSourced(...): unexpected error: %v", err)
+	}
+
+	got := make([]string, 0, len(result.Resources))
+	for _, r := range result.Resources {
+		got = append(got, r.Name+"@"+r.Source)
+	}
+
+	// The source of each resource is recorded in its result, in input order.
+	if diff := cmp.Diff([]string{"ok@a.yaml", "bad@dir/b.yaml"}, got); diff != "" {
+		t.Errorf("SchemaValidateSourced(...): -want, +got:\n%s", diff)
 	}
 }

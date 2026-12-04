@@ -37,6 +37,8 @@ import (
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/xcrd"
+
+	"github.com/crossplane/cli/v2/pkg/load/sourced"
 )
 
 type kubernetesResourceValidator struct {
@@ -79,6 +81,26 @@ func newKubernetesResourceValidator() (*kubernetesResourceValidator, error) {
 // copy of each input, so the structural defaulting and unknown-field pruning
 // it performs internally are not visible after the call returns.
 func SchemaValidate(ctx context.Context, resources []*unstructured.Unstructured, crds []*extv1.CustomResourceDefinition) (*ValidationResult, error) {
+	return schemaValidate(ctx, resources, nil, crds)
+}
+
+// SchemaValidateSourced is SchemaValidate for resources that come with the file
+// they were loaded from. The result of each resource has that file as its
+// Source, so that a failure can say which file to fix. The Unstructured of a
+// resource must not be nil.
+func SchemaValidateSourced(ctx context.Context, resources []sourced.Resource, crds []*extv1.CustomResourceDefinition) (*ValidationResult, error) {
+	unstructureds := make([]*unstructured.Unstructured, len(resources))
+	sources := make([]string, len(resources))
+
+	for i, r := range resources {
+		unstructureds[i] = r.Unstructured
+		sources[i] = r.Source
+	}
+
+	return schemaValidate(ctx, unstructureds, sources, crds)
+}
+
+func schemaValidate(ctx context.Context, resources []*unstructured.Unstructured, sources []string, crds []*extv1.CustomResourceDefinition) (*ValidationResult, error) {
 	schemaValidators, structurals, err := newValidatorsAndStructurals(crds)
 	if err != nil {
 		return nil, errors.Wrap(err, "cannot create schema validators")
@@ -91,8 +113,13 @@ func SchemaValidate(ctx context.Context, resources []*unstructured.Unstructured,
 	result := &ValidationResult{
 		Resources: make([]ResourceValidationResult, 0, len(resources)),
 	}
-	for _, r := range resources {
-		result.Resources = append(result.Resources, validateResource(ctx, r, schemaValidators, structurals, crds, kubernetesValidator))
+	for i, r := range resources {
+		rvr := validateResource(ctx, r, schemaValidators, structurals, crds, kubernetesValidator)
+		if sources != nil {
+			rvr.Source = sources[i]
+		}
+
+		result.Resources = append(result.Resources, rvr)
 	}
 	result.Summary = computeSummary(result.Resources)
 	return result, nil

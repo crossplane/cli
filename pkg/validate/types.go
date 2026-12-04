@@ -36,6 +36,7 @@ type ResourceValidationResult struct {
 	Kind       string                 `json:"kind"`
 	Name       string                 `json:"name"`
 	Namespace  string                 `json:"namespace,omitempty"`
+	Source     string                 `json:"source,omitempty"`
 	Status     ValidationStatus       `json:"status"`
 	Errors     []FieldValidationError `json:"errors,omitempty"`
 }

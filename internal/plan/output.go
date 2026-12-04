@@ -30,6 +30,7 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 
 	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/plural"
 )
 
 // The output formats simulate commands share. A unified diff format
@@ -314,7 +315,7 @@ func RenderSummaryWarnings(w io.Writer, plans []*ResourcePlan, s Summary) {
 		}
 		_, _ = fmt.Fprintln(w)
 		if named > 0 {
-			_, _ = fmt.Fprintf(w, "Warning: %s force replacement: %s.\n", pluralize(named, "resource has fields that", "resources have fields that"), strings.Join(replaceFields(plans), ", "))
+			_, _ = fmt.Fprintf(w, "Warning: %s force replacement: %s.\n", plural.Format(named, "resource has fields that", "resources have fields that"), strings.Join(replaceFields(plans), ", "))
 		}
 		if unnamed := s.Replace - named; unnamed > 0 {
 			// The provider decided on a replacement without flagging any
@@ -322,7 +323,7 @@ func RenderSummaryWarnings(w io.Writer, plans []*ResourcePlan, s Summary) {
 			// change is one its plan does not report as a field: a collection
 			// growing or shrinking, or a parameter behind an unresolved
 			// Secret reference.
-			_, _ = fmt.Fprintf(w, "Warning: %s replacement, but the provider did not report which field forces it.\n", pluralize(unnamed, "resource requires", "resources require"))
+			_, _ = fmt.Fprintf(w, "Warning: %s replacement, but the provider did not report which field forces it.\n", plural.Format(unnamed, "resource requires", "resources require"))
 		}
 		_, _ = fmt.Fprintln(w, "Crossplane providers never destroy and recreate to apply a change.")
 		_, _ = fmt.Fprintln(w, "Applying this leaves the resource unsynced until it is replaced manually.")
@@ -330,21 +331,14 @@ func RenderSummaryWarnings(w io.Writer, plans []*ResourcePlan, s Summary) {
 
 	if s.Approximate > 0 {
 		_, _ = fmt.Fprintln(w)
-		_, _ = fmt.Fprintf(w, "Warning: %s approximate, computed client-side without a provider diff\n", pluralize(s.Approximate, "result is", "results are"))
+		_, _ = fmt.Fprintf(w, "Warning: %s approximate, computed client-side without a provider diff\n", plural.Format(s.Approximate, "result is", "results are"))
 		_, _ = fmt.Fprintln(w, "server: no replacement detection, no computed values.")
 	}
 
 	if s.Errored > 0 {
 		_, _ = fmt.Fprintln(w)
-		_, _ = fmt.Fprintf(w, "Warning: %s could not be planned.\n", pluralize(s.Errored, "resource", "resources"))
+		_, _ = fmt.Fprintf(w, "Warning: %s could not be planned.\n", plural.Format(s.Errored, "resource", "resources"))
 	}
-}
-
-func pluralize(n int, singular, plural string) string {
-	if n == 1 {
-		return fmt.Sprintf("%d %s", n, singular)
-	}
-	return fmt.Sprintf("%d %s", n, plural)
 }
 
 // replaceFields returns the deduplicated, sorted field names (last path

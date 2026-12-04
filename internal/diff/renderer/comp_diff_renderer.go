@@ -26,6 +26,7 @@ import (
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/plural"
 )
 
 const (
@@ -208,8 +209,8 @@ func (r *DefaultCompDiffRenderer) renderCompositionChanges(comp *dt.CompositionD
 // the second case would claim a guarantee the tool did not establish.
 func skippedMessage(impact dt.RevisionImpact) string {
 	if impact.CreatesRevision {
-		return fmt.Sprintf("Impact analysis skipped: --analyze-on=spec-change and this composition's spec is unchanged. Applying it still creates a new CompositionRevision that %d composite%s would adopt; whether that changes any rendered output was not evaluated. Pass --analyze-on=any-change to check.\n\n",
-			impact.RepointedComposites, pluralize(impact.RepointedComposites))
+		return fmt.Sprintf("Impact analysis skipped: --analyze-on=spec-change and this composition's spec is unchanged. Applying it still creates a new CompositionRevision that %s would adopt; whether that changes any rendered output was not evaluated. Pass --analyze-on=any-change to check.\n\n",
+			plural.Format(impact.RepointedComposites, "composite", "composites"))
 	}
 
 	return "Impact analysis skipped: this composition is identical to the cluster's, so applying it creates no new CompositionRevision and no composite resource could change as a result. Pass --analyze-on=always to evaluate them anyway.\n\n"
@@ -281,8 +282,8 @@ func revisionImpactMessage(impact dt.RevisionImpact) string {
 		return ""
 	}
 
-	return fmt.Sprintf("Applying this composition creates a new CompositionRevision, which %d composite%s would adopt.\n\n",
-		impact.RepointedComposites, pluralize(impact.RepointedComposites))
+	return fmt.Sprintf("Applying this composition creates a new CompositionRevision, which %s would adopt.\n\n",
+		plural.Format(impact.RepointedComposites, "composite", "composites"))
 }
 
 // writeNoDisplayableChanges reports a composition with no diff body to show. That covers two
@@ -683,15 +684,15 @@ func formatXRStatusSummary(changedCount, unchangedCount, errorCount int) string 
 	parts := []string{}
 
 	if changedCount > 0 {
-		parts = append(parts, fmt.Sprintf("%d resource%s with changes", changedCount, pluralize(changedCount)))
+		parts = append(parts, fmt.Sprintf("%s with changes", plural.Format(changedCount, "resource", "resources")))
 	}
 
 	if unchangedCount > 0 {
-		parts = append(parts, fmt.Sprintf("%d resource%s unchanged", unchangedCount, pluralize(unchangedCount)))
+		parts = append(parts, fmt.Sprintf("%s unchanged", plural.Format(unchangedCount, "resource", "resources")))
 	}
 
 	if errorCount > 0 {
-		parts = append(parts, fmt.Sprintf("%d resource%s with errors", errorCount, pluralize(errorCount)))
+		parts = append(parts, fmt.Sprintf("%s with errors", plural.Format(errorCount, "resource", "resources")))
 	}
 
 	if len(parts) == 0 {
@@ -699,13 +700,4 @@ func formatXRStatusSummary(changedCount, unchangedCount, errorCount int) string 
 	}
 
 	return fmt.Sprintf("\nSummary: %s\n", strings.Join(parts, ", "))
-}
-
-// pluralize returns "s" if count is not 1, otherwise returns empty string.
-func pluralize(count int) string {
-	if count == 1 {
-		return ""
-	}
-
-	return "s"
 }

@@ -294,7 +294,11 @@ func (r *DefaultDiffRenderer) renderFlat(groups, xrGroups []dt.XRDiffGroup) erro
 	var head, block, described, healthLine string
 
 	if len(xrGroups) == 1 {
-		run := groupsRun(r.diffOpts, groups)
+		owned, counts, err := runHealth(r.diffOpts, composedCounts(groups))
+		if err != nil {
+			return err
+		}
+
 		i := slices.IndexFunc(groups, hasIdentity)
 		g := groups[i]
 		if desc := healthDescription(g.Health.XR, full); len(desc) > 0 {
@@ -303,8 +307,8 @@ func (r *DefaultDiffRenderer) renderFlat(groups, xrGroups []dt.XRDiffGroup) erro
 			described = refKey(g.XR)
 		}
 
-		block = joinLines(ownedBlock(g.Health, run.Owned[i], g.Diffs, full))
-		healthLine = joinLines([]string{health.SummaryLine(run.Counts)})
+		block = joinLines(ownedBlock(g.Health, owned[i], g.Diffs, full))
+		healthLine = joinLines([]string{health.SummaryLine(counts)})
 	}
 
 	if err := write(stdout, head); err != nil {
@@ -378,7 +382,10 @@ func (r *DefaultDiffRenderer) renderGrouped(groups []dt.XRDiffGroup) error {
 		errorXR     int
 	)
 
-	run := groupsRun(r.diffOpts, groups)
+	owned, healthCounts, err := runHealth(r.diffOpts, composedCounts(groups))
+	if err != nil {
+		return err
+	}
 
 	for i, g := range groups {
 		// An identity-less group (should not normally be mixed in here) has no
@@ -397,7 +404,7 @@ func (r *DefaultDiffRenderer) renderGrouped(groups []dt.XRDiffGroup) error {
 
 		xrCount++
 
-		counts, err := r.renderSection(g, run.Owned[i])
+		counts, err := r.renderSection(g, owned[i])
 		if err != nil {
 			return err
 		}
@@ -416,7 +423,7 @@ func (r *DefaultDiffRenderer) renderGrouped(groups []dt.XRDiffGroup) error {
 		return err
 	}
 
-	return writeHealthLine(stdout, run.Counts)
+	return writeHealthLine(stdout, healthCounts)
 }
 
 // renderSection renders one input XR's section: its header and health, then

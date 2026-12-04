@@ -59,7 +59,8 @@ type DiffOptions struct {
 	// Health, when set, is the run's health: one composite per group of the
 	// xr diff, or per impact of each composition of the composition diff, in
 	// order. It gives which composite lists each unhealthy resource, and the
-	// Health: line's counts. Nil builds it from the groups or impacts.
+	// Health: line's counts. Nil prints no Health: line and no unhealthy
+	// resources blocks.
 	Health *health.Run
 }
 

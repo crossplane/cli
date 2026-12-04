@@ -207,7 +207,7 @@ func TestGenerateFromCRDIncludesAccessors(t *testing.T) {
 // materialize writes every file in the afero filesystem out to dir on disk.
 func materialize(t *testing.T, fs afero.Fs, dir string) {
 	t.Helper()
-	err := afero.Walk(fs, "", func(path string, info os.FileInfo, err error) error {
+	err := afero.Walk(fs, ".", func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}

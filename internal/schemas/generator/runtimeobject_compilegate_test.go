@@ -48,7 +48,7 @@ import (
 // roMaterialize writes every file in fs out to dir on disk.
 func roMaterialize(t *testing.T, fs afero.Fs, dir string) {
 	t.Helper()
-	err := afero.Walk(fs, "", func(path string, info os.FileInfo, err error) error {
+	err := afero.Walk(fs, ".", func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}

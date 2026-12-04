@@ -56,7 +56,7 @@ func collectCRDOpenAPIs(fromFS afero.Fs) ([]crdOpenAPI, error) { //nolint:gocogn
 	}
 
 	var openAPIs []crdOpenAPI
-	return openAPIs, afero.Walk(fromFS, "", func(path string, info fs.FileInfo, err error) error {
+	return openAPIs, afero.Walk(fromFS, ".", func(path string, info fs.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
@@ -143,7 +143,7 @@ func collectCRDOpenAPIs(fromFS afero.Fs) ([]crdOpenAPI, error) { //nolint:gocogn
 func collectOpenAPISpecs(fromFS afero.Fs) ([]*spec3.OpenAPI, error) {
 	var openAPISpecs []*spec3.OpenAPI
 
-	err := afero.Walk(fromFS, "", func(path string, info fs.FileInfo, err error) error {
+	err := afero.Walk(fromFS, ".", func(path string, info fs.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}

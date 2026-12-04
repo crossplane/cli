@@ -69,7 +69,7 @@ func (p pythonGenerator) GenerateFromCRD(ctx context.Context, fromFS afero.Fs, g
 
 	var openAPIPaths []string
 
-	if err := afero.Walk(fromFS, "", func(path string, info fs.FileInfo, err error) error {
+	if err := afero.Walk(fromFS, ".", func(path string, info fs.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
@@ -163,7 +163,7 @@ func (p pythonGenerator) GenerateFromOpenAPI(ctx context.Context, fromFS afero.F
 
 	var openapiPaths []string
 
-	if err := afero.Walk(fromFS, "", func(path string, info fs.FileInfo, err error) error {
+	if err := afero.Walk(fromFS, ".", func(path string, info fs.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}

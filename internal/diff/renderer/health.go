@@ -74,34 +74,20 @@ func blockItem(r dt.ResourceHealth) health.Item {
 	return it
 }
 
-// groupsRun returns the run's health for groups: opts' when set, else one
-// built from groups, each a composite, which show their diffs themselves. An
-// identity-less group is an empty composite, so it counts nothing.
-func groupsRun(opts DiffOptions, groups []dt.XRDiffGroup) health.Run {
-	if opts.Health != nil {
-		return *opts.Health
+// runHealth returns, for a run of n composites, which composed resources
+// each lists and the Health: line's counts, from opts.Health. When it is nil
+// no composite lists any and the counts are zero, so no Health: line prints.
+// It returns an error when opts.Health is not for n composites.
+func runHealth(opts DiffOptions, n int) ([][]int, health.Counts, error) {
+	if opts.Health == nil {
+		return make([][]int, n), health.Counts{}, nil
 	}
 
-	composites := make([]health.Composite, len(groups))
-
-	var shown []health.Item
-
-	for i, g := range groups {
-		if !hasIdentity(g) {
-			continue
-		}
-
-		composites[i] = health.Composite{Key: refKey(g.XR), Health: g.Health.XR}
-		for _, r := range g.Health.Composed {
-			composites[i].Composed = append(composites[i].Composed, health.Item{ID: refKey(r.ObjectReference), Health: r.Health})
-		}
-
-		for _, d := range g.Diffs {
-			shown = append(shown, health.Item{ID: diffKey(d), Health: health.Of(d.Current.Raw)})
-		}
+	if len(opts.Health.Owned) != n {
+		return nil, health.Counts{}, errors.Errorf("run's health has %d composites, but the report has %d", len(opts.Health.Owned), n)
 	}
 
-	return health.Build(composites, shown)
+	return opts.Health.Owned, opts.Health.Counts, nil
 }
 
 // joinLines returns lines, each ended by a newline, or "" when there are

@@ -654,15 +654,35 @@ func TestHealth(t *testing.T) {
 	failing3 := ht.NewHealth(health.Failing).WithSynced(corev1.ConditionFalse, "ReconcileError", "boom").Build()
 	notReady3 := ht.NewHealth(health.NotReady).WithReady(corev1.ConditionFalse, "Creating", "").Build()
 	unhealthyXR := dt.CompositeHealth{XR: failing, Composed: []dt.ResourceHealth{{ObjectReference: cmRef("cm"), Health: notReady}}}
+	qaRef := ref("example.org/v1", "XNetwork", "qa")
+	// Composition net reaches three nested XRs; composition other reaches the
+	// same top XR, and filters qa.
+	sharedComp := nestedCompReport(3)
+	sharedComp.Compositions = append(sharedComp.Compositions, dt.CompositionDiff{Name: "other", ImpactAnalysis: []dt.XRImpact{
+		{ObjectReference: qaRef, Status: dt.XRStatusFiltered, FilterReason: dt.FilterReasonDeleting},
+		{ObjectReference: xrRef, Status: dt.XRStatusUnchanged, Health: sharedComp.Compositions[0].ImpactAnalysis[0].Health},
+	}})
+	groupedXR := &dt.XRReport{Groups: []dt.XRDiffGroup{
+		{XR: xrRef, Diffs: map[string]*dt.ResourceDiff{}, Health: dt.CompositeHealth{XR: failing3, Composed: []dt.ResourceHealth{
+			{ObjectReference: cmRef("a-cm"), Health: failing3},
+			{ObjectReference: child, Health: notReady3},
+			{ObjectReference: cmRef("b-cm"), Via: &child, Health: notReady3},
+		}}},
+		{XR: qaRef, Diffs: map[string]*dt.ResourceDiff{}, Health: dt.CompositeHealth{Composed: []dt.ResourceHealth{
+			{ObjectReference: cmRef("q-cm"), Health: notReady3},
+		}}},
+	}}
 
 	type want struct {
 		plans      map[string]*health.Health // plan name -> health
 		composites []CompositeResult
 		summary    plan.HealthSummary
 		// diffLine, when checkDiff is set, is the Health: line -o diff prints
-		// for args.xr.
+		// for the run.
 		diffLine  string
 		checkDiff bool
+		// run, when set, is the health Run the assembler stores on the result.
+		run *health.Run
 	}
 	type args struct {
 		xr   *dt.XRReport
@@ -847,6 +867,51 @@ func TestHealth(t *testing.T) {
 				checkDiff:  true,
 			},
 		},
+		"CompSharedAndFiltered": {
+			reason: "Across compositions, a filtered impact and an XR two compositions share, the stored Run gives each composite the resources it owns and counts each once, and -o diff prints its Health: line.",
+			args:   args{comp: sharedComp},
+			want: want{
+				plans: map[string]*health.Health{"net": nil, "other": nil},
+				composites: []CompositeResult{
+					{Ref: xrPlan, Composition: &compPlan, Status: CompositeUnchanged, Health: healthy3, Unhealthy: []UnhealthyResource{{Ref: cmPlan("a-cm"), Health: failing3}}},
+					{Ref: childPlan, Composition: &compPlan, ComposedBy: &xrPlan, Status: CompositeUnchanged, Health: notReady3, Unhealthy: []UnhealthyResource{{Ref: cmPlan("b-cm"), Health: notReady3}}},
+					{Ref: grandPlan, Composition: &compPlan, ComposedBy: &childPlan, Status: CompositeUnchanged, Health: failing3, Unhealthy: []UnhealthyResource{{Ref: cmPlan("c-cm"), Health: &health.Health{State: health.Paused}}}},
+					{Ref: resourceRef(qaRef), Composition: compRef("other"), Status: CompositeSkipped, Reason: CompositeReasonDeleting},
+					{Ref: xrPlan, Composition: compRef("other"), Status: CompositeUnchanged, Health: healthy3, Unhealthy: []UnhealthyResource{{Ref: cmPlan("a-cm"), Health: failing3}}},
+				},
+				summary: plan.HealthSummary{Composites: 2, Failing: 1, NotReady: 1, Paused: 1},
+				run: &health.Run{
+					Owned:   [][]int{{0}, {0}, {0}, nil, {0}},
+					Counts:  health.Counts{Composites: 3, UnhealthyComposites: 2, Failing: 1, NotReady: 1, Paused: 1},
+					Failing: true,
+				},
+				diffLine:  "Health: 2 of 3 XRs unhealthy before apply; 1 resource failing (Synced=False), 1 not ready, 1 paused.",
+				checkDiff: true,
+			},
+		},
+		"XRDiffGrouped": {
+			reason: "Each XR group's stored Run lists the unhealthy resources it owns, nested ones included, and -o diff prints its Health: line.",
+			args:   args{xr: groupedXR},
+			want: want{
+				plans: map[string]*health.Health{},
+				composites: []CompositeResult{
+					{Ref: xrPlan, Status: CompositeUnchanged, Health: failing3, Unhealthy: []UnhealthyResource{
+						{Ref: cmPlan("a-cm"), Health: failing3},
+						{Ref: childPlan, Health: notReady3},
+						{Ref: cmPlan("b-cm"), Via: &childPlan, Health: notReady3},
+					}},
+					{Ref: resourceRef(qaRef), Status: CompositeUnchanged, Unhealthy: []UnhealthyResource{{Ref: cmPlan("q-cm"), Health: notReady3}}},
+				},
+				summary: plan.HealthSummary{Composites: 1, Failing: 1, NotReady: 3},
+				run: &health.Run{
+					Owned:   [][]int{{0, 1, 2}, {0}},
+					Counts:  health.Counts{Composites: 1, UnhealthyComposites: 1, Failing: 1, NotReady: 3},
+					Failing: true,
+				},
+				diffLine:  "Health: 1 of 1 XR unhealthy before apply; 1 resource failing (Synced=False), 3 not ready.",
+				checkDiff: true,
+			},
+		},
 	}
 
 	for name, tc := range cases {
@@ -873,14 +938,25 @@ func TestHealth(t *testing.T) {
 			if line, want := got.HealthLine(), anyFailing(got); got.Failing() != want {
 				t.Errorf("%s\nFailing(): want %t, got %t; HealthLine() is %q", tc.reason, want, got.Failing(), line)
 			}
+			if tc.want.run != nil {
+				if diff := cmp.Diff(tc.want.run, got.run); diff != "" {
+					t.Errorf("%s\nFrom...Report(...) run: -want, +got:\n%s", tc.reason, diff)
+				}
+			}
 			if tc.want.checkDiff {
 				var buf bytes.Buffer
 				opts := renderer.DefaultDiffOptions()
 				opts.Stdout, opts.Stderr = &buf, &bytes.Buffer{}
-				opts.Health = got.run
-				r := AnnotateXRReport(tc.args.xr, nil)
-				if err := renderer.NewDiffRenderer(tu.TestLogger(t, false), opts).RenderDiffs(r.Groups, r.Errors, r.Warnings); err != nil {
-					t.Fatalf("%s\nRenderDiffs(...): unexpected error: %v", tc.reason, err)
+				// The production render functions, so the test proves they
+				// hand the stored run to the renderer.
+				var err error
+				if tc.args.comp != nil {
+					err = renderCompDiff(tu.TestLogger(t, false), opts, tc.args.comp, nil, got)
+				} else {
+					err = renderXRDiff(tu.TestLogger(t, false), opts, tc.args.xr, nil, got)
+				}
+				if err != nil {
+					t.Fatalf("%s\nrender...Diff(...): unexpected error: %v", tc.reason, err)
 				}
 				var line string
 				for l := range strings.Lines(buf.String()) {

@@ -36,7 +36,7 @@ type Composite struct {
 // Run is a run's health, summarized once by Build.
 type Run struct {
 	// Owned holds, for each composite, the indexes into its Composed of the
-	// unhealthy resources it lists, ownership resolved by OwnedElsewhere, and
+	// unhealthy resources it lists, ownership resolved by ownedElsewhere, and
 	// before any renderer filters out the resources it shows elsewhere.
 	Owned [][]int
 	// Counts are the run's health counts, for its summary line.
@@ -56,25 +56,25 @@ type Run struct {
 // A shown resource whose ID has no kind and no name, as a plan's can, is
 // never taken for another, so each counts.
 func Build(composites []Composite, shown []Item) Run {
-	entries := make([]Entry, len(composites))
+	entries := make([]entry, len(composites))
 	for i, c := range composites {
-		entries[i] = Entry{Key: c.Key, HasHealth: c.Health != nil}
+		entries[i] = entry{Key: c.Key, HasHealth: c.Health != nil}
 		for _, it := range c.Composed {
 			entries[i].Composes = append(entries[i].Composes, it.ID)
 		}
 	}
-	ownedElsewhere := OwnedElsewhere(entries)
+	owned := ownedElsewhere(entries)
 
 	r := Run{Owned: make([][]int, len(composites))}
 	for i, c := range composites {
 		for j, it := range c.Composed {
-			if it.Health.Unhealthy() && !ownedElsewhere[i][it.ID] {
+			if it.Health.Unhealthy() && !owned[i][it.ID] {
 				r.Owned[i] = append(r.Owned[i], j)
 			}
 		}
 	}
 
-	t := &Tally{}
+	t := &tally{}
 	for _, c := range composites {
 		if c.Health != nil {
 			t.Composite(c.Key, c.Health)

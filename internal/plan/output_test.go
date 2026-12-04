@@ -595,7 +595,7 @@ func TestRenderYAMLHealth(t *testing.T) {
 	}
 }
 
-func TestFailing(t *testing.T) {
+func TestHealthRunFailing(t *testing.T) {
 	type args struct {
 		plans []*ResourcePlan
 	}

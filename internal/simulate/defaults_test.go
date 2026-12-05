@@ -75,7 +75,7 @@ func vpcCRD(revision string) *unstructured.Unstructured {
 		"metadata":   map[string]any{"name": "vpcs.ec2.aws.upbound.io"},
 		"spec": map[string]any{
 			"group": "ec2.aws.upbound.io",
-			"names": map[string]any{"kind": "VPC", "listKind": "VPCList", "plural": "vpcs", "singular": "vpc"},
+			"names": map[string]any{"kind": "VPC", "listKind": "VPCList", "plural": "vpcs", "singular": "vpc", "categories": []any{"crossplane", "managed", "aws"}},
 			"scope": "Cluster",
 			"versions": []any{map[string]any{
 				"name": "v1beta1", "served": true, "storage": true,
@@ -98,6 +98,14 @@ func vpcCRD(revision string) *unstructured.Unstructured {
 			"controller": true,
 		}}, "metadata", "ownerReferences")
 	}
+	return u
+}
+
+// providerConfigLikeCRD returns the VPC CRD outside the managed category, as
+// a ProviderConfig's CRD is.
+func providerConfigLikeCRD() *unstructured.Unstructured {
+	u := vpcCRD("")
+	_ = unstructured.SetNestedStringSlice(u.Object, []string{"crossplane", "provider", "aws"}, "spec", "names", "categories")
 	return u
 }
 

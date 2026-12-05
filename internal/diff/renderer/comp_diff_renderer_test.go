@@ -440,26 +440,6 @@ func Test_formatXRStatusSummary(t *testing.T) {
 	}
 }
 
-func Test_pluralize(t *testing.T) {
-	tests := map[string]struct {
-		count int
-		want  string
-	}{
-		"Singular_NoSuffix":  {count: 1, want: ""},
-		"Zero_HasSuffix":     {count: 0, want: "s"},
-		"Plural_HasSuffix":   {count: 2, want: "s"},
-		"Negative_HasSuffix": {count: -1, want: "s"},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			if got := pluralize(tt.count); got != tt.want {
-				t.Errorf("pluralize(%d) = %q, want %q", tt.count, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestXRStatusFiltered_TextRenderer(t *testing.T) {
 	comp := dt.CompositionDiff{
 		Name:              "test-comp",

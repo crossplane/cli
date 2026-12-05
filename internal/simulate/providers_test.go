@@ -89,6 +89,7 @@ func TestPlanDiffs(t *testing.T) {
 
 	cases := map[string]struct {
 		reason    string
+		crds      []runtime.Object
 		rsp       *diffv1alpha1.PlanResponse
 		err       error
 		keep      func(*unstructured.Unstructured) bool
@@ -108,6 +109,13 @@ func TestPlanDiffs(t *testing.T) {
 			reason: "A kind no diff server serves gets no entry, kept equal or not, so its engine plan stands.",
 			keep:   keepAll,
 			diffs:  diffs(cm, cmEqual),
+			want:   map[string]plan.Action{},
+		},
+		"RoutedNonManagedCRD": {
+			reason: "A routed kind whose cluster CRD is not a managed resource gets no entry, so its engine plan stands and is never approximate.",
+			crds:   []runtime.Object{providerConfigLikeCRD()},
+			rsp:    update,
+			diffs:  diffs(vpcDiff(dt.DiffTypeModified, "a")),
 			want:   map[string]plan.Action{},
 		},
 		"Removed": {
@@ -171,8 +179,9 @@ func TestPlanDiffs(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			pc := &countingPlanClient{rsp: tc.rsp, err: tc.err}
+			crds, _ := newCRDs(t, tc.crds...)
 			kube := fake.NewClientBuilder().WithScheme(s).Build()
-			p := NewPlanner(kube, rm, noCRDs(t), "default", &vpcRouter{client: pc}, time.Second)
+			p := NewPlanner(kube, rm, crds, "default", &vpcRouter{client: pc}, time.Second)
 
 			got := PlanDiffs(ctx, p, tc.keep, tc.diffs)
 

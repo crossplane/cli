@@ -141,7 +141,8 @@ type Server struct {
 	// ContainerID is empty for a Development provider: its server runs
 	// outside Docker.
 	ContainerID string
-	// GroupKinds are the kinds the provider's package ships CRDs for.
+	// GroupKinds are the managed resource kinds the provider's package ships
+	// CRDs for.
 	GroupKinds []schema.GroupKind
 	// APIGroups are the groups a Development provider declared it serves.
 	APIGroups []string
@@ -491,9 +492,9 @@ func (m *Manager) startOne(ctx context.Context, in Input, events async.EventChan
 		return nil, &Skipped{Image: image, Reason: "package does not declare the DiffServer capability"}
 	}
 
-	gks := clixpkg.GroupKinds(pkg.Package)
+	gks := clixpkg.ManagedGroupKinds(pkg.Package)
 	if len(gks) == 0 {
-		return nil, &Skipped{Image: image, Reason: "package contains no CRDs to route"}
+		return nil, &Skipped{Image: image, Reason: "package contains no managed resource CRDs to route"}
 	}
 
 	// Run the container from the reference the package client resolved, so
@@ -708,8 +709,8 @@ func waitReady(ctx context.Context, c diffv1alpha1.PlanServiceClient, timeout ti
 }
 
 // Route returns the diff server client that serves the given group and kind,
-// if any. A package-run server that ships a CRD for the exact group and kind
-// wins over a development server that declared the group.
+// if any. A package-run server that ships a managed resource CRD for the exact
+// group and kind wins over a development server that declared the group.
 func (m *Manager) Route(gk schema.GroupKind) (diffv1alpha1.PlanServiceClient, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

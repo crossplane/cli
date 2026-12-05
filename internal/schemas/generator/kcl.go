@@ -70,7 +70,7 @@ func (kclGenerator) GenerateFromCRD(ctx context.Context, fromFS afero.Fs, genera
 
 	var crdPaths []string
 
-	if err := afero.Walk(fromFS, "", func(path string, info fs.FileInfo, err error) error {
+	if err := afero.Walk(fromFS, ".", func(path string, info fs.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
@@ -253,7 +253,7 @@ func (kclGenerator) GenerateFromOpenAPI(_ context.Context, fromFS afero.Fs, _ ru
 
 	openAPISpecs := make(map[string]*spec3.OpenAPI)
 
-	if err := afero.Walk(fromFS, "", func(path string, info fs.FileInfo, err error) error {
+	if err := afero.Walk(fromFS, ".", func(path string, info fs.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}

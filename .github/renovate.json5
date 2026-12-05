@@ -80,6 +80,27 @@
       ],
       datasourceTemplate: 'docker',
     },
+    {
+      customType: 'regex',
+      // The Go function template's and schema generator models module's
+      // go.mod files are named go.mod.tmpl so Go tooling doesn't treat them as
+      // modules. We can't use the gomod manager for them, since that runs go
+      // commands in the file's directory, which would act on the CLI's own
+      // module. Instead, bump direct dependencies here and let
+      // postUpgradeTasks (see packageRules) tidy go.mod.tmpl and go.sum.
+      description: 'Bump direct dependencies of the Go templates',
+      managerFilePatterns: [
+        '/^cmd/crossplane/function/testdata/go/go\\.mod\\.tmpl$/',
+        '/^internal/schemas/generator/testdata/go-models/go\\.mod\\.tmpl$/',
+      ],
+      // Matches `<module> <version>` lines in require blocks. Indirect
+      // dependencies (lines ending in `// indirect`) are left to go mod tidy.
+      matchStrings: [
+        '\\t(?<depName>[^\\s]+) (?<currentValue>v[^\\s]+)\\n',
+      ],
+      datasourceTemplate: 'go',
+      depTypeTemplate: 'require',
+    },
   ],
   // PackageRules disabled below should be enabled in case of vulnerabilities
   vulnerabilityAlerts: {
@@ -247,6 +268,29 @@
         ],
         fileFilters: [
           '**/*',
+        ],
+        executionMode: 'update',
+      },
+    },
+    {
+      // This replaces the postUpgradeTasks from the rule above. Updates to the
+      // templates don't affect the CLI's own module, so there's nothing for
+      // tidy or generate to do. The function template is tidied against the
+      // models module, so an update to either can change both.
+      description: 'Tidy the Go templates after upgrading their dependencies',
+      matchFileNames: [
+        'cmd/crossplane/function/testdata/go/go.mod.tmpl',
+        'internal/schemas/generator/testdata/go-models/go.mod.tmpl',
+      ],
+      postUpgradeTasks: {
+        commands: [
+          'crossplane-nix run .#tidy-go-templates',
+        ],
+        fileFilters: [
+          'cmd/crossplane/function/testdata/go/go.mod.tmpl',
+          'cmd/crossplane/function/testdata/go/go.sum',
+          'internal/schemas/generator/testdata/go-models/go.mod.tmpl',
+          'internal/schemas/generator/testdata/go-models/go.sum',
         ],
         executionMode: 'update',
       },

@@ -23,6 +23,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,7 +41,9 @@ import (
 	pkgv1 "github.com/crossplane/crossplane/apis/v2/pkg/v1"
 
 	k8client "github.com/crossplane/cli/v2/internal/diff/client/kubernetes"
+	"github.com/crossplane/cli/v2/internal/health"
 	"github.com/crossplane/cli/v2/internal/plan"
+	clixpkg "github.com/crossplane/cli/v2/internal/xpkg"
 )
 
 // Router routes a resource's group and kind to a diff server client. It is
@@ -102,8 +105,9 @@ func NewPlanner(kubeClient client.Client, rmapper meta.RESTMapper, crds CRDs, de
 // Plan plans a single resource the user supplied: fetch its live
 // counterpart, then plan it as PlanWithLive does, except that the approximate
 // fallback removes fields as the applier plan.ResolveApplier resolves from
-// live and the WithApplierFlags flags. Failures become per-resource errors so
-// one resource never fails the whole run.
+// live and the WithApplierFlags flags. The plan carries the live
+// counterpart's health. Failures become per-resource errors so one resource
+// never fails the whole run.
 func (p *Planner) Plan(ctx context.Context, desired *unstructured.Unstructured) *plan.ResourcePlan {
 	if desired.GetName() == "" {
 		rp := plan.NewResourcePlan(desired)
@@ -123,7 +127,13 @@ func (p *Planner) Plan(ctx context.Context, desired *unstructured.Unstructured) 
 	if a.Mode == plan.ApplyUndetermined && a.HasCandidates() && p.warn != nil {
 		onFallback = func() { p.warnUndetermined(desired, a) }
 	}
-	return p.planWithLive(ctx, desired, live, a, onFallback)
+	rp := p.planWithLive(ctx, desired, live, a, onFallback)
+	// Health before apply, read from the live resource; nil for a create.
+	rp.Health = health.Of(live)
+	if live != nil {
+		rp.LiveNamespace = live.GetNamespace()
+	}
+	return rp
 }
 
 // warnUndetermined warns that the fallback's removals, guessed from every
@@ -193,10 +203,10 @@ func (p *Planner) planWithLive(ctx context.Context, desired, live *unstructured.
 		return plan.Fallback(defaulted, live, a, reason)
 	}
 
-	gk := desired.GroupVersionKind().GroupKind()
-	planClient, ok := p.router.Route(gk)
+	gvk := desired.GroupVersionKind()
+	planClient, ok := p.route(ctx, gvk)
 	if !ok {
-		return fallback(fmt.Sprintf("no diff server for %s", gk))
+		return fallback(fmt.Sprintf("no diff server for %s", gvk.GroupKind()))
 	}
 
 	pctx := ctx
@@ -224,10 +234,28 @@ func (p *Planner) planWithLive(ctx context.Context, desired, live *unstructured.
 	return rp
 }
 
-// CanPlan reports whether a diff server serves resources of kind gk.
-func (p *Planner) CanPlan(gk schema.GroupKind) bool {
-	_, ok := p.router.Route(gk)
+// CanPlan reports whether a diff server serves resources of kind gvk, as
+// PlanWithLive routes them.
+func (p *Planner) CanPlan(ctx context.Context, gvk schema.GroupVersionKind) bool {
+	_, ok := p.route(ctx, gvk)
 	return ok
+}
+
+// route returns the diff server client that serves kind gvk, unless the
+// cluster's CRD for the kind is outside the managed category: a diff server
+// plans only managed resources, and a development server routes its whole
+// API group, ProviderConfig kinds included. A kind whose CRD the cluster lacks
+// or cannot be read still routes, so the diff server can plan it.
+func (p *Planner) route(ctx context.Context, gvk schema.GroupVersionKind) (diffv1alpha1.PlanServiceClient, bool) {
+	c, ok := p.router.Route(gvk.GroupKind())
+	if !ok {
+		return nil, false
+	}
+	crd, err := lookupCRD(ctx, p.rmapper, p.crds, gvk)
+	if err == nil && crd != nil && !slices.Contains(crd.Spec.Names.Categories, clixpkg.CategoryManaged) {
+		return nil, false
+	}
+	return c, true
 }
 
 // fetchLive returns the live counterpart of the desired resource, or nil when

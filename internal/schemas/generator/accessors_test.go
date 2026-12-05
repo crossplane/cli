@@ -207,7 +207,7 @@ func TestGenerateFromCRDIncludesAccessors(t *testing.T) {
 // materialize writes every file in the afero filesystem out to dir on disk.
 func materialize(t *testing.T, fs afero.Fs, dir string) {
 	t.Helper()
-	err := afero.Walk(fs, "", func(path string, info os.FileInfo, err error) error {
+	err := afero.Walk(fs, ".", func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
@@ -370,6 +370,82 @@ type FooAlias = Foo
 
 	if diff := cmp.Diff(want, collectMethods(t, got)); diff != "" {
 		t.Errorf("generated accessors (-want +got):\n%s", diff)
+	}
+}
+
+// TestAddAccessorsValueStructField verifies a non-pointer struct field (the
+// shape goRemoveRequired gives a required object-typed property) still gets
+// a pointer-shaped Get/Set pair, so callers can chain getters and round-trip
+// SetX(GetX()) like every other field.
+func TestAddAccessorsValueStructField(t *testing.T) {
+	cases := map[string]struct {
+		args   string
+		want   map[string]string
+		reason string
+	}{
+		"ValueStructField": {
+			args: `package v1alpha1
+
+type Foo struct {
+	Bar BarValue ` + "`json:\"bar\"`" + `
+}
+
+type BarValue struct {
+	Count *int64 ` + "`json:\"count,omitempty\"`" + `
+}
+`,
+			want: map[string]string{
+				"Foo.GetBar":        "*BarValue",
+				"Foo.SetBar":        "*BarValue",
+				"BarValue.GetCount": "*int64",
+				"BarValue.SetCount": "*int64",
+			},
+			reason: "a non-pointer struct field still gets a pointer-shaped Get/Set pair",
+		},
+		"ValueStructFieldViaAlias": {
+			args: `package v1alpha1
+
+type Foo struct {
+	Bar BarAlias ` + "`json:\"bar\"`" + `
+}
+
+type RealBar struct {
+	Count *int64 ` + "`json:\"count,omitempty\"`" + `
+}
+
+type BarAlias = RealBar
+`,
+			want: map[string]string{
+				"Foo.GetBar":       "*BarAlias",
+				"Foo.SetBar":       "*BarAlias",
+				"RealBar.GetCount": "*int64",
+				"RealBar.SetCount": "*int64",
+			},
+			reason: "a field typed by a component-name alias (oapi-codegen's x-go-type-name pattern) is still recognized as the local struct it names",
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got, err := addAccessors(tc.args)
+			if err != nil {
+				t.Fatalf("addAccessors returned error: %v", err)
+			}
+
+			if diff := cmp.Diff(tc.want, collectMethods(t, got)); diff != "" {
+				t.Errorf("generated accessors (-want +got, %s):\n%s", tc.reason, diff)
+			}
+
+			// The round-trip pattern every other field supports must still
+			// type-check for a value-struct field.
+			roundTrip := got + `
+
+func roundTrip(f *Foo) {
+	f.SetBar(f.GetBar())
+}
+`
+			typeCheck(t, roundTrip)
+		})
 	}
 }
 

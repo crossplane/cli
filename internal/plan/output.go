@@ -28,6 +28,9 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
+
+	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/plural"
 )
 
 // The output formats simulate commands share. A unified diff format
@@ -99,6 +102,61 @@ type Result struct {
 	Plans         []*ResourcePlan `json:"plans"`
 }
 
+// HealthSummary counts what is not healthy before apply. Composites counts
+// the composite entries whose own health is not healthy; Failing, NotReady
+// and Paused count the other resources, a nested composite without health of
+// its own on an entry included. Each is counted once however many composites
+// or plans reach it.
+type HealthSummary struct {
+	Composites int `json:"unhealthyComposites"`
+	Failing    int `json:"failing"`
+	NotReady   int `json:"notReady"`
+	Paused     int `json:"paused"`
+}
+
+// HealthCounts returns the health counts of plans: each resource once, under
+// the state its first plan reports, matched across API versions.
+func HealthCounts(plans []*ResourcePlan) health.Counts {
+	t := &health.Tally{}
+	for _, p := range plans {
+		ns := p.Namespace
+		if p.LiveNamespace != "" {
+			ns = p.LiveNamespace
+		}
+		t.Resource(health.Key(p.APIVersion, p.Kind, ns, p.Name), p.Health)
+	}
+	return t.Counts()
+}
+
+// Failing reports whether any plan's resource is failing, which sets exit
+// bit 4.
+func Failing(plans []*ResourcePlan) bool {
+	return slices.ContainsFunc(plans, func(p *ResourcePlan) bool { return p.Health != nil && p.Health.State == health.Failing })
+}
+
+// MarshalJSON writes the result with its plans' health counts under
+// summary.health. YAML goes through it too. Decoding needs no counterpart:
+// summary decodes into Summary, and the health counts come from Plans.
+func (r Result) MarshalJSON() ([]byte, error) {
+	type summary struct {
+		Summary
+
+		Health HealthSummary `json:"health"`
+	}
+	c := HealthCounts(r.Plans)
+	return json.Marshal(struct {
+		FormatVersion string          `json:"formatVersion"`
+		Errored       bool            `json:"errored"`
+		Summary       summary         `json:"summary"`
+		Plans         []*ResourcePlan `json:"plans"`
+	}{
+		FormatVersion: r.FormatVersion,
+		Errored:       r.Errored,
+		Summary:       summary{Summary: r.Summary, Health: HealthSummary{Failing: c.Failing, NotReady: c.NotReady, Paused: c.Paused}},
+		Plans:         r.Plans,
+	})
+}
+
 // NewResult assembles the serializable Result for the given plans.
 func NewResult(plans []*ResourcePlan) Result {
 	s := Summarize(plans)
@@ -115,11 +173,14 @@ type Renderer interface {
 	Render(w io.Writer, plans []*ResourcePlan) error
 }
 
-// NewRenderer returns the Renderer for the given output format.
-func NewRenderer(format string) (Renderer, error) {
+// NewRenderer returns the Renderer for the given output format. With
+// fullMessages the plan format prints health condition messages in full,
+// wrapped, rather than cut to one line; the structured formats always carry
+// them in full.
+func NewRenderer(format string, fullMessages bool) (Renderer, error) {
 	switch format {
 	case FormatPlan:
-		return planRenderer{}, nil
+		return planRenderer{fullMessages: fullMessages}, nil
 	case FormatJSON:
 		return jsonRenderer{}, nil
 	case FormatYAML:
@@ -155,25 +216,41 @@ func (yamlRenderer) Render(w io.Writer, plans []*ResourcePlan) error {
 }
 
 // planRenderer renders the human-readable plan format: a header and change
-// tree per resource, then a summary with warnings.
-type planRenderer struct{}
+// tree per resource, marked when its resource is not healthy before apply,
+// then a summary, a Health: line when anything is not healthy, and warnings.
+type planRenderer struct {
+	// fullMessages prints health condition messages in full.
+	fullMessages bool
+}
 
 // Render writes the plans to w in the human-readable plan format.
-func (planRenderer) Render(w io.Writer, plans []*ResourcePlan) error {
+func (pr planRenderer) Render(w io.Writer, plans []*ResourcePlan) error {
 	for _, p := range plans {
-		RenderPlan(w, p, "")
+		RenderPlan(w, p, "", pr.fullMessages)
 	}
 	s := Summarize(plans)
 	RenderSummaryLine(w, s)
+	if line := health.SummaryLine(HealthCounts(plans)); line != "" {
+		_, _ = fmt.Fprintln(w, line)
+	}
 	RenderSummaryWarnings(w, plans, s)
 	return nil
 }
 
-// RenderPlan prints one resource's header, note when not empty, and change
-// tree. A delete prints only its header and note, Terraform-style, though it
-// carries actual-only changes.
-func RenderPlan(w io.Writer, p *ResourcePlan, note string) {
+// RenderPlan prints one resource's header, its health when it is not
+// healthy, note when not empty, and change tree. A delete prints only its
+// header, health and note, Terraform-style, though it carries actual-only
+// changes. With fullMessages a health condition message prints in full,
+// wrapped, rather than cut to one line.
+func RenderPlan(w io.Writer, p *ResourcePlan, note string, fullMessages bool) {
 	_, _ = fmt.Fprintln(w, header(p))
+	for i, l := range health.Lines(p.Health, fullMessages) {
+		indent := "    "
+		if i > 0 {
+			indent += "    "
+		}
+		_, _ = fmt.Fprintln(w, indent+l)
+	}
 	if note != "" {
 		_, _ = fmt.Fprintf(w, "    %s\n", note)
 	}
@@ -303,7 +380,7 @@ func RenderSummaryWarnings(w io.Writer, plans []*ResourcePlan, s Summary) {
 		}
 		_, _ = fmt.Fprintln(w)
 		if named > 0 {
-			_, _ = fmt.Fprintf(w, "Warning: %s force replacement: %s.\n", pluralize(named, "resource has fields that", "resources have fields that"), strings.Join(replaceFields(plans), ", "))
+			_, _ = fmt.Fprintf(w, "Warning: %s force replacement: %s.\n", plural.Format(named, "resource has fields that", "resources have fields that"), strings.Join(replaceFields(plans), ", "))
 		}
 		if unnamed := s.Replace - named; unnamed > 0 {
 			// The provider decided on a replacement without flagging any
@@ -311,7 +388,7 @@ func RenderSummaryWarnings(w io.Writer, plans []*ResourcePlan, s Summary) {
 			// change is one its plan does not report as a field: a collection
 			// growing or shrinking, or a parameter behind an unresolved
 			// Secret reference.
-			_, _ = fmt.Fprintf(w, "Warning: %s replacement, but the provider did not report which field forces it.\n", pluralize(unnamed, "resource requires", "resources require"))
+			_, _ = fmt.Fprintf(w, "Warning: %s replacement, but the provider did not report which field forces it.\n", plural.Format(unnamed, "resource requires", "resources require"))
 		}
 		_, _ = fmt.Fprintln(w, "Crossplane providers never destroy and recreate to apply a change.")
 		_, _ = fmt.Fprintln(w, "Applying this leaves the resource unsynced until it is replaced manually.")
@@ -319,21 +396,14 @@ func RenderSummaryWarnings(w io.Writer, plans []*ResourcePlan, s Summary) {
 
 	if s.Approximate > 0 {
 		_, _ = fmt.Fprintln(w)
-		_, _ = fmt.Fprintf(w, "Warning: %s approximate, computed client-side without a provider diff\n", pluralize(s.Approximate, "result is", "results are"))
+		_, _ = fmt.Fprintf(w, "Warning: %s approximate, computed client-side without a provider diff\n", plural.Format(s.Approximate, "result is", "results are"))
 		_, _ = fmt.Fprintln(w, "server: no replacement detection, no computed values.")
 	}
 
 	if s.Errored > 0 {
 		_, _ = fmt.Fprintln(w)
-		_, _ = fmt.Fprintf(w, "Warning: %s could not be planned.\n", pluralize(s.Errored, "resource", "resources"))
+		_, _ = fmt.Fprintf(w, "Warning: %s could not be planned.\n", plural.Format(s.Errored, "resource", "resources"))
 	}
-}
-
-func pluralize(n int, singular, plural string) string {
-	if n == 1 {
-		return fmt.Sprintf("%d %s", n, singular)
-	}
-	return fmt.Sprintf("%d %s", n, plural)
 }
 
 // replaceFields returns the deduplicated, sorted field names (last path

@@ -148,6 +148,7 @@
           lint = apps.lint { };
           generate = apps.generate { };
           tidy = apps.tidy { };
+          tidy-go-templates = apps.tidy-go-templates { };
           push-artifacts = apps.pushArtifacts {
             inherit version;
             release = build.release {

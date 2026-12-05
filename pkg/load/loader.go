@@ -33,6 +33,7 @@ import (
 	v1 "github.com/crossplane/crossplane/apis/v2/apiextensions/v1"
 
 	"github.com/crossplane/cli/v2/internal/filesystem"
+	"github.com/crossplane/cli/v2/pkg/load/sourced"
 )
 
 // Loader interface defines the contract for different input sources.
@@ -220,6 +221,28 @@ func streamToUnstructured(stream [][]byte, skipPipelineInputs bool) ([]*unstruct
 	}
 
 	return manifests, nil
+}
+
+// DecodeDocuments turns documents into manifests the way the other loaders do:
+// empty documents are dropped and, unless skipPipelineInputs is set, each
+// Composition pipeline step input is also returned as a manifest of its own.
+// Unlike them, it keeps the file of each manifest, which is the file of the
+// document it was made from. A pipeline input has the file of its Composition.
+func DecodeDocuments(docs []Document, skipPipelineInputs bool) ([]sourced.Resource, error) {
+	resources := make([]sourced.Resource, 0, len(docs))
+
+	for _, d := range docs {
+		manifests, err := streamToUnstructured([][]byte{d.Raw}, skipPipelineInputs)
+		if err != nil {
+			return nil, err
+		}
+
+		for _, m := range manifests {
+			resources = append(resources, sourced.Resource{Unstructured: m, Source: d.Source})
+		}
+	}
+
+	return resources, nil
 }
 
 // CompositeLoader acts as a composition of multiple loaders

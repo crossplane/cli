@@ -12,5 +12,5 @@
 # hand.)
 {
   # Root module: github.com/crossplane/cli/v2
-  root = "sha256-O7A98U9+Cfe7oEfB6IblwgexIpG+nI/eAOZv/k0Ty6I=";
+  root = "sha256-UA9vH1Y3kXcdpBAr4CygCr+l+7+5/aImlU5vf0y0KiE=";
 }

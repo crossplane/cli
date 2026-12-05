@@ -133,10 +133,31 @@ func renderBytes(t *testing.T, in *pkgvalidate.ValidationResult, format Format) 
 	return buf.Bytes()
 }
 
-// summaryLine builds the trailing summary line for the given result.
-func summaryLine(r *pkgvalidate.ValidationResult) string {
-	return fmt.Sprintf("Total %d resources: %d missing schemas, %d success cases, %d failure cases",
-		r.Summary.Total, r.Summary.MissingSchemas, r.Summary.Valid, r.Summary.Invalid)
+func TestSummaryLine(t *testing.T) {
+	cases := map[string]struct {
+		in   pkgvalidate.ValidationSummary
+		want string
+	}{
+		"Singular": {
+			in:   pkgvalidate.ValidationSummary{Total: 1, MissingSchemas: 1, Valid: 1, Invalid: 1},
+			want: "Total 1 resource: 1 missing schema, 1 success case, 1 failure case",
+		},
+		"Plural": {
+			in:   pkgvalidate.ValidationSummary{Total: 5, MissingSchemas: 2, Valid: 2, Invalid: 2},
+			want: "Total 5 resources: 2 missing schemas, 2 success cases, 2 failure cases",
+		},
+		"Zero": {
+			in:   pkgvalidate.ValidationSummary{},
+			want: "Total 0 resources: 0 missing schemas, 0 success cases, 0 failure cases",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := summaryLine(tc.in); got != tc.want {
+				t.Errorf("summaryLine(): want %q, got %q", tc.want, got)
+			}
+		})
+	}
 }
 
 func TestRendererFor_Text(t *testing.T) {
@@ -153,7 +174,7 @@ func TestRendererFor_Text(t *testing.T) {
 				"[✓] test.org/v1alpha1, Kind=Test, ok",
 				"[x] schema validation error test.org/v1alpha1, Kind=Test, bad",
 				"[!] could not find CRD/XRD for: other.org/v1, Kind=Unknown",
-				summaryLine(fixture()),
+				summaryLine(fixture().Summary),
 			},
 		},
 		"SkipSuccess": {
@@ -163,7 +184,7 @@ func TestRendererFor_Text(t *testing.T) {
 			wantLineSubs: []string{
 				"[x] schema validation error test.org/v1alpha1, Kind=Test, bad",
 				"[!] could not find CRD/XRD for: other.org/v1, Kind=Unknown",
-				summaryLine(fixture()),
+				summaryLine(fixture().Summary),
 			},
 		},
 		"DefaultingMixed": {
@@ -173,7 +194,7 @@ func TestRendererFor_Text(t *testing.T) {
 				"[!] failed to apply defaults for test.org/v1alpha1, Kind=Test, warn-only",
 				"[!] failed to apply defaults for test.org/v1alpha1, Kind=Test, mixed",
 				"[x] schema validation error test.org/v1alpha1, Kind=Test, mixed",
-				summaryLine(defaultingFixture()),
+				summaryLine(defaultingFixture().Summary),
 			},
 		},
 	}
@@ -247,5 +268,46 @@ func TestRendererFor_FormatBoundary(t *testing.T) {
 				t.Errorf("RendererFor(%q) = %T, want %T", tc.in, got, tc.wantType)
 			}
 		})
+	}
+}
+
+func TestRendererFor_TextWithSource(t *testing.T) {
+	in := &pkgvalidate.ValidationResult{
+		Summary: pkgvalidate.ValidationSummary{Total: 4, Valid: 2, Invalid: 1, MissingSchemas: 1},
+		Resources: []pkgvalidate.ResourceValidationResult{
+			{
+				APIVersion: "test.org/v1alpha1", Kind: "Test", Name: "ok",
+				Source: "dir/ok.yaml",
+				Status: pkgvalidate.ValidationStatusValid,
+			},
+			{
+				APIVersion: "test.org/v1alpha1", Kind: "Test", Name: "bad",
+				Source: "dir/bad.yaml",
+				Status: pkgvalidate.ValidationStatusInvalid,
+				Errors: []pkgvalidate.FieldValidationError{{Type: pkgvalidate.FieldErrorTypeSchema, Message: "boom"}},
+			},
+			{
+				APIVersion: "other.org/v1", Kind: "Unknown", Name: "missing",
+				Source: "stdin",
+				Status: pkgvalidate.ValidationStatusMissingSchema,
+			},
+			{
+				APIVersion: "test.org/v1alpha1", Kind: "Test", Name: "no-source",
+				Status: pkgvalidate.ValidationStatusValid,
+			},
+		},
+	}
+
+	want := []string{
+		"[✓] dir/ok.yaml: test.org/v1alpha1, Kind=Test, ok validated successfully",
+		"[x] dir/bad.yaml: schema validation error test.org/v1alpha1, Kind=Test, bad : boom",
+		"[!] stdin: could not find CRD/XRD for: other.org/v1, Kind=Unknown",
+		"[✓] test.org/v1alpha1, Kind=Test, no-source validated successfully",
+		summaryLine(in.Summary),
+	}
+
+	got := renderTextLines(t, in, FormatText, Options{})
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("text output: -want, +got:\n%s", diff)
 	}
 }

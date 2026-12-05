@@ -32,18 +32,21 @@ import (
 // Removals are not planned: a provider plans no deletes, so the engine's
 // stands. An equal diff is planned only when keep reports true for it (nil
 // keeps none), which leaves out the XR's own diff the engine always stores. A
-// kind no diff server serves is not planned either, so its engine plan stands
-// and is never approximate.
+// kind no diff server serves, or whose cluster CRD is not a managed resource,
+// is not planned either, so its engine plan stands and is never approximate.
 func PlanDiffs(ctx context.Context, p *Planner, keep func(*unstructured.Unstructured) bool, diffs map[string]*dt.ResourceDiff) map[string]*plan.ResourcePlan {
 	plans := map[string]*plan.ResourcePlan{}
 
 	// Plans run sequentially, like resource simulate.
 	// TODO(jcogilvie): plan the compositions in parallel with an errgroup.
 	for key, d := range diffs {
-		if d.DiffType == dt.DiffTypeRemoved || d.Desired.Raw == nil || !p.CanPlan(d.Gvk.GroupKind()) {
+		if d.DiffType == dt.DiffTypeRemoved || d.Desired.Raw == nil {
 			continue
 		}
 		if d.DiffType == dt.DiffTypeEqual && (keep == nil || !keep(d.Desired.Raw)) {
+			continue
+		}
+		if !p.CanPlan(ctx, d.Gvk) {
 			continue
 		}
 

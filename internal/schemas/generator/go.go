@@ -44,6 +44,8 @@ import (
 
 	devv1alpha1 "github.com/crossplane/cli/v2/apis/dev/v1alpha1"
 	"github.com/crossplane/cli/v2/internal/schemas/runner"
+
+	_ "embed" // For embedding the models module files.
 )
 
 // K8s package constants.
@@ -58,6 +60,18 @@ const (
 	k8sPkgNameAutoscaling = "autoscaling"
 )
 
+// isK8sSharedTypeRef reports whether ref names one of the k8s API machinery
+// types goReferenceK8sTypeWithMetaPath moves into a separately generated
+// shared package.
+func isK8sSharedTypeRef(ref string) bool {
+	return strings.Contains(ref, k8sPkgMetaV1) ||
+		strings.Contains(ref, k8sPkgCoreV1) ||
+		strings.Contains(ref, k8sPkgRuntime) ||
+		strings.Contains(ref, k8sPkgIntStr) ||
+		strings.Contains(ref, k8sPkgResource) ||
+		strings.Contains(ref, k8sPkgAutoscalingV1)
+}
+
 // goModContents is the contents of the go.mod we write for our generated models
 // module. All generated models share the same module so that we can generate a
 // single dependency from embedded Go functions. We always resolve this
@@ -68,137 +82,16 @@ const (
 // AddToScheme code needs. We write it unconditionally, even when the
 // generateGoRuntimeObjects feature is off: an unused requirement is harmless to
 // `go build`, and one set of module files is one thing fewer to maintain and
-// test. apimachinery is pinned to the version the Go function template uses, so
-// a function consuming the models via a replace statement still resolves
-// everything from the template's go.sum.
-const goModContents = `module dev.crossplane.io/models
-
-go 1.24.0
-
-require (
-	github.com/oapi-codegen/runtime v1.1.0
-	k8s.io/apimachinery v0.33.0
-)
-
-require (
-	github.com/apapsch/go-jsonmerge/v2 v2.0.0 // indirect
-	github.com/fxamacker/cbor/v2 v2.7.0 // indirect
-	github.com/go-logr/logr v1.4.2 // indirect
-	github.com/gogo/protobuf v1.3.2 // indirect
-	github.com/google/uuid v1.6.0 // indirect
-	github.com/json-iterator/go v1.1.12 // indirect
-	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
-	github.com/modern-go/reflect2 v1.0.2 // indirect
-	github.com/x448/float16 v0.8.4 // indirect
-	golang.org/x/net v0.38.0 // indirect
-	golang.org/x/text v0.23.0 // indirect
-	gopkg.in/inf.v0 v0.9.1 // indirect
-	k8s.io/klog/v2 v2.130.1 // indirect
-	k8s.io/utils v0.0.0-20241104100929-3ea5e8cea738 // indirect
-	sigs.k8s.io/json v0.0.0-20241010143419-9aa6b5e7a4b3 // indirect
-	sigs.k8s.io/randfill v1.0.0 // indirect
-	sigs.k8s.io/structured-merge-diff/v4 v4.6.0 // indirect
-	sigs.k8s.io/yaml v1.4.0 // indirect
-)
-`
+// test.
+//
+//go:embed testdata/go-models/go.mod.tmpl
+var goModContents string
 
 // goSumContents is the contents of the go.sum we write for our generated models
 // module alongside the go.mod.
-const goSumContents = `github.com/RaveNoX/go-jsoncommentstrip v1.0.0/go.mod h1:78ihd09MekBnJnxpICcwzCMzGrKSKYe4AqU6PDYYpjk=
-github.com/apapsch/go-jsonmerge/v2 v2.0.0 h1:axGnT1gRIfimI7gJifB699GoE/oq+F2MU7Dml6nw9rQ=
-github.com/apapsch/go-jsonmerge/v2 v2.0.0/go.mod h1:lvDnEdqiQrp0O42VQGgmlKpxL1AP2+08jFMw88y4klk=
-github.com/bmatcuk/doublestar v1.1.1/go.mod h1:UD6OnuiIn0yFxxA2le/rnRU1G4RaI4UvFv1sNto9p6w=
-github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
-github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c=
-github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
-github.com/fxamacker/cbor/v2 v2.7.0 h1:iM5WgngdRBanHcxugY4JySA0nk1wZorNOpTgCMedv5E=
-github.com/fxamacker/cbor/v2 v2.7.0/go.mod h1:pxXPTn3joSm21Gbwsv0w9OSA2y1HFR9qXEeXQVeNoDQ=
-github.com/go-logr/logr v1.4.2 h1:6pFjapn8bFcIbiKo3XT4j/BhANplGihG6tvd+8rYgrY=
-github.com/go-logr/logr v1.4.2/go.mod h1:9T104GzyrTigFIr8wt5mBrctHMim0Nb2HLGrmQ40KvY=
-github.com/gogo/protobuf v1.3.2 h1:Ov1cvc58UF3b5XjBnZv7+opcTcQFZebYjWzi34vdm4Q=
-github.com/gogo/protobuf v1.3.2/go.mod h1:P1XiOD3dCwIKUDQYPy72D8LYyHL2YPYrpS2s69NZV8Q=
-github.com/google/go-cmp v0.5.9/go.mod h1:17dUlkBOakJ0+DkrSSNjCkIjxS6bF9zb3elmeNGIjoY=
-github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
-github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX3N/iU=
-github.com/google/gofuzz v1.0.0/go.mod h1:dBl0BpW6vV/+mYPU4Po3pmUjxk6FQPldtuIdl/M65Eg=
-github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
-github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
-github.com/json-iterator/go v1.1.12 h1:PV8peI4a0ysnczrg+LtxykD8LfKY9ML6u2jnxaEnrnM=
-github.com/json-iterator/go v1.1.12/go.mod h1:e30LSqwooZae/UwlEbR2852Gd8hjQvJoHmT4TnhNGBo=
-github.com/juju/gnuflag v0.0.0-20171113085948-2ce1bb71843d/go.mod h1:2PavIy+JPciBPrBUjwbNvtwB6RQlve+hkpll6QSNmOE=
-github.com/kisielk/errcheck v1.5.0/go.mod h1:pFxgyoBC7bSaBwPgfKdkLd5X25qrDl4LWUI2bnpBCr8=
-github.com/kisielk/gotool v1.0.0/go.mod h1:XhKaO+MFFWcvkIS/tQcRk01m1F5IRFswLeQ+oQHNcck=
-github.com/modern-go/concurrent v0.0.0-20180228061459-e0a39a4cb421/go.mod h1:6dJC0mAP4ikYIbvyc7fijjWJddQyLn8Ig3JB5CqoB9Q=
-github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd h1:TRLaZ9cD/w8PVh93nsPXa1VrQ6jlwL5oN8l14QlcNfg=
-github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd/go.mod h1:6dJC0mAP4ikYIbvyc7fijjWJddQyLn8Ig3JB5CqoB9Q=
-github.com/modern-go/reflect2 v1.0.2 h1:xBagoLtFs94CBntxluKeaWgTMpvLxC4ur3nMaC9Gz0M=
-github.com/modern-go/reflect2 v1.0.2/go.mod h1:yWuevngMOJpCy52FWWMvUC8ws7m/LJsjYzDa0/r8luk=
-github.com/oapi-codegen/runtime v1.1.0 h1:rJpoNUawn5XTvekgfkvSZr0RqEnoYpFkyvrzfWeFKWM=
-github.com/oapi-codegen/runtime v1.1.0/go.mod h1:BeSfBkWWWnAnGdyS+S/GnlbmHKzf8/hwkvelJZDeKA8=
-github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=
-github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
-github.com/spf13/pflag v1.0.5 h1:iy+VFUOCP1a+8yFto/drg2CJ5u0yRoB7fZw3DKv/JXA=
-github.com/spf13/pflag v1.0.5/go.mod h1:McXfInJRrz4CZXVZOBLb0bTZqETkiAhM9Iw0y3An2Bg=
-github.com/spkg/bom v0.0.0-20160624110644-59b7046e48ad/go.mod h1:qLr4V1qq6nMqFKkMo8ZTx3f+BZEkzsRUY10Xsm2mwU0=
-github.com/stretchr/objx v0.1.0/go.mod h1:HFkY916IF+rwdDfMAkV7OtwuqBVzrE8GR6GFx+wExME=
-github.com/stretchr/testify v1.3.0/go.mod h1:M5WIy9Dh21IEIfnGCwXGc5bZfKNJtfHm1UVUgZn+9EI=
-github.com/stretchr/testify v1.10.0 h1:Xv5erBjTwe/5IxqUQTdXv5kgmIvbHo3QQyRwhJsOfJA=
-github.com/stretchr/testify v1.10.0/go.mod h1:r2ic/lqez/lEtzL7wO/rwa5dbSLXVDPFyf8C91i36aY=
-github.com/x448/float16 v0.8.4 h1:qLwI1I70+NjRFUR3zs1JPUCgaCXSh3SW62uAKT1mSBM=
-github.com/x448/float16 v0.8.4/go.mod h1:14CWIYCyZA/cWjXOioeEpHeN/83MdbZDRQHoFcYsOfg=
-github.com/yuin/goldmark v1.1.27/go.mod h1:3hX8gzYuyVAZsxl0MRgGTJEmQBFcNTphYh9decYSb74=
-github.com/yuin/goldmark v1.2.1/go.mod h1:3hX8gzYuyVAZsxl0MRgGTJEmQBFcNTphYh9decYSb74=
-golang.org/x/crypto v0.0.0-20190308221718-c2843e01d9a2/go.mod h1:djNgcEr1/C05ACkg1iLfiJU5Ep61QUkGW8qpdssI0+w=
-golang.org/x/crypto v0.0.0-20191011191535-87dc89f01550/go.mod h1:yigFU9vqHzYiE8UmvKecakEJjdnWj3jj499lnFckfCI=
-golang.org/x/crypto v0.0.0-20200622213623-75b288015ac9/go.mod h1:LzIPMQfyMNhhGPhUkYOs5KpL4U8rLKemX1yGLhDgUto=
-golang.org/x/mod v0.2.0/go.mod h1:s0Qsj1ACt9ePp/hMypM3fl4fZqREWJwdYDEqhRiZZUA=
-golang.org/x/mod v0.3.0/go.mod h1:s0Qsj1ACt9ePp/hMypM3fl4fZqREWJwdYDEqhRiZZUA=
-golang.org/x/net v0.0.0-20190404232315-eb5bcb51f2a3/go.mod h1:t9HGtf8HONx5eT2rtn7q6eTqICYqUVnKs3thJo3Qplg=
-golang.org/x/net v0.0.0-20190620200207-3b0461eec859/go.mod h1:z5CRVTTTmAJ677TzLLGU+0bjPO0LkuOLi4/5GtJWs/s=
-golang.org/x/net v0.0.0-20200226121028-0de0cce0169b/go.mod h1:z5CRVTTTmAJ677TzLLGU+0bjPO0LkuOLi4/5GtJWs/s=
-golang.org/x/net v0.0.0-20201021035429-f5854403a974/go.mod h1:sp8m0HH+o8qH0wwXwYZr8TS3Oi6o0r6Gce1SSxlDquU=
-golang.org/x/net v0.38.0 h1:vRMAPTMaeGqVhG5QyLJHqNDwecKTomGeqbnfZyKlBI8=
-golang.org/x/net v0.38.0/go.mod h1:ivrbrMbzFq5J41QOQh0siUuly180yBYtLp+CKbEaFx8=
-golang.org/x/sync v0.0.0-20190423024810-112230192c58/go.mod h1:RxMgew5VJxzue5/jJTE5uejpjVlOe/izrB70Jof72aM=
-golang.org/x/sync v0.0.0-20190911185100-cd5d95a43a6e/go.mod h1:RxMgew5VJxzue5/jJTE5uejpjVlOe/izrB70Jof72aM=
-golang.org/x/sync v0.0.0-20201020160332-67f06af15bc9/go.mod h1:RxMgew5VJxzue5/jJTE5uejpjVlOe/izrB70Jof72aM=
-golang.org/x/sys v0.0.0-20190215142949-d0b11bdaac8a/go.mod h1:STP8DvDyc/dI5b8T5hshtkjS+E42TnysNCUPdjciGhY=
-golang.org/x/sys v0.0.0-20190412213103-97732733099d/go.mod h1:h1NjWce9XRLGQEsW7wpKNCjG9DtNlClVuFLEZdDNbEs=
-golang.org/x/sys v0.0.0-20200930185726-fdedc70b468f/go.mod h1:h1NjWce9XRLGQEsW7wpKNCjG9DtNlClVuFLEZdDNbEs=
-golang.org/x/text v0.3.0/go.mod h1:NqM8EUOU14njkJ3fqMW+pc6Ldnwhi/IjpwHt7yyuwOQ=
-golang.org/x/text v0.3.3/go.mod h1:5Zoc/QRtKVWzQhOtBMvqHzDpF6irO9z98xDceosuGiQ=
-golang.org/x/text v0.23.0 h1:D71I7dUrlY+VX0gQShAThNGHFxZ13dGLBHQLVl1mJlY=
-golang.org/x/text v0.23.0/go.mod h1:/BLNzu4aZCJ1+kcD0DNRotWKage4q2rGVAg4o22unh4=
-golang.org/x/tools v0.0.0-20180917221912-90fa682c2a6e/go.mod h1:n7NCudcB/nEzxVGmLbDWY5pfWTLqBcC2KZ6jyYvM4mQ=
-golang.org/x/tools v0.0.0-20191119224855-298f0cb1881e/go.mod h1:b+2E5dAYhXwXZwtnZ6UAqBI28+e2cm9otk0dWdXHAEo=
-golang.org/x/tools v0.0.0-20200619180055-7c47624df98f/go.mod h1:EkVYQZoAsY45+roYkvgYkIh4xh/qjgUK9TdY2XT94GE=
-golang.org/x/tools v0.0.0-20210106214847-113979e3529a/go.mod h1:emZCQorbCU4vsT4fOWvOPXz4eW1wZW4PmDk9uLelYpA=
-golang.org/x/xerrors v0.0.0-20190717185122-a985d3407aa7/go.mod h1:I/5z698sn9Ka8TeJc9MKroUUfqBBauWjQqLJ2OPfmY0=
-golang.org/x/xerrors v0.0.0-20191011141410-1b5146add898/go.mod h1:I/5z698sn9Ka8TeJc9MKroUUfqBBauWjQqLJ2OPfmY0=
-golang.org/x/xerrors v0.0.0-20191204190536-9bdfabe68543/go.mod h1:I/5z698sn9Ka8TeJc9MKroUUfqBBauWjQqLJ2OPfmY0=
-golang.org/x/xerrors v0.0.0-20200804184101-5ec99f83aff1/go.mod h1:I/5z698sn9Ka8TeJc9MKroUUfqBBauWjQqLJ2OPfmY0=
-gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405 h1:yhCVgyC4o1eVCa2tZl7eS0r+SDo693bJlVdllGtEeKM=
-gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8huTwlJQCZ016jof/cbN4VW5Yz0=
-gopkg.in/inf.v0 v0.9.1 h1:73M5CoZyi3ZLMOyDlQh031Cx6N9NDJ2Vvfl76EDAgDc=
-gopkg.in/inf.v0 v0.9.1/go.mod h1:cWUDdTG/fYaXco+Dcufb5Vnc6Gp2YChqWtbxRZE0mXw=
-gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=
-gopkg.in/yaml.v3 v3.0.1/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
-k8s.io/apimachinery v0.33.0 h1:1a6kHrJxb2hs4t8EE5wuR/WxKDwGN1FKH3JvDtA0CIQ=
-k8s.io/apimachinery v0.33.0/go.mod h1:BHW0YOu7n22fFv/JkYOEfkUYNRN0fj0BlvMFWA7b+SM=
-k8s.io/klog/v2 v2.130.1 h1:n9Xl7H1Xvksem4KFG4PYbdQCQxqc/tTUyrgXaOhHSzk=
-k8s.io/klog/v2 v2.130.1/go.mod h1:3Jpz1GvMt720eyJH1ckRHK1EDfpxISzJ7I9OYgaDtPE=
-k8s.io/utils v0.0.0-20241104100929-3ea5e8cea738 h1:M3sRQVHv7vB20Xc2ybTt7ODCeFj6JSWYFzOFnYeS6Ro=
-k8s.io/utils v0.0.0-20241104100929-3ea5e8cea738/go.mod h1:OLgZIPagt7ERELqWJFomSt595RzquPNLL48iOWgYOg0=
-sigs.k8s.io/json v0.0.0-20241010143419-9aa6b5e7a4b3 h1:/Rv+M11QRah1itp8VhT6HoVx1Ray9eB4DBr+K+/sCJ8=
-sigs.k8s.io/json v0.0.0-20241010143419-9aa6b5e7a4b3/go.mod h1:18nIHnGi6636UCz6m8i4DhaJ65T6EruyzmoQqI2BVDo=
-sigs.k8s.io/randfill v0.0.0-20250304075658-069ef1bbf016/go.mod h1:XeLlZ/jmk4i1HRopwe7/aU3H5n1zNUcX6TM94b3QxOY=
-sigs.k8s.io/randfill v1.0.0 h1:JfjMILfT8A6RbawdsK2JXGBR5AQVfd+9TbzrlneTyrU=
-sigs.k8s.io/randfill v1.0.0/go.mod h1:XeLlZ/jmk4i1HRopwe7/aU3H5n1zNUcX6TM94b3QxOY=
-sigs.k8s.io/structured-merge-diff/v4 v4.6.0 h1:IUA9nvMmnKWcj5jl84xn+T5MnlZKThmUW1TdblaLVAc=
-sigs.k8s.io/structured-merge-diff/v4 v4.6.0/go.mod h1:dDy58f92j70zLsuZVuUX5Wp9vtxXpaZnkPGWeqDfCps=
-sigs.k8s.io/yaml v1.4.0 h1:Mk1wCc2gy/F0THH0TAp1QYyJNzRm2KCLy3o5ASXVI5E=
-sigs.k8s.io/yaml v1.4.0/go.mod h1:Ejl7/uTz7PSA4eKMyQCUTnhZYNmLIl+5c2lQPGR2BPY=
-`
+//
+//go:embed testdata/go-models/go.sum
+var goSumContents string
 
 // goImportsTemplate replaces the default import template for oapi-codegen,
 // since it contains many imports we don't use and will thus result in code that
@@ -209,6 +102,7 @@ const goImportsTemplate = `// Package {{.PackageName}} contains generated models
 package {{.PackageName}}
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -226,6 +120,7 @@ import (
 
 // Use the following to avoid unused import errors.
 var (
+	_ *bytes.Buffer   = nil
 	_ *time.Time      = nil
 	_ json.RawMessage = nil
 	_ = fmt.Errorf
@@ -237,10 +132,24 @@ var (
 // goGenerator generates Go models. accessors controls whether GetX/SetX
 // accessor methods are emitted for the generated structs; runtimeObjects
 // controls whether DeepCopy / runtime.Object methods and per-package
-// AddToScheme helpers are emitted.
+// AddToScheme helpers are emitted; requiredObjectFields controls whether a
+// required object-typed property generates as a non-pointer value (see
+// goRemoveRequired) instead of the all-pointer/all-optional default.
 type goGenerator struct {
-	accessors      bool
-	runtimeObjects bool
+	accessors            bool
+	runtimeObjects       bool
+	requiredObjectFields bool
+}
+
+// requiredMutator returns the required-field mutator matching g's
+// requiredObjectFields setting: goRemoveRequired when enabled, or
+// goRemoveRequiredAll (the pre-existing, all-fields-optional behavior)
+// when disabled.
+func (g goGenerator) requiredMutator() func(*spec3.OpenAPI) {
+	if g.requiredObjectFields {
+		return goRemoveRequired
+	}
+	return goRemoveRequiredAll
 }
 
 func (goGenerator) Language() string {
@@ -301,7 +210,7 @@ func (g goGenerator) GenerateFromCRD(_ context.Context, fromFS afero.Fs, _ runne
 			goRenameTypes,
 			goRenameEnums,
 			goReplaceNumberWithInt,
-			goRemoveRequired,
+			g.requiredMutator(),
 			goReferenceK8sTypesForCRDs(g.runtimeObjects),
 			goRemoveK8s,
 			goKeepOnlyComponents,
@@ -317,6 +226,10 @@ func (g goGenerator) GenerateFromCRD(_ context.Context, fromFS afero.Fs, _ runne
 		code, err = applyRuntimeObjects(code, g.runtimeObjects)
 		if err != nil {
 			return nil, err
+		}
+		code, err = addManagedFieldsMarshalers(code)
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to generate Go model MarshalJSON methods")
 		}
 		code, err = applyAccessors(code, g.accessors)
 		if err != nil {
@@ -381,7 +294,7 @@ func (g goGenerator) generateSharedK8sPackage(schemaFS afero.Fs, pkg string, sch
 		goRenameTypes,
 		goRenameEnums,
 		goReplaceNumberWithInt,
-		goRemoveRequired,
+		g.requiredMutator(),
 		refMutator,
 	)
 	if err != nil {
@@ -407,6 +320,10 @@ func (g goGenerator) generateSharedK8sPackage(schemaFS afero.Fs, pkg string, sch
 	code, err = applyRuntimeObjects(code, g.runtimeObjects)
 	if err != nil {
 		return err
+	}
+	code, err = addManagedFieldsMarshalers(code)
+	if err != nil {
+		return errors.Wrap(err, "failed to generate Go model MarshalJSON methods")
 	}
 	code, err = applyAccessors(code, g.accessors)
 	if err != nil {
@@ -797,30 +714,239 @@ func goRetypeSchema(schema *spec.Schema, oldType, newType string) {
 	}
 }
 
-// goRemoveRequired removes the required fields from schemas. We want all fields
-// in our generated models to be optional (so functions can set only the fields
-// they wish to own).
+// goRemoveRequired removes required-ness from every field except required
+// object-typed properties, which keep it so oapi-codegen generates them as
+// non-pointer values. That matches how real Kubernetes types declare
+// required nested objects (e.g. a managed resource's Spec.ForProvider): the
+// zero value marshals as `{}`, satisfying the CRD's required-key check
+// without a caller ever setting it. Everything else keeps this generator's
+// all-pointer/all-optional convention, since DeepCopy and accessor
+// generation assume it.
+//
+// Gated behind the features.generateGoRequiredObjectFields config flag (see
+// goGenerator.requiredObjectFields); goRemoveRequiredAll is used instead when
+// the flag is disabled.
 func goRemoveRequired(s *spec3.OpenAPI) {
-	for _, schema := range s.Components.Schemas {
-		schema.Required = nil
-		goRemovePropertiesRequired(schema.Properties)
+	schemas := s.Components.Schemas
+	reaches := goRequiredValueReachability(schemas)
+	for name, schema := range schemas {
+		schema.Required = filterRequiredObjectFields(name, schema.Required, schema.Properties, schemas, reaches)
+		goRemovePropertiesRequired(name, schema.Properties, schemas, reaches)
 		if schema.Items != nil {
-			goRemovePropertiesRequired(schema.Items.Schema.Properties)
+			// Items sit behind a slice, which already breaks value
+			// containment, so there's no root to defend against here.
+			goRemovePropertiesRequired("", schema.Items.Schema.Properties, schemas, reaches)
 		}
 	}
 }
 
-func goRemovePropertiesRequired(props map[string]spec.Schema) {
+// goRemovePropertiesRequired filters props' nested required lists. root is
+// the named component schema these properties are, by value, ultimately
+// part of; it's threaded through unchanged into nested inline properties,
+// and cleared (disabling the cycle check in filterRequiredObjectFields) when
+// descending into an Items schema, since a slice element doesn't contribute
+// to its container's size.
+func goRemovePropertiesRequired(root string, props map[string]spec.Schema, schemas map[string]*spec.Schema, reaches map[string]map[string]bool) {
 	for name, prop := range props {
-		prop.Required = nil
-		goRemovePropertiesRequired(prop.Properties)
+		prop.Required = filterRequiredObjectFields(root, prop.Required, prop.Properties, schemas, reaches)
+		goRemovePropertiesRequired(root, prop.Properties, schemas, reaches)
 		if prop.Items != nil {
-			prop.Items.Schema.Required = nil
-			goRemovePropertiesRequired(prop.Items.Schema.Properties)
+			prop.Items.Schema.Required = filterRequiredObjectFields("", prop.Items.Schema.Required, prop.Items.Schema.Properties, schemas, reaches)
+			goRemovePropertiesRequired("", prop.Items.Schema.Properties, schemas, reaches)
 		}
 
 		props[name] = prop
 	}
+}
+
+// goRemoveRequiredAll unconditionally clears every schema's required list, so
+// every generated field is optional and callers can set only the fields they
+// wish to own. This is goRemoveRequired's behavior with
+// features.generateGoRequiredObjectFields disabled.
+func goRemoveRequiredAll(s *spec3.OpenAPI) {
+	for _, schema := range s.Components.Schemas {
+		schema.Required = nil
+		goRemoveAllPropertiesRequired(schema.Properties)
+		if schema.Items != nil {
+			goRemoveAllPropertiesRequired(schema.Items.Schema.Properties)
+		}
+	}
+}
+
+func goRemoveAllPropertiesRequired(props map[string]spec.Schema) {
+	for name, prop := range props {
+		prop.Required = nil
+		goRemoveAllPropertiesRequired(prop.Properties)
+		if prop.Items != nil {
+			prop.Items.Schema.Required = nil
+			goRemoveAllPropertiesRequired(prop.Items.Schema.Properties)
+		}
+
+		props[name] = prop
+	}
+}
+
+// filterRequiredObjectFields returns the subset of required naming a
+// struct-shaped property (see isStructShapedProperty) that doesn't also
+// close a value cycle back to root; those are the only properties allowed
+// to stay required. Returns nil, not an empty slice, so the emitted OpenAPI
+// has no empty `required: []`.
+func filterRequiredObjectFields(root string, required []string, props map[string]spec.Schema, schemas map[string]*spec.Schema, reaches map[string]map[string]bool) []string {
+	var kept []string
+	for _, name := range required {
+		prop, ok := props[name]
+		if !ok || !isStructShapedProperty(prop, schemas) {
+			continue
+		}
+		if root != "" {
+			if target := schemaRefName(prop); target != "" && (target == root || reaches[target][root]) {
+				continue
+			}
+		}
+		kept = append(kept, name)
+	}
+	return kept
+}
+
+// isStructShapedProperty reports whether prop is the kind of object schema
+// oapi-codegen generates as a Go struct rather than a bare map. That's true
+// whenever it has named properties, whether or not it also allows additional
+// properties: oapi-codegen v2 emits a struct with a field per named property
+// plus an extra AdditionalProperties map field, not a plain map, once any
+// named properties are present. Only a map-only object (additionalProperties
+// with no named properties), or a scalar/array, is excluded.
+//
+// A direct $ref, or an allOf with exactly one element that is itself a $ref,
+// has no inline properties of its own (e.g. Kubernetes' OpenAPI shapes a
+// required nested object as `{allOf: [{$ref: "#/components/schemas/Foo"}]}`
+// to attach a description/default alongside the reference), so it's resolved
+// against schemas first — but only when prop has no properties of its own.
+// A $ref or allOf alongside sibling inline properties, or an allOf with more
+// than one element, is excluded even though oapi-codegen v2.8 may resolve
+// one of its members to a struct: in either shape, oapi-codegen merges the
+// result into an anonymous inline struct literal, not a reference to a named
+// local type. An anonymous struct can't be given a DeepCopyInto method and
+// isn't a locally declared struct this generator's accessors/DeepCopy code
+// can recognize, so treating it as struct-shaped would produce a shallow,
+// aliasing DeepCopy. Only a lone $ref (direct, or the sole allOf member)
+// with no sibling properties resolves to a named type and is safe.
+//
+// A ref to one of the k8s API machinery types goReferenceK8sType moves into a
+// separately generated shared package is excluded even though it resolves to
+// a struct: it becomes a cross-package value type, and this generator's
+// accessors and DeepCopy machinery only special-case a non-pointer field that
+// is a locally declared struct, so such a field must stay a pointer.
+func isStructShapedProperty(prop spec.Schema, schemas map[string]*spec.Schema) bool {
+	if ref := schemaRef(prop); ref.String() != "" && isK8sSharedTypeRef(ref.String()) {
+		return false
+	}
+	if len(prop.Properties) > 0 {
+		return prop.Ref.String() == "" && len(prop.AllOf) == 0
+	}
+	if len(prop.AllOf) > 1 {
+		return false
+	}
+	return len(resolveLocalSchemaRef(prop, schemas).Properties) > 0
+}
+
+// schemaRef returns prop's direct $ref, or the $ref of an allOf with exactly
+// one element, or the zero Ref if prop isn't ref-shaped.
+func schemaRef(prop spec.Schema) spec.Ref {
+	if prop.Ref.String() != "" {
+		return prop.Ref
+	}
+	if len(prop.AllOf) == 1 {
+		return prop.AllOf[0].Ref
+	}
+	return spec.Ref{}
+}
+
+// schemaRefName returns the component name schemaRef(prop) names, or "" if
+// prop isn't ref-shaped.
+func schemaRefName(prop spec.Schema) string {
+	ref := schemaRef(prop)
+	return strings.TrimPrefix(ref.String(), "#/components/schemas/")
+}
+
+// resolveLocalSchemaRef follows prop's direct $ref, or the $ref of an allOf
+// with exactly one element, to the schema it names in schemas. Returns prop
+// unchanged if it isn't ref-shaped, or if the ref doesn't resolve locally.
+func resolveLocalSchemaRef(prop spec.Schema, schemas map[string]*spec.Schema) spec.Schema {
+	name := schemaRefName(prop)
+	if name == "" {
+		return prop
+	}
+	if resolved, ok := schemas[name]; ok && resolved != nil {
+		return *resolved
+	}
+	return prop
+}
+
+// goRequiredValueReachability returns, for each named component schema, the
+// set of other named component schemas it would contain by value if every
+// eligible required object-typed field were kept non-pointer. It's computed
+// once, up front, over the unmodified schema graph, so the result doesn't
+// depend on the order goRemoveRequired happens to visit schemas in.
+//
+// filterRequiredObjectFields uses it to keep a required $ref pointer-shaped
+// when the alternative would make oapi-codegen emit a Go struct that
+// contains itself by value — directly, or through another schema's own
+// required fields (e.g. two schemas requiring each other) — which doesn't
+// compile.
+func goRequiredValueReachability(schemas map[string]*spec.Schema) map[string]map[string]bool {
+	edges := make(map[string]map[string]bool, len(schemas))
+	for name, schema := range schemas {
+		edges[name] = requiredValueEdges(schema.Properties, schema.Required, schemas)
+	}
+
+	reaches := make(map[string]map[string]bool, len(edges))
+	for name := range edges {
+		reaches[name] = reachableFrom(name, edges)
+	}
+	return reaches
+}
+
+// requiredValueEdges returns the component schema names that required's
+// struct-shaped fields (see isStructShapedProperty) reference by value,
+// following nested inline structs but stopping at the first $ref — that's
+// the next node in the graph, walked separately. It doesn't follow Items or
+// AdditionalProperties: a slice or map already breaks value containment, so
+// they can't be part of a value cycle.
+func requiredValueEdges(props map[string]spec.Schema, required []string, schemas map[string]*spec.Schema) map[string]bool {
+	edges := map[string]bool{}
+	for _, name := range required {
+		prop, ok := props[name]
+		if !ok || !isStructShapedProperty(prop, schemas) {
+			continue
+		}
+		if target := schemaRefName(prop); target != "" {
+			edges[target] = true
+			continue
+		}
+		for target := range requiredValueEdges(prop.Properties, prop.Required, schemas) {
+			edges[target] = true
+		}
+	}
+	return edges
+}
+
+// reachableFrom returns every node reachable from start by following edges,
+// including start itself if some path cycles back to it.
+func reachableFrom(start string, edges map[string]map[string]bool) map[string]bool {
+	seen := map[string]bool{}
+	queue := []string{start}
+	for len(queue) > 0 {
+		next := queue[0]
+		queue = queue[1:]
+		for target := range edges[next] {
+			if seen[target] {
+				continue
+			}
+			seen[target] = true
+			queue = append(queue, target)
+		}
+	}
+	return seen
 }
 
 // goReferenceK8sTypes returns a mutator that converts all references to k8s
@@ -853,19 +979,9 @@ func goReferenceK8sType(schema *spec.Schema, useRealMeta bool) {
 }
 
 func goReferenceK8sTypeWithMetaPath(schema *spec.Schema, useCorePath, useRealMeta bool) {
-	// Helper function to check if a reference is a k8s type
-	isK8sRef := func(ref string) bool {
-		return strings.Contains(ref, k8sPkgMetaV1) ||
-			strings.Contains(ref, k8sPkgCoreV1) ||
-			strings.Contains(ref, k8sPkgRuntime) ||
-			strings.Contains(ref, k8sPkgIntStr) ||
-			strings.Contains(ref, k8sPkgResource) ||
-			strings.Contains(ref, k8sPkgAutoscalingV1)
-	}
-
 	// Handle direct reference
 	ref := schema.Ref.String()
-	if isK8sRef(ref) {
+	if isK8sSharedTypeRef(ref) {
 		tryReplaceK8sTypeWithMetaPath(schema, ref, useCorePath, useRealMeta)
 		// Clear the original reference after replacement
 		schema.Ref = spec.Ref{}
@@ -874,7 +990,7 @@ func goReferenceK8sTypeWithMetaPath(schema *spec.Schema, useCorePath, useRealMet
 	// Handle AllOf - if all schemas in AllOf are k8s refs, we can replace the whole schema
 	allK8s := true
 	for _, one := range schema.AllOf {
-		if one.Ref.String() == "" || !isK8sRef(one.Ref.String()) {
+		if one.Ref.String() == "" || !isK8sSharedTypeRef(one.Ref.String()) {
 			allK8s = false
 			break
 		}
@@ -1273,7 +1389,7 @@ func generateK8sPackageCode(pkg string, schemas map[string]*spec.Schema, schemaF
 		goRenameTypes,
 		goRenameEnums,
 		goReplaceNumberWithInt,
-		goRemoveRequired,
+		g.requiredMutator(),
 		goReferenceK8sTypes(g.runtimeObjects),
 		addGVKDefaults,
 	)
@@ -1299,6 +1415,10 @@ func generateK8sPackageCode(pkg string, schemas map[string]*spec.Schema, schemaF
 	code, err = applyRuntimeObjects(code, g.runtimeObjects)
 	if err != nil {
 		return err
+	}
+	code, err = addManagedFieldsMarshalers(code)
+	if err != nil {
+		return errors.Wrap(err, "failed to generate Go model MarshalJSON methods")
 	}
 	code, err = applyAccessors(code, g.accessors)
 	if err != nil {
@@ -1457,7 +1577,7 @@ func generateGVKGroupCode(gvkKey string, schemas map[string]*spec.Schema, openAP
 		goRenameTypes,
 		goRenameEnums,
 		goReplaceNumberWithInt,
-		goRemoveRequired,
+		g.requiredMutator(),
 		goReferenceK8sTypes(g.runtimeObjects),
 		goRemoveK8s,
 		goKeepOnlyComponents,
@@ -1474,6 +1594,10 @@ func generateGVKGroupCode(gvkKey string, schemas map[string]*spec.Schema, openAP
 	code, err = applyRuntimeObjects(code, g.runtimeObjects)
 	if err != nil {
 		return err
+	}
+	code, err = addManagedFieldsMarshalers(code)
+	if err != nil {
+		return errors.Wrap(err, "failed to generate Go model MarshalJSON methods")
 	}
 	code, err = applyAccessors(code, g.accessors)
 	if err != nil {

@@ -26,6 +26,7 @@ import (
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 
+	"github.com/crossplane/cli/v2/internal/plural"
 	"github.com/crossplane/cli/v2/pkg/symbols"
 	pkgvalidate "github.com/crossplane/cli/v2/pkg/validate"
 )
@@ -118,7 +119,8 @@ func (yamlRenderer) Render(result *pkgvalidate.ValidationResult, w io.Writer, _ 
 //     the prefix chosen by the error's Type — [!] for defaulting (a
 //     warning), [x] for schema/CEL/unknown-field failures.
 //
-// A trailing summary line lists totals.
+// When the file of a resource is known, its lines start with it, after the
+// marker, as "file: ". A trailing summary line lists totals.
 type textRenderer struct{}
 
 // Render implements Renderer. The outer switch over ValidationStatus
@@ -128,19 +130,20 @@ type textRenderer struct{}
 func (textRenderer) Render(result *pkgvalidate.ValidationResult, w io.Writer, opts Options) error {
 	for _, r := range result.Resources {
 		gvk := fmt.Sprintf("%s, Kind=%s", r.APIVersion, r.Kind)
+		prefix := sourcePrefix(r)
 		var line string
 		switch r.Status {
 		case pkgvalidate.ValidationStatusMissingSchema:
-			line = fmt.Sprintf(symbols.MarkerWarning+" could not find CRD/XRD for: %s\n", gvk)
+			line = fmt.Sprintf(symbols.MarkerWarning+" %scould not find CRD/XRD for: %s\n", prefix, gvk)
 		case pkgvalidate.ValidationStatusValid:
 			if opts.SkipSuccessResults {
 				continue
 			}
-			line = fmt.Sprintf(symbols.MarkerSuccess+" %s, %s validated successfully\n", gvk, r.Name)
+			line = fmt.Sprintf(symbols.MarkerSuccess+" %s%s, %s validated successfully\n", prefix, gvk, r.Name)
 		case pkgvalidate.ValidationStatusInvalid, pkgvalidate.ValidationStatusDefaultingFailed:
 			var sb strings.Builder
 			for _, e := range r.Errors {
-				sb.WriteString(textErrorLine(gvk, r.Name, e))
+				sb.WriteString(textErrorLine(prefix, gvk, r.Name, e))
 			}
 			line = sb.String()
 		}
@@ -148,24 +151,43 @@ func (textRenderer) Render(result *pkgvalidate.ValidationResult, w io.Writer, op
 			return errors.Wrap(err, "cannot write validation result")
 		}
 	}
-	_, err := fmt.Fprintf(w, "Total %d resources: %d missing schemas, %d success cases, %d failure cases\n",
-		result.Summary.Total, result.Summary.MissingSchemas, result.Summary.Valid, result.Summary.Invalid)
+	_, err := fmt.Fprintln(w, summaryLine(result.Summary))
 	return errors.Wrap(err, "cannot write validation result")
+}
+
+// sourcePrefix returns the file of the resource followed by ": ", to start its
+// lines with, or "" when the file is not known.
+func sourcePrefix(r pkgvalidate.ResourceValidationResult) string {
+	if r.Source == "" {
+		return ""
+	}
+
+	return r.Source + ": "
+}
+
+// summaryLine builds the trailing summary line, pluralizing each noun
+// according to its count.
+func summaryLine(s pkgvalidate.ValidationSummary) string {
+	return fmt.Sprintf("Total %s: %s, %s, %s",
+		plural.Format(s.Total, "resource", "resources"),
+		plural.Format(s.MissingSchemas, "missing schema", "missing schemas"),
+		plural.Format(s.Valid, "success case", "success cases"),
+		plural.Format(s.Invalid, "failure case", "failure cases"))
 }
 
 // textErrorLine returns the rendered text for a single
 // FieldValidationError. Defaulting failures use the warning marker;
 // schema, CEL, and unknown-field errors use the error marker.
-func textErrorLine(gvk, name string, e pkgvalidate.FieldValidationError) string {
+func textErrorLine(prefix, gvk, name string, e pkgvalidate.FieldValidationError) string {
 	switch e.Type {
 	case pkgvalidate.FieldErrorTypeDefaulting:
-		return fmt.Sprintf(symbols.MarkerWarning+" failed to apply defaults for %s, %s: %s\n", gvk, name, e.Message)
+		return fmt.Sprintf(symbols.MarkerWarning+" %sfailed to apply defaults for %s, %s: %s\n", prefix, gvk, name, e.Message)
 	case pkgvalidate.FieldErrorTypeCEL:
-		return fmt.Sprintf(symbols.MarkerFail+" CEL validation error %s, %s : %s\n", gvk, name, e.Message)
+		return fmt.Sprintf(symbols.MarkerFail+" %sCEL validation error %s, %s : %s\n", prefix, gvk, name, e.Message)
 	case pkgvalidate.FieldErrorTypeSchema, pkgvalidate.FieldErrorTypeUnknownField:
-		return fmt.Sprintf(symbols.MarkerFail+" schema validation error %s, %s : %s\n", gvk, name, e.Message)
+		return fmt.Sprintf(symbols.MarkerFail+" %sschema validation error %s, %s : %s\n", prefix, gvk, name, e.Message)
 	default:
 		// Breadcrumb for an unhandled FieldErrorType added without updating this switch.
-		return fmt.Sprintf(symbols.MarkerFail+" validation error %s, %s : %s\n", gvk, name, e.Message)
+		return fmt.Sprintf(symbols.MarkerFail+" %svalidation error %s, %s : %s\n", prefix, gvk, name, e.Message)
 	}
 }

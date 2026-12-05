@@ -17,6 +17,7 @@ limitations under the License.
 package load
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -588,6 +589,91 @@ spec:
 
 			if diff := cmp.Diff(tc.want.err, err, cmpopts.EquateErrors()); diff != "" {
 				t.Errorf("%s\nstreamToUnstructured(...): -want error, +got error:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}
+
+func TestDecodeDocuments(t *testing.T) {
+	composition := `apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: comp
+spec:
+  compositeTypeRef:
+    apiVersion: example.org/v1
+    kind: XExample
+  mode: Pipeline
+  pipeline:
+  - step: one
+    functionRef:
+      name: function-one
+    input:
+      apiVersion: example.org/v1
+      kind: Input
+      metadata:
+        name: input
+`
+
+	cases := map[string]struct {
+		reason             string
+		docs               []Document
+		skipPipelineInputs bool
+		want               []string // "Kind/name@source"
+		err                error
+	}{
+		"SourceAndLine": {
+			reason: "Each manifest has the source of its document.",
+			docs: []Document{
+				{Source: "a.yaml", Raw: []byte("apiVersion: v1\nkind: A\nmetadata:\n  name: a\n")},
+				{Source: "a.yaml", Raw: []byte("apiVersion: v1\nkind: B\nmetadata:\n  name: b\n")},
+			},
+			want: []string{"A/a@a.yaml", "B/b@a.yaml"},
+		},
+		"EmptyDocumentsAreDropped": {
+			reason: "A document with no content is not a manifest.",
+			docs: []Document{
+				{Source: "a.yaml", Raw: []byte("# only a comment\n")},
+				{Source: "b.yaml", Raw: []byte("apiVersion: v1\nkind: B\nmetadata:\n  name: b\n")},
+			},
+			want: []string{"B/b@b.yaml"},
+		},
+		"PipelineInputs": {
+			reason: "A Composition's pipeline inputs come with the source of the Composition.",
+			docs:   []Document{{Source: "c.yaml", Raw: []byte(composition)}},
+			want:   []string{"Input/input@c.yaml", "Composition/comp@c.yaml"},
+		},
+		"NotAManifest": {
+			reason: "A document that is not a Kubernetes object cannot be decoded.",
+			docs:   []Document{{Source: "bad.yaml", Raw: []byte("name: ci\njobs: {}\n")}},
+			err:    cmpopts.AnyError,
+		},
+		"SkipPipelineInputs": {
+			reason:             "With skipPipelineInputs, only the Composition is returned.",
+			docs:               []Document{{Source: "c.yaml", Raw: []byte(composition)}},
+			skipPipelineInputs: true,
+			want:               []string{"Composition/comp@c.yaml"},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got, err := DecodeDocuments(tc.docs, tc.skipPipelineInputs)
+			if diff := cmp.Diff(tc.err, err, cmpopts.EquateErrors()); diff != "" {
+				t.Fatalf("%s\nDecodeDocuments(...): -want error, +got error:\n%s", tc.reason, diff)
+			}
+
+			if tc.err != nil {
+				return
+			}
+
+			gotStrings := make([]string, 0, len(got))
+			for _, r := range got {
+				gotStrings = append(gotStrings, fmt.Sprintf("%s/%s@%s", r.GetKind(), r.GetName(), r.Source))
+			}
+
+			if diff := cmp.Diff(tc.want, gotStrings); diff != "" {
+				t.Errorf("%s\nDecodeDocuments(...): -want, +got:\n%s", tc.reason, diff)
 			}
 		})
 	}

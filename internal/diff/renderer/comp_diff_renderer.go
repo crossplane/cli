@@ -25,6 +25,8 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
+	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/plural"
 )
 
 const (
@@ -65,6 +67,7 @@ func NewDefaultCompDiffRenderer(logger logging.Logger, diffRenderer DiffRenderer
 // to r.opts.Stdout. Top-level errors are not printed; see CompDiffRenderer.
 func (r *DefaultCompDiffRenderer) RenderCompDiff(output *dt.CompDiffOutput) error {
 	stdout := r.opts.Stdout
+	ownedElsewhere := unhealthyOwnedElsewhere(output.Compositions)
 
 	for i, comp := range output.Compositions {
 		if i > 0 {
@@ -73,8 +76,23 @@ func (r *DefaultCompDiffRenderer) RenderCompDiff(output *dt.CompDiffOutput) erro
 			}
 		}
 
-		if err := r.renderComposition(&comp); err != nil {
+		if err := r.renderComposition(&comp, ownedElsewhere); err != nil {
 			return err
+		}
+	}
+
+	// What is not healthy before apply is summarized once for the run, as in plan output.
+	var t health.Tally
+
+	for _, comp := range output.Compositions {
+		for _, impact := range comp.ImpactAnalysis {
+			tallyComposite(&t, impact.ObjectReference, impact.Health, impact.Diffs)
+		}
+	}
+
+	if line := health.SummaryLine(t.Counts()); line != "" {
+		if _, err := fmt.Fprintf(stdout, "\n%s\n", line); err != nil {
+			return errors.Wrap(err, "cannot write health summary")
 		}
 	}
 
@@ -87,7 +105,7 @@ func (r *DefaultCompDiffRenderer) RenderCompDiff(output *dt.CompDiffOutput) erro
 // followed — only if it processed successfully — by the sections describing its effect on composites.
 // A composition that failed to process has no such sections to show; renderCompositionChanges
 // reported the error in their place.
-func (r *DefaultCompDiffRenderer) renderComposition(comp *dt.CompositionDiff) error {
+func (r *DefaultCompDiffRenderer) renderComposition(comp *dt.CompositionDiff, ownedElsewhere map[string]map[string]bool) error {
 	switch {
 	case r.opts.MinimizeComposition:
 		if err := r.renderMinimizedCompositionChanges(comp); err != nil {
@@ -100,7 +118,7 @@ func (r *DefaultCompDiffRenderer) renderComposition(comp *dt.CompositionDiff) er
 	}
 
 	if comp.Error == nil {
-		return r.renderCompositionImpact(comp)
+		return r.renderCompositionImpact(comp, ownedElsewhere)
 	}
 
 	return nil
@@ -109,7 +127,7 @@ func (r *DefaultCompDiffRenderer) renderComposition(comp *dt.CompositionDiff) er
 // renderCompositionImpact renders the sections describing how a composition affects its composites:
 // either the note standing in for them when their evaluation was skipped, or the affected-XR list and
 // the downstream impact analysis.
-func (r *DefaultCompDiffRenderer) renderCompositionImpact(comp *dt.CompositionDiff) error {
+func (r *DefaultCompDiffRenderer) renderCompositionImpact(comp *dt.CompositionDiff, ownedElsewhere map[string]map[string]bool) error {
 	if comp.ImpactAnalysisSkipped {
 		return r.renderSkippedComposition(comp)
 	}
@@ -126,7 +144,7 @@ func (r *DefaultCompDiffRenderer) renderCompositionImpact(comp *dt.CompositionDi
 	}
 
 	// Render impact analysis (downstream diffs)
-	return r.renderImpactAnalysis(comp)
+	return r.renderImpactAnalysis(comp, ownedElsewhere)
 }
 
 // renderSkippedComposition stands in for the affected-XR and impact-analysis sections when a
@@ -191,8 +209,8 @@ func (r *DefaultCompDiffRenderer) renderCompositionChanges(comp *dt.CompositionD
 // the second case would claim a guarantee the tool did not establish.
 func skippedMessage(impact dt.RevisionImpact) string {
 	if impact.CreatesRevision {
-		return fmt.Sprintf("Impact analysis skipped: --analyze-on=spec-change and this composition's spec is unchanged. Applying it still creates a new CompositionRevision that %d composite%s would adopt; whether that changes any rendered output was not evaluated. Pass --analyze-on=any-change to check.\n\n",
-			impact.RepointedComposites, pluralize(impact.RepointedComposites))
+		return fmt.Sprintf("Impact analysis skipped: --analyze-on=spec-change and this composition's spec is unchanged. Applying it still creates a new CompositionRevision that %s would adopt; whether that changes any rendered output was not evaluated. Pass --analyze-on=any-change to check.\n\n",
+			plural.Format(impact.RepointedComposites, "composite", "composites"))
 	}
 
 	return "Impact analysis skipped: this composition is identical to the cluster's, so applying it creates no new CompositionRevision and no composite resource could change as a result. Pass --analyze-on=always to evaluate them anyway.\n\n"
@@ -264,8 +282,8 @@ func revisionImpactMessage(impact dt.RevisionImpact) string {
 		return ""
 	}
 
-	return fmt.Sprintf("Applying this composition creates a new CompositionRevision, which %d composite%s would adopt.\n\n",
-		impact.RepointedComposites, pluralize(impact.RepointedComposites))
+	return fmt.Sprintf("Applying this composition creates a new CompositionRevision, which %s would adopt.\n\n",
+		plural.Format(impact.RepointedComposites, "composite", "composites"))
 }
 
 // writeNoDisplayableChanges reports a composition with no diff body to show. That covers two
@@ -403,7 +421,7 @@ func (r *DefaultCompDiffRenderer) renderAffectedResourcesList(comp *dt.Compositi
 }
 
 // renderImpactAnalysis renders the impact analysis section with downstream diffs.
-func (r *DefaultCompDiffRenderer) renderImpactAnalysis(comp *dt.CompositionDiff) error {
+func (r *DefaultCompDiffRenderer) renderImpactAnalysis(comp *dt.CompositionDiff, ownedElsewhere map[string]map[string]bool) error {
 	stdout := r.opts.Stdout
 
 	if _, err := fmt.Fprintf(stdout, headerImpactAnalysis+"\n\n"); err != nil {
@@ -438,7 +456,70 @@ func (r *DefaultCompDiffRenderer) renderImpactAnalysis(comp *dt.CompositionDiff)
 		}
 	}
 
-	return nil
+	return r.renderUnhealthyBlocks(comp, ownedElsewhere, len(allDiffs) > 0)
+}
+
+// renderUnhealthyBlocks writes, for each composite the composition affects,
+// the resources it composes that are not healthy and have no changes, under a
+// line naming the composite. afterDiffs separates the first from the diffs
+// above it.
+func (r *DefaultCompDiffRenderer) renderUnhealthyBlocks(comp *dt.CompositionDiff, ownedElsewhere map[string]map[string]bool, afterDiffs bool) error {
+	var sb strings.Builder
+
+	for _, impact := range listedImpacts(comp) {
+		block := unhealthyBlock(impact.Health, impact.Diffs, ownedElsewhere[refKey(impact.ObjectReference)], r.opts.FullMessages)
+		if len(block) == 0 {
+			continue
+		}
+
+		if afterDiffs || sb.Len() > 0 {
+			sb.WriteString("\n")
+		}
+
+		sb.WriteString("XR: " + impactTitle(impact) + "\n")
+
+		for _, l := range block {
+			sb.WriteString("  " + l + "\n")
+		}
+	}
+
+	return write(r.opts.Stdout, sb.String())
+}
+
+// unhealthyOwnedElsewhere returns, by the key of each composite the run lists,
+// the keys its unhealthy block skips: a nested XR the run lists with health
+// of its own, in any composition, lists what it composes, so its parent lists
+// neither, as in plan output.
+func unhealthyOwnedElsewhere(comps []dt.CompositionDiff) map[string]map[string]bool {
+	var entries []health.Entry
+
+	for i := range comps {
+		for _, impact := range listedImpacts(&comps[i]) {
+			e := health.Entry{Key: refKey(impact.ObjectReference), HasHealth: impact.Health.XR != nil}
+			for _, c := range impact.Health.Composed {
+				e.Composes = append(e.Composes, refKey(c.ObjectReference))
+			}
+
+			entries = append(entries, e)
+		}
+	}
+
+	out := map[string]map[string]bool{}
+	for i, skip := range health.OwnedElsewhere(entries) {
+		out[entries[i].Key] = skip
+	}
+
+	return out
+}
+
+// impactTitle names an affected composite, e.g. "XNetwork/prod/net", as the
+// xr diff names its sections.
+func impactTitle(impact dt.XRImpact) string {
+	if impact.Namespace != "" {
+		return impact.Kind + "/" + impact.Namespace + "/" + impact.Name
+	}
+
+	return impact.Kind + "/" + impact.Name
 }
 
 // totalFiltered sums the per-reason filter counters. Kept in one place so adding a reason cannot
@@ -568,12 +649,26 @@ func (r *DefaultCompDiffRenderer) buildXRStatusList(impacts []dt.XRImpact) strin
 			suffix = filteredSuffix(impact)
 		}
 
-		fmt.Fprintf(&sb, "%s  %s %s/%s (%s)%s%s\n",
+		// What is not healthy before apply follows, uncoloured: its marker is
+		// not the status indicator.
+		desc := healthDescription(impact.Health.XR, r.opts.FullMessages)
+		if len(desc) > 0 {
+			desc[0] = " " + desc[0]
+		} else {
+			desc = []string{""}
+		}
+
+		fmt.Fprintf(&sb, "%s  %s %s/%s (%s)%s%s%s\n",
 			color,
 			indicator,
 			impact.Kind, impact.Name, scope,
 			suffix,
-			colorReset)
+			colorReset,
+			desc[0])
+
+		for _, l := range desc[1:] {
+			fmt.Fprintf(&sb, "    %s\n", l)
+		}
 
 		// Include error details for XRStatusError impacts so users can diagnose issues.
 		if impact.Status == dt.XRStatusError && impact.Error != nil {
@@ -589,15 +684,15 @@ func formatXRStatusSummary(changedCount, unchangedCount, errorCount int) string 
 	parts := []string{}
 
 	if changedCount > 0 {
-		parts = append(parts, fmt.Sprintf("%d resource%s with changes", changedCount, pluralize(changedCount)))
+		parts = append(parts, fmt.Sprintf("%s with changes", plural.Format(changedCount, "resource", "resources")))
 	}
 
 	if unchangedCount > 0 {
-		parts = append(parts, fmt.Sprintf("%d resource%s unchanged", unchangedCount, pluralize(unchangedCount)))
+		parts = append(parts, fmt.Sprintf("%s unchanged", plural.Format(unchangedCount, "resource", "resources")))
 	}
 
 	if errorCount > 0 {
-		parts = append(parts, fmt.Sprintf("%d resource%s with errors", errorCount, pluralize(errorCount)))
+		parts = append(parts, fmt.Sprintf("%s with errors", plural.Format(errorCount, "resource", "resources")))
 	}
 
 	if len(parts) == 0 {
@@ -605,13 +700,4 @@ func formatXRStatusSummary(changedCount, unchangedCount, errorCount int) string 
 	}
 
 	return fmt.Sprintf("\nSummary: %s\n", strings.Join(parts, ", "))
-}
-
-// pluralize returns "s" if count is not 1, otherwise returns empty string.
-func pluralize(count int) string {
-	if count == 1 {
-		return ""
-	}
-
-	return "s"
 }

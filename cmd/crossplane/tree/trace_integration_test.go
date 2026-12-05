@@ -16,7 +16,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package trace
+package tree
 
 import (
 	"bytes"
@@ -288,7 +288,7 @@ NopClaim/test-claim (test-namespace)                 -        -
 func runTrace(t *testing.T, args []string) (string, error) {
 	t.Helper()
 
-	var c Cmd
+	var c TraceCmd
 
 	parser, err := kong.New(&c)
 	if err != nil {
@@ -624,7 +624,7 @@ func TestTraceWatchIntegration(t *testing.T) {
 			xr.SetKind("XNop")
 			xr.SetName(tc.xr)
 
-			var c Cmd
+			var c TraceCmd
 
 			parser, err := kong.New(&c)
 			if err != nil {

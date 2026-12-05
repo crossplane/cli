@@ -181,6 +181,10 @@ type Result struct {
 	// Notes are statements about how the result was produced, e.g. that the
 	// provider plans did not run.
 	Notes []string `json:"notes,omitempty"`
+
+	// run is the run's health the assembler resolved Unhealthy from; nil
+	// for a Result it didn't build.
+	run *health.Run
 }
 
 // NewResult assembles the Result for the given plans and
@@ -207,49 +211,50 @@ func (r Result) Deferred() int {
 // state, from Composites and Plans. A resource counts once, under the state
 // its first live copy reports, matched across API versions.
 func (r Result) Health() plan.HealthSummary {
-	c := r.healthTally().Counts()
+	c := r.healthRun().Counts
 	return plan.HealthSummary{Composites: c.UnhealthyComposites, Failing: c.Failing, NotReady: c.NotReady, Paused: c.Paused}
 }
 
-// healthTally adds r's composites and resources to a health.Tally. A
-// composite with no health of its own here (one not simulated) isn't added as
-// a composite, so it counts as a resource where its parent lists it, if
-// anywhere.
-func (r Result) healthTally() *health.Tally {
-	t := &health.Tally{}
-	for _, c := range r.Composites {
-		if c.Health != nil {
-			t.Composite(healthKey(c.Ref), c.Health)
-		}
+// healthRun returns the run's health: the Run the assembler stored, else one
+// built from Composites and Plans. Each Unhealthy list is already resolved,
+// which Build leaves as it is, so this matches the Run the assembler built
+// them from. A composite with no health of its own here (one not simulated)
+// isn't added as a composite, so it counts as a resource where its parent
+// lists it, if anywhere.
+func (r Result) healthRun() health.Run {
+	if r.run != nil {
+		return *r.run
 	}
-	for _, p := range r.Plans {
-		t.Resource(healthKey(p.ResourceRef()), p.Health)
-	}
-	for _, c := range r.Composites {
+	composites := make([]health.Composite, len(r.Composites))
+	for i, c := range r.Composites {
+		composites[i] = health.Composite{Key: healthKey(c.Ref), Health: c.Health}
 		for _, u := range c.Unhealthy {
-			t.Resource(healthKey(u.Ref), u.Health)
+			composites[i].Composed = append(composites[i].Composed, health.Item{ID: healthKey(u.Ref), Health: u.Health})
 		}
 	}
-	return t
+	return health.Build(composites, planItems(r.Plans))
+}
+
+// planItems returns plans as the resources a run shows itself.
+func planItems(plans []*plan.ResourcePlan) []health.Item {
+	items := make([]health.Item, len(plans))
+	for i, p := range plans {
+		items[i] = health.Item{ID: healthKey(p.ResourceRef()), Health: p.Health}
+	}
+	return items
 }
 
 // Failing reports whether a composite or any resource in r is failing, which
 // sets exit bit 4.
 func (r Result) Failing() bool {
-	failing := func(h *health.Health) bool { return h != nil && h.State == health.Failing }
-	for _, c := range r.Composites {
-		if failing(c.Health) || slices.ContainsFunc(c.Unhealthy, func(u UnhealthyResource) bool { return failing(u.Health) }) {
-			return true
-		}
-	}
-	return slices.ContainsFunc(r.Plans, func(p *plan.ResourcePlan) bool { return failing(p.Health) })
+	return r.healthRun().Failing
 }
 
 // HealthLine returns the Health: line summarizing r, or "" when nothing in
 // it is unhealthy. Its XRs are the composites with health of their own, each
 // once.
 func (r Result) HealthLine() string {
-	return health.SummaryLine(r.healthTally().Counts())
+	return health.SummaryLine(r.healthRun().Counts)
 }
 
 // healthKey identifies ref across API versions, as health.Key does.

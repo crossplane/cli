@@ -17,8 +17,10 @@ limitations under the License.
 package simulate
 
 import (
+	"bytes"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -27,8 +29,11 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	"github.com/crossplane/cli/v2/internal/diff/renderer"
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
+	tu "github.com/crossplane/cli/v2/internal/diff/testutils"
 	"github.com/crossplane/cli/v2/internal/health"
+	ht "github.com/crossplane/cli/v2/internal/health/healthtest"
 	"github.com/crossplane/cli/v2/internal/plan"
 )
 
@@ -318,7 +323,7 @@ func TestFromCompReport(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			got := FromCompReport(tc.in, nil, nil)
-			if diff := cmp.Diff(tc.want, got, cmpopts.IgnoreFields(plan.ResourcePlan{}, "Before", "After"), cmpopts.EquateEmpty()); diff != "" {
+			if diff := cmp.Diff(tc.want, got, cmpopts.IgnoreFields(plan.ResourcePlan{}, "Before", "After"), cmpopts.EquateEmpty(), cmpopts.IgnoreUnexported(Result{})); diff != "" {
 				t.Errorf("%s\nFromCompReport(...): -want, +got:\n%s", tc.reason, diff)
 			}
 		})
@@ -623,6 +628,10 @@ func TestHealth(t *testing.T) {
 		d.Current.Raw = obj(d.Gvk, d.ResourceName, fields)
 		return d
 	}
+	desired := func(d *dt.ResourceDiff) *dt.ResourceDiff {
+		d.Desired.Raw = d.Desired.Clean
+		return d
+	}
 	failing := &health.Health{State: health.Failing, Synced: &health.Condition{Status: corev1.ConditionFalse, Reason: "R"}}
 	notReady := &health.Health{State: health.NotReady, Ready: &health.Condition{Status: corev1.ConditionFalse, Reason: "R"}}
 	healthy := &health.Health{State: health.Healthy}
@@ -640,16 +649,23 @@ func TestHealth(t *testing.T) {
 	compRef := func(name string) *plan.ResourceRef {
 		return &plan.ResourceRef{APIVersion: "apiextensions.crossplane.io/v1", Kind: "Composition", Name: name}
 	}
+	grandPlan := plan.ResourceRef{APIVersion: "example.org/v1", Kind: "XZone", Name: "grand"}
+	healthy3 := ht.NewHealth(health.Healthy).Build()
+	failing3 := ht.NewHealth(health.Failing).WithSynced(corev1.ConditionFalse, "ReconcileError", "boom").Build()
+	notReady3 := ht.NewHealth(health.NotReady).WithReady(corev1.ConditionFalse, "Creating", "").Build()
 	unhealthyXR := dt.CompositeHealth{XR: failing, Composed: []dt.ResourceHealth{{ObjectReference: cmRef("cm"), Health: notReady}}}
 
 	type want struct {
 		plans      map[string]*health.Health // plan name -> health
 		composites []CompositeResult
 		summary    plan.HealthSummary
+		// diffLine, when set, is the Health: line -o diff prints for args.xr.
+		diffLine *string
 	}
 	type args struct {
 		xr   *dt.XRReport
 		comp *dt.CompDiffOutput
+		keep func(*unstructured.Unstructured) bool
 	}
 	cases := map[string]struct {
 		reason string
@@ -788,13 +804,54 @@ func TestHealth(t *testing.T) {
 				summary: plan.HealthSummary{Composites: 1, NotReady: 1},
 			},
 		},
+		"NestedTwoLevels": {
+			reason: "A nested composite with health lists what it composes; its parent lists only its own.",
+			args:   args{comp: nestedCompReport(2)},
+			want: want{
+				plans: map[string]*health.Health{"net": nil},
+				composites: []CompositeResult{
+					{Ref: xrPlan, Composition: &compPlan, Status: CompositeUnchanged, Health: healthy3, Unhealthy: []UnhealthyResource{{Ref: cmPlan("a-cm"), Health: failing3}}},
+					{Ref: childPlan, Composition: &compPlan, ComposedBy: &xrPlan, Status: CompositeUnchanged, Health: notReady3, Unhealthy: []UnhealthyResource{{Ref: cmPlan("b-cm"), Health: notReady3}}},
+				},
+				summary: plan.HealthSummary{Composites: 1, Failing: 1, NotReady: 1},
+			},
+		},
+		"NestedThreeLevels": {
+			reason: "In a chain of three composites with health, each unhealthy resource is listed once, under the deepest composite.",
+			args:   args{comp: nestedCompReport(3)},
+			want: want{
+				plans: map[string]*health.Health{"net": nil},
+				composites: []CompositeResult{
+					{Ref: xrPlan, Composition: &compPlan, Status: CompositeUnchanged, Health: healthy3, Unhealthy: []UnhealthyResource{{Ref: cmPlan("a-cm"), Health: failing3}}},
+					{Ref: childPlan, Composition: &compPlan, ComposedBy: &xrPlan, Status: CompositeUnchanged, Health: notReady3, Unhealthy: []UnhealthyResource{{Ref: cmPlan("b-cm"), Health: notReady3}}},
+					{Ref: grandPlan, Composition: &compPlan, ComposedBy: &childPlan, Status: CompositeUnchanged, Health: failing3, Unhealthy: []UnhealthyResource{{Ref: cmPlan("c-cm"), Health: &health.Health{State: health.Paused}}}},
+				},
+				summary: plan.HealthSummary{Composites: 2, Failing: 1, NotReady: 1, Paused: 1},
+			},
+		},
+		"EqualKeptForMissingProviderPlan": {
+			reason: "An unhealthy equal diff kept only for a provider plan that has none, and composed by no entry, is dropped from the plans, so summary.health and exit bit 4 miss it; " +
+				"the -o diff Health: line now counts plans, the same as JSON (D-1), so it prints none.",
+			args: args{
+				xr: &dt.XRReport{Groups: []dt.XRDiffGroup{{
+					XR:    xrRef,
+					Diffs: diffs(desired(live(rdiff(cmGVK, "kept", dt.DiffTypeEqual, map[string]any{}, map[string]any{}), cond("Synced", "False")))),
+				}}},
+				keep: func(*unstructured.Unstructured) bool { return true },
+			},
+			want: want{
+				plans:      map[string]*health.Health{},
+				composites: []CompositeResult{{Ref: xrPlan, Status: CompositeUnchanged}},
+				diffLine:   new(""),
+			},
+		},
 	}
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			got := FromXRReport(tc.args.xr, nil, nil)
+			got := FromXRReport(tc.args.xr, nil, tc.args.keep)
 			if tc.args.comp != nil {
-				got = FromCompReport(tc.args.comp, nil, nil)
+				got = FromCompReport(tc.args.comp, nil, tc.args.keep)
 			}
 			gotPlans := map[string]*health.Health{}
 			for _, p := range got.Plans {
@@ -809,6 +866,41 @@ func TestHealth(t *testing.T) {
 			if diff := cmp.Diff(tc.want.summary, got.Health()); diff != "" {
 				t.Errorf("%s\nHealth(): -want, +got:\n%s", tc.reason, diff)
 			}
+			// Exit bit 4 is set exactly when the Health: line counts a failing
+			// item: a failing resource, or a failing XR among its unhealthy XRs.
+			if line, want := got.HealthLine(), anyFailing(got); got.Failing() != want {
+				t.Errorf("%s\nFailing(): want %t, got %t; HealthLine() is %q", tc.reason, want, got.Failing(), line)
+			}
+			if tc.want.diffLine != nil {
+				var buf bytes.Buffer
+				opts := renderer.DefaultDiffOptions()
+				opts.Stdout, opts.Stderr = &buf, &bytes.Buffer{}
+				opts.Health = got.run
+				r := AnnotateXRReport(tc.args.xr, nil)
+				if err := renderer.NewDiffRenderer(tu.TestLogger(t, false), opts).RenderDiffs(r.Groups, r.Errors, r.Warnings); err != nil {
+					t.Fatalf("%s\nRenderDiffs(...): unexpected error: %v", tc.reason, err)
+				}
+				var line string
+				for l := range strings.Lines(buf.String()) {
+					if strings.HasPrefix(l, "Health:") {
+						line = strings.TrimSpace(l)
+					}
+				}
+				if diff := cmp.Diff(*tc.want.diffLine, line); diff != "" {
+					t.Errorf("%s\n-o diff Health: line: -want, +got:\n%s", tc.reason, diff)
+				}
+			}
 		})
 	}
+}
+
+// anyFailing reports whether the Health: line of r counts a failing item: a
+// failing resource, or a failing composite among the XRs it counts.
+func anyFailing(r Result) bool {
+	if r.Health().Failing > 0 {
+		return true
+	}
+	return slices.ContainsFunc(r.Composites, func(c CompositeResult) bool {
+		return c.Health != nil && c.Health.State == health.Failing
+	})
 }

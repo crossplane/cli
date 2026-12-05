@@ -258,18 +258,23 @@ func Key(apiVersion, kind, namespace, name string) string {
 	return gk.String() + "/" + namespace + "/" + name
 }
 
-// Tally counts a run's health: the composites it lists, and the other
+// tally counts a run's health: the composites it lists, and the other
 // resources by state, each once. Resources are matched by Key, and the first
 // health a resource is added with wins. A resource that is also added as a
 // composite counts only as a composite, whatever the order they were added in.
-type Tally struct {
+type tally struct {
 	composites map[string]bool
 	resources  map[string]State
 	order      []string
+	// failing is set when anything is added failing, before the first-add
+	// dedup, so a failing resource counted under another state still sets it.
+	failing bool
 }
 
 // Composite adds a composite with key and health h.
-func (t *Tally) Composite(key string, h *Health) {
+func (t *tally) Composite(key string, h *Health) {
+	t.failing = t.failing || (h != nil && h.State == Failing)
+
 	if t.composites == nil {
 		t.composites = map[string]bool{}
 	}
@@ -281,10 +286,12 @@ func (t *Tally) Composite(key string, h *Health) {
 
 // Resource adds a resource with key and health h. A resource with no health
 // is not counted.
-func (t *Tally) Resource(key string, h *Health) {
+func (t *tally) Resource(key string, h *Health) {
 	if h == nil {
 		return
 	}
+
+	t.failing = t.failing || h.State == Failing
 
 	if t.resources == nil {
 		t.resources = map[string]State{}
@@ -297,7 +304,7 @@ func (t *Tally) Resource(key string, h *Health) {
 }
 
 // Counts returns what t counted.
-func (t *Tally) Counts() Counts {
+func (t *tally) Counts() Counts {
 	c := Counts{Composites: len(t.composites)}
 
 	for _, unhealthy := range t.composites {
@@ -388,20 +395,20 @@ func SummaryLine(c Counts) string {
 	return "Health: " + strings.Join(parts, "; ") + "."
 }
 
-// Entry is a composite entry in a run's output, for OwnedElsewhere: its Key,
+// entry is a composite entry in a run's output, for ownedElsewhere: its Key,
 // whether it has health of its own, and the Keys of what it composes.
-type Entry struct {
+type entry struct {
 	Key       string
 	HasHealth bool
 	Composes  []string
 }
 
-// OwnedElsewhere returns, for each of entries, the Keys it must not list
+// ownedElsewhere returns, for each of entries, the Keys it must not list
 // because a nested composite entry with health of its own lists them: that
 // nested composite, and what it composes. So a resource is listed under the
 // most deeply nested composite entry that composes it, once. An entry without
 // health is listed by its parent, as a resource.
-func OwnedElsewhere(entries []Entry) []map[string]bool {
+func ownedElsewhere(entries []entry) []map[string]bool {
 	composes := make([]map[string]bool, len(entries))
 	withHealth := map[string][]int{}
 

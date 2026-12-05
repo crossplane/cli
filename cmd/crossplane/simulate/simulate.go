@@ -192,7 +192,7 @@ func exitStatus(plans []*plan.ResourcePlan) error {
 	if s.Changes() > 0 {
 		code |= isimulate.ExitCodeChanges
 	}
-	if plan.Failing(plans) {
+	if plan.HealthRun(plans).Failing {
 		code |= isimulate.ExitCodeFailing
 	}
 	if code == 0 {

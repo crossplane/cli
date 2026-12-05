@@ -52,7 +52,7 @@ require (
 	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/spf13/afero v1.16.1
 	github.com/willabides/kongplete v0.4.0
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/mod v0.43.0
 	golang.org/x/net v0.63.0
 	golang.org/x/sync v0.25.0

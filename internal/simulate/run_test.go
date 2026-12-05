@@ -151,7 +151,7 @@ func TestSimulateProcessorOptions(t *testing.T) {
 	creds := []corev1.Secret{{Name: "creds"}}
 	cfg := dp.ProcessorConfig{}
 	advisories := dp.NewAdvisoryCollector(nil)
-	for _, o := range c.processorOptions(advisories, logging.NewNopLogger(), creds, []pkgv1.Function{{Name: "fn"}}, nil, nil) {
+	for _, o := range c.processorOptions(advisories, logging.NewNopLogger(), creds, []pkgv1.Function{{Name: "fn"}}, nil, nil, nil) {
 		o(&cfg)
 	}
 	if cfg.Advisories != advisories {
@@ -212,7 +212,7 @@ func TestSimulateProcessorOptions(t *testing.T) {
 	// Without project functions or ImageConfigs every function comes from the
 	// cluster as is, so there is nothing to wrap.
 	cfg = dp.ProcessorConfig{}
-	for _, o := range c.processorOptions(dp.NewAdvisoryCollector(nil), logging.NewNopLogger(), nil, nil, nil, nil) {
+	for _, o := range c.processorOptions(dp.NewAdvisoryCollector(nil), logging.NewNopLogger(), nil, nil, nil, nil, nil) {
 		o(&cfg)
 	}
 	if cfg.Factories.FunctionProvider != nil {
@@ -221,7 +221,7 @@ func TestSimulateProcessorOptions(t *testing.T) {
 
 	// ImageConfigs alone still wrap the cluster's functions.
 	cfg = dp.ProcessorConfig{}
-	for _, o := range c.processorOptions(dp.NewAdvisoryCollector(nil), logging.NewNopLogger(), nil, nil, nil, []pkgv1beta1.ImageConfig{{}}) {
+	for _, o := range c.processorOptions(dp.NewAdvisoryCollector(nil), logging.NewNopLogger(), nil, nil, nil, []pkgv1beta1.ImageConfig{{}}, nil) {
 		o(&cfg)
 	}
 	if cfg.Factories.FunctionProvider == nil {
@@ -231,7 +231,7 @@ func TestSimulateProcessorOptions(t *testing.T) {
 	// --crossplane-binary renders with a local binary.
 	c.EngineFlags = xprender.EngineFlags{CrossplaneBinary: "/bin/crossplane"}
 	cfg = dp.ProcessorConfig{}
-	for _, o := range c.processorOptions(dp.NewAdvisoryCollector(nil), logging.NewNopLogger(), nil, nil, nil, nil) {
+	for _, o := range c.processorOptions(dp.NewAdvisoryCollector(nil), logging.NewNopLogger(), nil, nil, nil, nil, nil) {
 		o(&cfg)
 	}
 	if cfg.CrossplaneRenderBinary != "/bin/crossplane" {
@@ -270,7 +270,7 @@ func TestFunctionProviderFactory(t *testing.T) {
 	}
 	fnClient := testutils.NewMockFunctionClient().WithSuccessfulFunctionsFetch([]pkgv1.Function{cluster}).Build()
 
-	p := functionProviderFactory(projFns, embedded, ics)(fnClient, logging.NewNopLogger())
+	p := functionProviderFactory(projFns, embedded, ics, nil)(fnClient, logging.NewNopLogger())
 	fns, err := p.GetFunctionsForComposition(context.Background(), comp)
 	if err != nil {
 		t.Fatalf("GetFunctionsForComposition(...): %v", err)
@@ -872,6 +872,16 @@ func TestWarnIgnoredFlags(t *testing.T) {
 			output: "yaml",
 			warn:   "ignoring --full-messages; -o yaml",
 		},
+		"LocalRegistryProject": {
+			reason:  "A project build loads its own functions, so --local-registry is ignored with a warning.",
+			project: true,
+			args:    []string{"--local-registry", "off"},
+			warn:    "ignoring --local-registry",
+		},
+		"LocalRegistryWithoutProject": {
+			reason: "A run without a project uses --local-registry.",
+			args:   []string{"--local-registry", "off"},
+		},
 		"DefaultsAreNotSet": {
 			reason:   "Flags left at their defaults, or set from the environment, are not warned about.",
 			skipPlan: true,
@@ -1029,7 +1039,7 @@ func TestSimulateProcessorOptionsDockerNetwork(t *testing.T) {
 				t.Fatalf("parseFlags(%v): %v", tc.args, err)
 			}
 			cfg := dp.ProcessorConfig{}
-			for _, o := range (&Runner{Flags: c}).processorOptions(dp.NewAdvisoryCollector(nil), logging.NewNopLogger(), nil, fns, nil, nil) {
+			for _, o := range (&Runner{Flags: c}).processorOptions(dp.NewAdvisoryCollector(nil), logging.NewNopLogger(), nil, fns, nil, nil, nil) {
 				o(&cfg)
 			}
 			if cfg.CrossplaneDockerNetwork != tc.want {

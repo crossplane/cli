@@ -752,6 +752,22 @@ func ConnectContainerToNetwork(ctx context.Context, containerRef, networkName st
 	return nil
 }
 
+// HasImage returns whether the Docker daemon has an image for the reference.
+func HasImage(ctx context.Context, ref string) (bool, error) {
+	cli, err := NewClient()
+	if err != nil {
+		return false, err
+	}
+
+	if _, err := cli.ImageInspect(ctx, ref); err != nil {
+		// The moby client returns a typed not-found, but any error means the
+		// daemon can't vouch for the image, so the caller should (re)load it.
+		return false, nil //nolint:nilerr // Absence, not failure, is the answer.
+	}
+
+	return true, nil
+}
+
 // NewClient creates a new Docker client configured from environment variables.
 func NewClient() (*client.Client, error) {
 	cli, err := client.New(client.FromEnv)

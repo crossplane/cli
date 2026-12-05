@@ -29,6 +29,15 @@ import (
 	xprender "github.com/crossplane/cli/v2/pkg/render"
 )
 
+// Values of --local-registry.
+const (
+	// LocalRegistryAuto runs function images only a `crossplane project run`
+	// control plane's local registry has from its storage.
+	LocalRegistryAuto = "auto"
+	// LocalRegistryOff never reads a local registry's storage.
+	LocalRegistryOff = "off"
+)
+
 // Flags are the flags of a simulate command.
 type Flags struct {
 	// EngineFlags select the crossplane render backend, as for render. Its
@@ -55,9 +64,10 @@ type Flags struct {
 	FieldManager        string   `help:"Field manager that applies the input composite resources and claims, as kubectl apply's --field-manager. Inferred from their managedFields and last-applied-configuration annotation when unset."`
 	ServerSide          *bool    `help:"Whether the input composite resources and claims are applied server-side, as kubectl apply's --server-side. Inferred from their managedFields and last-applied-configuration annotation when unset."`
 
-	SkipPlan     bool   `help:"Don't run provider diff servers; show only the cluster diff."`
-	Providers    string `help:"YAML file or directory of Provider manifests to run as diff servers, instead of discovering them from the cluster."                                name:"providers"     optional:"" predictor:"yaml_file_or_directory" type:"path"`
-	ImageConfigs string `help:"YAML file of ImageConfig manifests that rewrite package paths for pulls, replacing a project's imageConfigs; without a project, only these apply." name:"image-configs" optional:"" predictor:"yaml_file"              type:"existingfile"`
+	SkipPlan      bool   `help:"Don't run provider diff servers; show only the cluster diff."`
+	Providers     string `help:"YAML file or directory of Provider manifests to run as diff servers, instead of discovering them from the cluster."                                name:"providers"     optional:""                                                                                                                                                                                                                                                predictor:"yaml_file_or_directory" type:"path"`
+	ImageConfigs  string `help:"YAML file of ImageConfig manifests that rewrite package paths for pulls, replacing a project's imageConfigs; without a project, only these apply." name:"image-configs" optional:""                                                                                                                                                                                                                                                predictor:"yaml_file"              type:"existingfile"`
+	LocalRegistry string `default:"auto"                                                                                                                                           enum:"auto,off"      help:"Run function images that exist only in a 'crossplane project run' control plane's local registry, e.g. a project's embedded functions, from its storage. One of: auto, off. Does nothing when simulating a project, which builds its own functions." name:"local-registry"`
 
 	Impersonation kube.ImpersonationFlags `embed:""`
 

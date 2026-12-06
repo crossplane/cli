@@ -103,7 +103,8 @@ if [ "${NIX_SH_CONTAINER:-}" = "1" ]; then
 	# Using -newer is surgical - we only chown files touched during this run.
 	# In a worktree this also covers the shared git directory, which git
 	# commands run by nix may have written to.
-	find /crossplane-cli "${WORKTREE_COMMON_DIR:-/crossplane-cli}" -newer "${marker}" -exec chown "${HOST_UID}:${HOST_GID}" {} + 2>/dev/null || true
+	# The docs checkout (see DOCS_DIR below) is covered too.
+	find /crossplane-cli "${WORKTREE_COMMON_DIR:-/crossplane-cli}" "${DOCS_DIR:-/crossplane-cli}" -newer "${marker}" -exec chown "${HOST_UID}:${HOST_GID}" {} + 2>/dev/null || true
 	rm -f "${marker}"
 
 	exit 0
@@ -156,11 +157,26 @@ if [ -f .git ]; then
 	WORKTREE_FLAGS=(-e "WORKTREE_DIR=${worktree_dir}" -e "WORKTREE_GIT_DIR=${git_dir}" -e "WORKTREE_COMMON_DIR=${git_common_dir}" -v "${worktree_dir}:${worktree_dir}" -v "${git_common_dir}:${git_common_dir}" -v "${git_file}:/crossplane-cli/.git:ro")
 fi
 
+# The docs-lint app can lint against an existing crossplane/docs checkout named
+# by DOCS_DIR. Mount it at its host path and pass the absolute path through, so
+# the app finds it inside the container. It's read-write because the app
+# generates the command reference into it.
+DOCS_FLAGS=()
+if [ -n "${DOCS_DIR:-}" ]; then
+	if [ ! -d "${DOCS_DIR}" ]; then
+		echo "nix.sh: DOCS_DIR is not a directory: ${DOCS_DIR}" >&2
+		exit 1
+	fi
+	docs_dir=$(cd "${DOCS_DIR}" && pwd -P)
+	DOCS_FLAGS=(-e "DOCS_DIR=${docs_dir}" -v "${docs_dir}:${docs_dir}")
+fi
+
 # Run with --privileged for Docker-in-Docker (required for kind clusters).
 docker run --rm --privileged --cgroupns=host ${INTERACTIVE_FLAGS} \
 	-v "$(pwd):/crossplane-cli" \
 	-v "crossplane-cli-nix:/nix" \
 	${WORKTREE_FLAGS[@]+"${WORKTREE_FLAGS[@]}"} \
+	${DOCS_FLAGS[@]+"${DOCS_FLAGS[@]}"} \
 	-w /crossplane-cli \
 	-e "NIX_SH_CONTAINER=1" \
 	-e "NIX_CONFIG=${NIX_CONFIG}" \

@@ -539,6 +539,87 @@ func TestPlanner(t *testing.T) {
 	})
 }
 
+func TestGatherProviderConfigs(t *testing.T) {
+	pcGVK := schema.GroupVersionKind{Group: "aws.upbound.io", Version: "v1beta1", Kind: "ProviderConfig"}
+	sc := runtime.NewScheme()
+	sc.AddKnownTypeWithName(pcGVK, &unstructured.Unstructured{})
+	sc.AddKnownTypeWithName(pcGVK.GroupVersion().WithKind("ProviderConfigList"), &unstructured.UnstructuredList{})
+	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{vpcGVK.GroupVersion(), pcGVK.GroupVersion()})
+	mapper.Add(vpcGVK, meta.RESTScopeRoot)
+	mapper.Add(pcGVK, meta.RESTScopeRoot)
+
+	pc := func(name string) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "aws.upbound.io/v1beta1",
+			"kind":       "ProviderConfig",
+			"metadata":   map[string]any{"name": name},
+		}}
+	}
+	ref := func(name string) *unstructured.Unstructured {
+		u := vpc("a", "10.0.0.0/16")
+		_ = unstructured.SetNestedField(u.Object, name, "spec", "providerConfigRef", "name")
+		return u
+	}
+
+	type args struct {
+		objects       []client.Object
+		desired, live *unstructured.Unstructured
+	}
+	type want struct {
+		names []string
+		gets  int
+	}
+	cases := map[string]struct {
+		reason string
+		args   args
+		want   want
+	}{
+		"RefChanged": {
+			reason: "The desired resource's ProviderConfig must be sent alongside the live one's when the reference changes.",
+			args:   args{objects: []client.Object{pc("old"), pc("new")}, desired: ref("new"), live: ref("old")},
+			want:   want{names: []string{"new", "old"}, gets: 2},
+		},
+		"RefUnchanged": {
+			reason: "The same ProviderConfig referenced by desired and live must be sent and fetched once.",
+			args:   args{objects: []client.Object{pc("same")}, desired: ref("same"), live: ref("same")},
+			want:   want{names: []string{"same"}, gets: 1},
+		},
+		"DesiredRefMissing": {
+			reason: "A missing desired ProviderConfig must not keep the live one out of the store.",
+			args:   args{objects: []client.Object{pc("old")}, desired: ref("gone"), live: ref("old")},
+			want:   want{names: []string{"old"}, gets: 2},
+		},
+		"NoLive": {
+			reason: "Without a live resource only the desired resource's ProviderConfig is sent.",
+			args:   args{objects: []client.Object{pc("default")}, desired: vpc("a", "10.0.0.0/16")},
+			want:   want{names: []string{"default"}, gets: 1},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			gets := 0
+			kube := fake.NewClientBuilder().WithScheme(sc).WithObjects(tc.args.objects...).
+				WithInterceptorFuncs(interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					gets++
+					return c.Get(ctx, key, obj, opts...)
+				}}).Build()
+
+			got := newObjectStoreCache().gather(t.Context(), kube, mapper, "default", tc.args.desired, tc.args.live)
+
+			names := make([]string, 0, len(got))
+			for _, s := range got {
+				names = append(names, s.GetFields()["metadata"].GetStructValue().GetFields()["name"].GetStringValue())
+			}
+			if diff := cmp.Diff(tc.want.names, names); diff != "" {
+				t.Errorf("%s\ngather(...): -want names, +got names:\n%s", tc.reason, diff)
+			}
+			if gets != tc.want.gets {
+				t.Errorf("%s\ngather(...): want %d fetches, got %d", tc.reason, tc.want.gets, gets)
+			}
+		})
+	}
+}
+
 func TestPlanWithLive(t *testing.T) {
 	const composed = "apiextensions.crossplane.io/composed/abc"
 	composedUpdate := fieldsOf(composed, `{"f:spec":{"f:forProvider":{"f:cidrBlock":{}}}}`)

@@ -314,21 +314,42 @@ func newObjectStoreCache() *objectStoreCache {
 }
 
 // gather returns the cluster objects the diff server needs to resolve
-// the desired resource: today the ProviderConfig it references. The diff
+// the desired resource: today the ProviderConfigs it references. The diff
 // server is offline and only sees what travels in the request, so anything it
 // must resolve is fetched here, with the user's own kubeconfig and RBAC. The
 // ProviderConfig's credentials Secret deliberately stays out: the server runs
 // offline with placeholder credentials and never needs the real ones.
+//
+// Both the desired resource's reference and, when the resource exists, the
+// live one's are gathered, desired first. The server resolves the desired
+// reference, while the live reference carries the CRD defaults the API server
+// applied, which the desired manifest may omit. The two differ when a plan
+// changes the reference; one object is sent when they resolve the same.
 // Gathering is best effort: a missing object simply stays out of the store,
 // and the server reports precisely what it could not resolve.
 func (c *objectStoreCache) gather(ctx context.Context, kubeClient client.Client, rmapper meta.RESTMapper, defaultNamespace string, desired, live *unstructured.Unstructured) []*structpb.Struct {
-	// Read the reference from the live resource when one exists: the API
-	// server has already applied the CRD's defaults there, so its kind and
-	// name are authoritative. The desired manifest may omit both.
-	src := desired
+	srcs := []*unstructured.Unstructured{desired}
 	if live != nil {
-		src = live
+		srcs = append(srcs, live)
 	}
+
+	var store []*structpb.Struct
+	seen := map[objectStoreKey]bool{}
+	for _, src := range srcs {
+		ck, ok := providerConfigKey(rmapper, defaultNamespace, desired, src)
+		if !ok || seen[ck] {
+			continue
+		}
+		seen[ck] = true
+		store = append(store, c.fetch(ctx, kubeClient, ck)...)
+	}
+	return store
+}
+
+// providerConfigKey resolves the ProviderConfig that src's providerConfigRef
+// names, or false when no group serves its kind. Scope and group come from the
+// desired resource, which shares its type with the live one.
+func providerConfigKey(rmapper meta.RESTMapper, defaultNamespace string, desired, src *unstructured.Unstructured) (objectStoreKey, bool) {
 	name, _, _ := unstructured.NestedString(src.Object, "spec", "providerConfigRef", "name")
 	if name == "" {
 		name = "default"
@@ -347,7 +368,7 @@ func (c *objectStoreCache) gather(ctx context.Context, kubeClient client.Client,
 
 	mapping := providerConfigMapping(rmapper, desired.GroupVersionKind().Group, kind)
 	if mapping == nil {
-		return nil
+		return objectStoreKey{}, false
 	}
 
 	key := client.ObjectKey{Name: name}
@@ -357,16 +378,19 @@ func (c *objectStoreCache) gather(ctx context.Context, kubeClient client.Client,
 			key.Namespace = defaultNamespace
 		}
 	}
+	return objectStoreKey{gvk: mapping.GroupVersionKind, key: key}, true
+}
 
-	ck := objectStoreKey{gvk: mapping.GroupVersionKind, key: key}
+// fetch returns the cached store for ck, fetching and caching it on a miss.
+func (c *objectStoreCache) fetch(ctx context.Context, kubeClient client.Client, ck objectStoreKey) []*structpb.Struct {
 	if store, ok := c.cache[ck]; ok {
 		return store
 	}
 
 	var store []*structpb.Struct
 	pc := &unstructured.Unstructured{}
-	pc.SetGroupVersionKind(mapping.GroupVersionKind)
-	switch err := kubeClient.Get(ctx, key, pc); {
+	pc.SetGroupVersionKind(ck.gvk)
+	switch err := kubeClient.Get(ctx, ck.key, pc); {
 	case err == nil:
 		if s, err := structpb.NewStruct(pc.Object); err == nil {
 			store = []*structpb.Struct{s}

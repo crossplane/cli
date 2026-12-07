@@ -237,3 +237,64 @@ func TestRendererAndReport(t *testing.T) {
 		})
 	}
 }
+
+func TestRendererWrapWidth(t *testing.T) {
+	plans := []*plan.ResourcePlan{{
+		APIVersion: "v1", Kind: "ConfigMap", Name: "cm", Action: plan.ActionNoOp,
+		Health: &health.Health{State: health.Failing, Synced: &health.Condition{Status: "False", Reason: "ReconcileError", Message: strings.Repeat("word ", 40)}},
+	}}
+
+	type args struct {
+		terminalWidth func() (int, bool)
+	}
+	cases := map[string]struct {
+		reason string
+		args   args
+		// want is the longest a message line may be; it is filled to within a word.
+		want int
+	}{
+		"Terminal": {
+			reason: "On a terminal, --full-messages wraps each message line, indent included, to its width.",
+			args:   args{terminalWidth: func() (int, bool) { return 60, true }},
+			want:   60,
+		},
+		"NotATerminal": {
+			reason: "Off a terminal, --full-messages wraps messages at the default 100 runes under their indent.",
+			args:   args{terminalWidth: func() (int, bool) { return 60, false }},
+			want:   8 + 100,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			var cli struct {
+				Simulate Cmd `cmd:""`
+			}
+			var stdout, stderr bytes.Buffer
+			parser, err := kong.New(&cli, kong.Vars{"project_file": "crossplane-project.yaml"}, kong.Exit(func(int) {}), kong.Writers(&stdout, &stderr))
+			if err != nil {
+				t.Fatalf("kong.New(...): %v", err)
+			}
+			k, err := parser.Parse([]string{"simulate", "-f", "x.yaml", "--full-messages"})
+			if err != nil {
+				t.Fatalf("Parse(...): %v", err)
+			}
+			cli.Simulate.terminalWidth = tc.args.terminalWidth
+
+			r, err := cli.Simulate.renderer(k)
+			if err != nil {
+				t.Fatalf("\n%s\nrenderer(...): unexpected error: %v", tc.reason, err)
+			}
+			_ = report(k, r, plans)
+			longest := 0
+			for l := range strings.Lines(stdout.String()) {
+				if strings.HasPrefix(strings.TrimSpace(l), "word") {
+					longest = max(longest, len(strings.TrimSuffix(l, "\n")))
+				}
+			}
+			if longest > tc.want || longest <= tc.want-len("word ") {
+				t.Errorf("\n%s\nlongest message line: want at most %d runes, within a word, got %d in:\n%s", tc.reason, tc.want, longest, stdout.String())
+			}
+		})
+	}
+}

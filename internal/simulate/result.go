@@ -308,11 +308,12 @@ type Renderer interface {
 // plan.FormatPlan, plan.FormatJSON or plan.FormatYAML.
 // With fullMessages the plan format prints health condition messages in full,
 // wrapped, rather than cut to one line; the structured formats always carry
-// them in full.
-func NewRenderer(format string, fullMessages bool) (Renderer, error) {
+// them in full. width is the total line width full messages wrap to; zero
+// wraps them at health.DefaultWrapWidth.
+func NewRenderer(format string, fullMessages bool, width int) (Renderer, error) {
 	switch format {
 	case plan.FormatPlan:
-		return planRenderer{fullMessages: fullMessages}, nil
+		return planRenderer{fullMessages: fullMessages, wrapWidth: width}, nil
 	case plan.FormatJSON:
 		return jsonRenderer{}, nil
 	case plan.FormatYAML:
@@ -357,8 +358,8 @@ func (yamlRenderer) Render(w io.Writer, r Result) error {
 type planRenderer struct {
 	// fullMessages prints health condition messages in full.
 	fullMessages bool
-	// wrapWidth is the width full messages are wrapped to. Zero uses
-	// health.DefaultWrapWidth.
+	// wrapWidth is the total line width full messages, with their indent, are
+	// wrapped to. Zero wraps them at health.DefaultWrapWidth.
 	wrapWidth int
 }
 
@@ -451,7 +452,7 @@ func (pr planRenderer) renderGrouped(w io.Writer, r Result, impacts map[plan.Res
 // healthy and have no plan.
 func (pr planRenderer) renderComposite(w io.Writer, c CompositeResult, ref plan.ResourceRef, plans []*plan.ResourcePlan) {
 	h := compositeHeader(c, ref)
-	desc := health.Lines(c.Health, pr.fullMessages, pr.wrapWidth)
+	desc := health.Lines(c.Health, pr.fullMessages, health.MessageWidth(pr.wrapWidth, 4))
 	if len(desc) > 0 {
 		h += " " + desc[0]
 	}
@@ -481,6 +482,8 @@ func (pr planRenderer) renderComposite(w io.Writer, c CompositeResult, ref plan.
 		}
 	case CompositeError:
 	}
+	// The block is indented two spaces below.
+	width := health.MessageWidth(pr.wrapWidth, 2)
 	var block strings.Builder
 	for _, p := range plans {
 		if p.Action == plan.ActionNoOp && p.Error == "" && p.ResourceRef() == ref {
@@ -492,9 +495,9 @@ func (pr planRenderer) renderComposite(w io.Writer, c CompositeResult, ref plan.
 			own.Health = nil
 			p = &own
 		}
-		plan.RenderPlan(&block, p, "", pr.fullMessages, pr.wrapWidth)
+		plan.RenderPlan(&block, p, "", pr.fullMessages, width)
 	}
-	if lines := unhealthyBlock(c.Unhealthy, plans, pr.fullMessages, pr.wrapWidth); len(lines) > 0 {
+	if lines := unhealthyBlock(c.Unhealthy, plans, pr.fullMessages, width); len(lines) > 0 {
 		_, _ = fmt.Fprintln(&block, strings.Join(lines, "\n"))
 		_, _ = fmt.Fprintln(&block)
 	}

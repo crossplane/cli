@@ -42,6 +42,7 @@ import (
 	"github.com/crossplane/cli/v2/internal/kube"
 	"github.com/crossplane/cli/v2/internal/plan"
 	isimulate "github.com/crossplane/cli/v2/internal/simulate"
+	"github.com/crossplane/cli/v2/internal/style"
 	"github.com/crossplane/cli/v2/internal/terminal"
 	clixpkg "github.com/crossplane/cli/v2/internal/xpkg"
 	"github.com/crossplane/cli/v2/pkg/load"
@@ -67,12 +68,17 @@ type Cmd struct {
 	CacheDir     string        `env:"CROSSPLANE_XPKG_CACHE"                                                                                                                                                                                          help:"Directory for cached xpkg package contents (providers)."                  name:"cache-dir"                                predictor:"directory"`
 	Timeout      time.Duration `default:"2m"                                                                                                                                                                                                         help:"Max time to plan one managed resource."`
 	Output       string        `default:"plan"                                                                                                                                                                                                       enum:"plan,json,yaml"                                                           help:"Output format. One of: plan, json, yaml." name:"output"                      short:"o"`
-	FullMessages bool          `help:"Print health condition messages in full in plan output, rather than cut to one line."`
+	FullMessages bool          `help:"Print health condition messages in full in plan output, wrapped to the terminal width (up to 120; 100 off a terminal), rather than cut to one line."`
 
 	FieldManager string `help:"Field manager that applies the input managed resources, as kubectl apply's --field-manager. Inferred from their managedFields and last-applied-configuration annotation when unset."`
 	ServerSide   *bool  `help:"Whether the input managed resources are applied server-side, as kubectl apply's --server-side. Inferred from their managedFields and last-applied-configuration annotation when unset."`
 
 	Impersonation kube.ImpersonationFlags `embed:""`
+
+	// terminalWidth reports stdout's width and whether it is a terminal, as
+	// style.TerminalWidth does. Run sets it to style.TerminalWidth when nil;
+	// nil is not a terminal.
+	terminalWidth func() (int, bool)
 }
 
 // Help returns the help message for the simulate command.
@@ -84,6 +90,9 @@ func (c *Cmd) Help() string {
 // main: cancellation on SIGINT/SIGTERM unwinds in-flight plans so the
 // deferred diff server cleanup runs.
 func (c *Cmd) Run(ctx context.Context, k *kong.Context, logger logging.Logger, sp terminal.SpinnerPrinter) error {
+	if c.terminalWidth == nil {
+		c.terminalWidth = style.TerminalWidth
+	}
 	loader, err := load.NewLoader(c.Filename)
 	if err != nil {
 		return errors.Wrapf(err, "cannot load resources from %q", c.Filename)
@@ -163,7 +172,7 @@ func (c *Cmd) Run(ctx context.Context, k *kong.Context, logger logging.Logger, s
 // renderer builds the renderer for --output and --full-messages, and warns on
 // k.Stderr when --full-messages is set but has no effect.
 func (c *Cmd) renderer(k *kong.Context) (plan.Renderer, error) {
-	r, err := plan.NewRenderer(c.Output, c.FullMessages)
+	r, err := plan.NewRenderer(c.Output, c.FullMessages, isimulate.WrapWidth(c.terminalWidth))
 	if err != nil {
 		return nil, err
 	}

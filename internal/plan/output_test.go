@@ -111,7 +111,7 @@ Warning: 1 resource could not be planned.
 `
 
 	var buf bytes.Buffer
-	r, err := NewRenderer(FormatPlan, false)
+	r, err := NewRenderer(FormatPlan, false, 0)
 	if err != nil {
 		t.Fatalf("NewRenderer(plan): unexpected error: %v", err)
 	}
@@ -165,7 +165,7 @@ Plan: 0 to add, 1 to change, 0 to destroy.
 `
 
 	var buf bytes.Buffer
-	r, err := NewRenderer(FormatPlan, false)
+	r, err := NewRenderer(FormatPlan, false, 0)
 	if err != nil {
 		t.Fatalf("NewRenderer(plan): unexpected error: %v", err)
 	}
@@ -223,7 +223,7 @@ Applying this leaves the resource unsynced until it is replaced manually.
 `
 
 	var buf bytes.Buffer
-	r, _ := NewRenderer(FormatPlan, false)
+	r, _ := NewRenderer(FormatPlan, false, 0)
 	if err := r.Render(&buf, plans); err != nil {
 		t.Fatalf("Render(plan): unexpected error: %v", err)
 	}
@@ -244,14 +244,14 @@ Applying this leaves the resource unsynced until it is replaced manually.
 }
 
 func TestNewRendererUnknownFormat(t *testing.T) {
-	if _, err := NewRenderer("diff", false); err == nil {
+	if _, err := NewRenderer("diff", false, 0); err == nil {
 		t.Errorf("NewRenderer(diff): want an error for an unsupported format")
 	}
 }
 
 func TestRenderJSON(t *testing.T) {
 	var buf bytes.Buffer
-	r, err := NewRenderer(FormatJSON, false)
+	r, err := NewRenderer(FormatJSON, false, 0)
 	if err != nil {
 		t.Fatalf("NewRenderer(json): unexpected error: %v", err)
 	}
@@ -290,7 +290,7 @@ func TestSummarize(t *testing.T) {
 func TestRenderPlanEmptyReplacePath(t *testing.T) {
 	plans := []*ResourcePlan{{APIVersion: "v1", Kind: "ConfigMap", Name: "cm", Action: ActionReplace, ReplacePaths: []string{"", "..", "spec.x"}}}
 	var buf bytes.Buffer
-	r, _ := NewRenderer(FormatPlan, false)
+	r, _ := NewRenderer(FormatPlan, false, 0)
 	if err := r.Render(&buf, plans); err != nil {
 		t.Fatalf("Render(plan): unexpected error: %v", err)
 	}
@@ -298,7 +298,7 @@ func TestRenderPlanEmptyReplacePath(t *testing.T) {
 
 func TestRenderJSONOmitsProjectFields(t *testing.T) {
 	var buf bytes.Buffer
-	r, _ := NewRenderer(FormatJSON, false)
+	r, _ := NewRenderer(FormatJSON, false, 0)
 	if err := r.Render(&buf, testPlans()); err != nil {
 		t.Fatalf("Render(json): unexpected error: %v", err)
 	}
@@ -456,7 +456,7 @@ Health: 1 resource failing (Synced=False).
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			r, _ := NewRenderer(FormatPlan, tc.args.full)
+			r, _ := NewRenderer(FormatPlan, tc.args.full, 0)
 			var buf bytes.Buffer
 			if err := r.Render(&buf, tc.args.plans); err != nil {
 				t.Fatalf("\n%s\nRender(plan): unexpected error: %v", tc.reason, err)
@@ -523,7 +523,7 @@ func TestRenderJSONHealth(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			r, _ := NewRenderer(FormatJSON, false)
+			r, _ := NewRenderer(FormatJSON, false, 0)
 			var buf bytes.Buffer
 			if err := r.Render(&buf, tc.args.plans); err != nil {
 				t.Fatalf("\n%s\nRender(json): unexpected error: %v", tc.reason, err)
@@ -575,7 +575,7 @@ func TestRenderYAMLHealth(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			r, _ := NewRenderer(FormatYAML, false)
+			r, _ := NewRenderer(FormatYAML, false, 0)
 			var buf bytes.Buffer
 			if err := r.Render(&buf, tc.args.plans); err != nil {
 				t.Fatalf("\n%s\nRender(yaml): unexpected error: %v", tc.reason, err)
@@ -668,6 +668,62 @@ func TestHealthRunFailing(t *testing.T) {
 			}
 			if line := HealthRun(tc.args.plans).Counts.Failing > 0; line != tc.want {
 				t.Errorf("\n%s\nthe Health: line counts failing = %t, want %t", tc.reason, line, tc.want)
+			}
+		})
+	}
+}
+
+func TestRenderPlanWrapWidth(t *testing.T) {
+	msg := strings.Repeat("word ", 40)
+	p := &ResourcePlan{
+		APIVersion: "v1", Kind: "ConfigMap", Name: "cm", Action: ActionNoOp,
+		Health: &health.Health{State: health.Failing, Synced: &health.Condition{Status: "False", Reason: "ReconcileError", Message: msg}},
+	}
+
+	type args struct {
+		width int
+	}
+	cases := map[string]struct {
+		reason string
+		args   args
+		// want is the longest a message line may be; it is filled to within a word.
+		want int
+	}{
+		"Width60": {
+			reason: "Each wrapped line, with its eight-space indent, fits a width of 60.",
+			args:   args{width: 60},
+			want:   60,
+		},
+		"Floor": {
+			reason: "A width too narrow for the indent still leaves the message 20 runes.",
+			args:   args{width: 10},
+			want:   8 + 20,
+		},
+		"Default": {
+			reason: "A zero width wraps the message at 100 runes whatever its indent.",
+			args:   args{width: 0},
+			want:   8 + 100,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			r, err := NewRenderer(FormatPlan, true, tc.args.width)
+			if err != nil {
+				t.Fatalf("\n%s\nNewRenderer(...): unexpected error: %v", tc.reason, err)
+			}
+			var buf bytes.Buffer
+			if err := r.Render(&buf, []*ResourcePlan{p}); err != nil {
+				t.Fatalf("\n%s\nRender(...): unexpected error: %v", tc.reason, err)
+			}
+			longest := 0
+			for l := range strings.Lines(buf.String()) {
+				if strings.HasPrefix(strings.TrimSpace(l), "word") {
+					longest = max(longest, len(strings.TrimSuffix(l, "\n")))
+				}
+			}
+			if longest > tc.want || longest <= tc.want-len("word ") {
+				t.Errorf("\n%s\nlongest message line: want at most %d runes, within a word, got %d in:\n%s", tc.reason, tc.want, longest, buf.String())
 			}
 		})
 	}

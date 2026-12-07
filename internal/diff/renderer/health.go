@@ -134,9 +134,10 @@ func write(w io.Writer, s string) error {
 }
 
 // healthDescription returns h's description for a line of its own: the first
-// line of health.Lines, with any wrapped message indented beneath it.
+// line of health.Lines, with any wrapped message indented four spaces beneath
+// it so each line fits a total line width of width.
 func healthDescription(h *health.Health, full bool, width int) []string {
-	lines := health.Lines(h, full, width)
+	lines := health.Lines(h, full, health.MessageWidth(width, 4))
 	for i := 1; i < len(lines); i++ {
 		lines[i] = "    " + lines[i]
 	}

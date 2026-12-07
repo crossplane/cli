@@ -72,7 +72,7 @@ Plan: 0 to add, 1 to change, 1 to destroy.
 1 composite resource deferred (pinned to a composition revision).
 `
 	var buf bytes.Buffer
-	r2, _ := NewRenderer(plan.FormatPlan, false)
+	r2, _ := NewRenderer(plan.FormatPlan, false, 0)
 	if err := r2.Render(&buf, r); err != nil {
 		t.Fatalf("Render(plan): unexpected error: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestRenderPlanCompositeDetail(t *testing.T) {
 Plan: 0 to add, 0 to change, 0 to destroy.
 `
 	var buf bytes.Buffer
-	r2, _ := NewRenderer(plan.FormatPlan, false)
+	r2, _ := NewRenderer(plan.FormatPlan, false, 0)
 	if err := r2.Render(&buf, r); err != nil {
 		t.Fatalf("Render(plan): unexpected error: %v", err)
 	}
@@ -105,7 +105,7 @@ Plan: 0 to add, 0 to change, 0 to destroy.
 func TestRenderPlanPinnedHeader(t *testing.T) {
 	xr := plan.ResourceRef{APIVersion: "example.org/v1", Kind: "XNetwork", Name: "prod-network"}
 	var buf bytes.Buffer
-	r, _ := NewRenderer(plan.FormatPlan, false)
+	r, _ := NewRenderer(plan.FormatPlan, false, 0)
 	if err := r.Render(&buf, Result{Composites: []CompositeResult{{Ref: xr, Status: CompositeUnchanged, Pinned: true}}}); err != nil {
 		t.Fatalf("Render(plan): unexpected error: %v", err)
 	}
@@ -164,7 +164,7 @@ Plan: 0 to add, 2 to change, 0 to destroy.
 Note: Provider plan not run.
 `
 	var buf bytes.Buffer
-	pr, _ := NewRenderer(plan.FormatPlan, false)
+	pr, _ := NewRenderer(plan.FormatPlan, false, 0)
 	if err := pr.Render(&buf, r); err != nil {
 		t.Fatalf("Render(plan): unexpected error: %v", err)
 	}
@@ -201,7 +201,7 @@ func TestRenderJSONProjectFields(t *testing.T) {
 		}},
 	}
 	var buf bytes.Buffer
-	r, _ := NewRenderer(plan.FormatJSON, false)
+	r, _ := NewRenderer(plan.FormatJSON, false, 0)
 	if err := r.Render(&buf, in); err != nil {
 		t.Fatalf("Render(json): unexpected error: %v", err)
 	}
@@ -255,7 +255,7 @@ func TestRenderYAMLSummaryDeferred(t *testing.T) {
 	xr := plan.ResourceRef{APIVersion: "example.org/v1", Kind: "XNetwork", Name: "prod-network"}
 	in := NewResult(nil, []CompositeResult{{Ref: xr, Status: CompositeDeferred}}, nil)
 	var buf bytes.Buffer
-	r, _ := NewRenderer(plan.FormatYAML, false)
+	r, _ := NewRenderer(plan.FormatYAML, false, 0)
 	if err := r.Render(&buf, in); err != nil {
 		t.Fatalf("Render(yaml): unexpected error: %v", err)
 	}
@@ -392,7 +392,7 @@ func TestRenderJSONHealth(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			var buf bytes.Buffer
-			r, _ := NewRenderer(plan.FormatJSON, false)
+			r, _ := NewRenderer(plan.FormatJSON, false, 0)
 			if err := r.Render(&buf, tc.args.in); err != nil {
 				t.Fatalf("%s\nRender(json): unexpected error: %v", tc.reason, err)
 			}
@@ -639,7 +639,7 @@ Health: 1 resource failing (Synced=False).
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			r, _ := NewRenderer(plan.FormatPlan, tc.args.full)
+			r, _ := NewRenderer(plan.FormatPlan, tc.args.full, 0)
 			var buf bytes.Buffer
 			if err := r.Render(&buf, tc.args.r); err != nil {
 				t.Fatalf("\n%s\nRender(plan): unexpected error: %v", tc.reason, err)
@@ -733,4 +733,73 @@ func nestedCompReport(depth int) *dt.CompDiffOutput {
 		impacts = append(impacts, dt.XRImpact{ObjectReference: grand, ComposedBy: &child, Status: dt.XRStatusUnchanged, Health: dt.CompositeHealth{XR: failing, Composed: []dt.ResourceHealth{{ObjectReference: cm("c-cm"), Health: paused}}}})
 	}
 	return &dt.CompDiffOutput{Compositions: []dt.CompositionDiff{{Name: "net", ImpactAnalysis: impacts}}}
+}
+
+func TestRenderPlanWrapWidth(t *testing.T) {
+	xr := plan.ResourceRef{APIVersion: "example.org/v1", Kind: "XNetwork", Name: "net"}
+	rt := plan.ResourceRef{APIVersion: "example.org/v1", Kind: "RouteTable", Name: "rt"}
+	failing := &health.Health{State: health.Failing, Synced: &health.Condition{Status: "False", Reason: "ReconcileError", Message: strings.Repeat("word ", 40)}}
+	update := &plan.ResourcePlan{
+		APIVersion: "example.org/v1", Kind: "Bucket", Name: "b", Action: plan.ActionUpdate, Health: failing,
+		Changes: []plan.FieldChange{{Path: "spec.region", Actual: &plan.Value{Value: "a"}, Planned: &plan.Value{Value: "b"}}},
+	}
+	grouped := *update
+	grouped.Composite = &xr
+
+	type args struct {
+		r     Result
+		width int
+	}
+	cases := map[string]struct {
+		reason string
+		args   args
+		// want is the longest a message line may be; it is filled to within a word.
+		want int
+	}{
+		"UngroupedWidth60": {
+			reason: "An ungrouped plan fits each wrapped line, indent included, in 60 runes.",
+			args:   args{width: 60, r: NewResult([]*plan.ResourcePlan{update}, nil, nil)},
+			want:   60,
+		},
+		"GroupedWidth60": {
+			reason: "A composite's header, its plans and its unhealthy resources, each indented differently, fit each wrapped line in 60 runes.",
+			args: args{width: 60, r: NewResult([]*plan.ResourcePlan{&grouped}, []CompositeResult{
+				{Ref: xr, Status: CompositeChanged, Health: failing, Unhealthy: []UnhealthyResource{{Ref: rt, Health: failing}}},
+			}, nil)},
+			want: 60,
+		},
+		"GroupedFloor": {
+			reason: "A width too narrow for the deepest indent, ten runes under a composite's plan, still leaves the message 20 runes.",
+			args: args{width: 10, r: NewResult([]*plan.ResourcePlan{&grouped}, []CompositeResult{
+				{Ref: xr, Status: CompositeChanged, Health: failing},
+			}, nil)},
+			want: 10 + 20,
+		},
+		"GroupedDefault": {
+			reason: "A zero width wraps every message at 100 runes whatever its indent.",
+			args: args{r: NewResult([]*plan.ResourcePlan{&grouped}, []CompositeResult{
+				{Ref: xr, Status: CompositeChanged, Health: failing},
+			}, nil)},
+			want: 10 + 100,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			r, _ := NewRenderer(plan.FormatPlan, true, tc.args.width)
+			var buf bytes.Buffer
+			if err := r.Render(&buf, tc.args.r); err != nil {
+				t.Fatalf("\n%s\nRender(plan): unexpected error: %v", tc.reason, err)
+			}
+			longest := 0
+			for l := range strings.Lines(buf.String()) {
+				if strings.HasPrefix(strings.TrimSpace(l), "word") {
+					longest = max(longest, len(strings.TrimSuffix(l, "\n")))
+				}
+			}
+			if longest > tc.want || longest <= tc.want-len("word ") {
+				t.Errorf("\n%s\nlongest message line: want at most %d runes, within a word, got %d in:\n%s", tc.reason, tc.want, longest, buf.String())
+			}
+		})
+	}
 }

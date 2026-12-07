@@ -1,5 +1,5 @@
 /*
-Copyright 2023 The Crossplane Authors.
+Copyright 2026 The Crossplane Authors.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -14,11 +14,11 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package trace contains the trace command.
-package trace
+package tree
 
 import (
 	"context"
+	"io"
 	"strings"
 
 	"github.com/alecthomas/kong"
@@ -35,38 +35,18 @@ import (
 	"github.com/crossplane/crossplane/apis/v2/pkg"
 
 	"github.com/crossplane/cli/v2/cmd/crossplane/internal"
-	"github.com/crossplane/cli/v2/cmd/crossplane/trace/internal/printer"
+	"github.com/crossplane/cli/v2/cmd/crossplane/tree/internal/printer"
 	"github.com/crossplane/cli/v2/internal/kube"
 	"github.com/crossplane/cli/v2/pkg/resource"
 	"github.com/crossplane/cli/v2/pkg/resource/ops"
 	"github.com/crossplane/cli/v2/pkg/resource/xpkg"
 	"github.com/crossplane/cli/v2/pkg/resource/xrm"
-
-	_ "embed"
 )
 
-//go:embed help/trace.md
-var helpDetail string
-
-const (
-	errGetResource            = "cannot get requested resource"
-	errFmtGetResource         = "cannot get requested resource: kind=%s name=%s namespace=%s (verify context, namespace, and that the resource exists)"
-	errFmtGetResourceTree     = "cannot get resource tree: kind=%s name=%s namespace=%s (verify context, namespace, and that the resource exists)"
-	errCliOutput              = "cannot print output"
-	errKubeConfig             = "failed to get kubeconfig"
-	errKubeNamespace          = "failed to get namespace from kubeconfig"
-	errInitKubeClient         = "cannot init kubeclient"
-	errGetDiscoveryClient     = "cannot get discovery client"
-	errGetMapping             = "cannot get mapping for resource"
-	errInitPrinter            = "cannot init new printer"
-	errGetOperations          = "cannot get related operations"
-	errNameDoubled            = "name provided twice, must be provided separately 'TYPE[.VERSION][.GROUP] [NAME]' or in the 'TYPE[.VERSION][.GROUP][/NAME]' format"
-	errInvalidResource        = "invalid resource, must be provided in the 'TYPE[.VERSION][.GROUP][/NAME]' format"
-	errInvalidResourceAndName = "invalid resource and name"
-)
-
-// Cmd builds the trace tree for a Crossplane resource.
-type Cmd struct {
+// Flags holds the flags and helpers shared by the commands that operate on
+// a Crossplane resource and its tree of children. Commands embed it and
+// implement their own Run.
+type Flags struct {
 	Resource string `arg:"" help:"Kind of the Crossplane resource, accepts the 'TYPE[.VERSION][.GROUP][/NAME]' format." predictor:"k8s_resource"`
 	Name     string `arg:"" help:"Name of the Crossplane resource, if not passed as part of the resource."              optional:""              predictor:"k8s_resource_name"`
 
@@ -89,7 +69,7 @@ type Cmd struct {
 	Hooks *Hooks `kong:"-"`
 }
 
-// Hooks change how a trace command runs, so a test can run the real command.
+// Hooks change how a command runs, so a test can run the real command.
 // Fields left zero keep the CLI's behavior.
 type Hooks struct {
 	// Headless runs watch mode without reading the terminal and at a fixed
@@ -97,12 +77,114 @@ type Hooks struct {
 	Headless bool
 }
 
-// Help returns help message for the trace command.
-func (c *Cmd) Help() string {
-	return helpDetail
+// target is the set of resources a command operates on, along with what it
+// needs to build their trees and print them.
+type target struct {
+	client  client.WithWatch
+	mapping *meta.RESTMapping
+	rmapper meta.RESTMapper
+	printer printer.Printer
+	list    *resource.ResourceList
+	// asList is true when no name was supplied and every resource of the kind
+	// was listed.
+	asList bool
+	// requested is the resource that was asked for by name, if any. Building
+	// the trees may re-root the list's items at their topmost ancestor; watch
+	// mode keeps watching the resource that was actually requested.
+	requested *resource.Resource
 }
 
-func (c *Cmd) setupKubeClient(logger logging.Logger) (clientcmd.ClientConfig, client.WithWatch, meta.RESTMapper, error) {
+// getTarget resolves the requested resource and fetches it, or every resource
+// of its kind if no name was supplied. It does not build the resource trees.
+func (c *Flags) getTarget(ctx context.Context, logger logging.Logger) (*target, error) {
+	p, err := printer.New(c.Output)
+	if err != nil {
+		return nil, errors.Wrap(err, errInitPrinter)
+	}
+
+	logger.Debug("Built printer", "output", c.Output)
+
+	clientconfig, client, rmapper, err := c.setupKubeClient(logger)
+	if err != nil {
+		return nil, err
+	}
+
+	res, name, err := c.getResourceAndName()
+	if err != nil {
+		return nil, errors.Wrap(err, errInvalidResourceAndName)
+	}
+
+	mapping, err := internal.MappingFor(rmapper, res)
+	if err != nil {
+		return nil, errors.Wrap(err, errGetMapping)
+	}
+
+	// Get Resource object. Contains k8s resource and all its children, also as Resource.
+	rootRef := &v1.ObjectReference{
+		Kind:       mapping.GroupVersionKind.Kind,
+		APIVersion: mapping.GroupVersionKind.GroupVersion().String(),
+		Name:       name,
+	}
+	if mapping.Scope.Name() == meta.RESTScopeNameNamespace {
+		namespace := c.Namespace
+		if namespace == "" {
+			namespace, _, err = clientconfig.Namespace()
+			if err != nil {
+				return nil, errors.Wrap(err, errKubeNamespace)
+			}
+		}
+
+		logger.Debug("Requested resource is namespaced", "namespace", namespace)
+		rootRef.Namespace = namespace
+	}
+
+	// If no name is provided, we should print a list of resources.
+	asList := name == ""
+
+	logger.Debug("Getting resource tree", "rootRef", rootRef.String())
+	var resourceList *resource.ResourceList
+	if asList {
+		// If no name is provided, we list all resources of the kind.
+		logger.Debug("No name provided, listing all resources of the kind")
+		resourceList = resource.ListResources(ctx, client, rootRef)
+	} else {
+		// If a name is provided, we get the specific resource.
+		logger.Debug("Name provided, getting specific resource", "name", name)
+		res := resource.GetResource(ctx, client, rootRef)
+		resourceList = &resource.ResourceList{
+			Items: []*resource.Resource{res},
+			Error: res.Error,
+		}
+	}
+
+	// We should just surface any error getting the root resource immediately.
+	nameDisplay := name
+	if nameDisplay == "" {
+		nameDisplay = "<all>"
+	}
+	if resourceList.Error != nil {
+		return nil, errors.Wrapf(resourceList.Error, errFmtGetResource, mapping.GroupVersionKind.Kind, nameDisplay, rootRef.Namespace)
+	}
+
+	t := &target{client: client, mapping: mapping, rmapper: rmapper, printer: p, list: resourceList, asList: asList}
+	if !asList && len(resourceList.Items) > 0 {
+		t.requested = resourceList.Items[0]
+	}
+
+	return t, nil
+}
+
+// print prints the target's resources, or watches the resource tree if watch
+// mode was requested for a single resource.
+func (c *Flags) print(ctx context.Context, k *kong.Context, logger logging.Logger, t *target) error {
+	if c.Watch && t.requested != nil {
+		return c.watchResourceTree(ctx, k, logger, t.client, t.requested, t.mapping, t.rmapper, t.printer)
+	}
+
+	return printResources(k.Stdout, t.printer, t.list, t.asList, c.Watch)
+}
+
+func (c *Flags) setupKubeClient(logger logging.Logger) (clientcmd.ClientConfig, client.WithWatch, meta.RESTMapper, error) {
 	clientconfig := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
 		clientcmd.NewDefaultClientConfigLoadingRules(),
 		&clientcmd.ConfigOverrides{CurrentContext: c.Context},
@@ -152,122 +234,7 @@ func (c *Cmd) setupKubeClient(logger logging.Logger) (clientcmd.ClientConfig, cl
 	return clientconfig, cl, rmapper, nil
 }
 
-// Run runs the trace command.
-func (c *Cmd) Run(ctx context.Context, k *kong.Context, logger logging.Logger) error {
-	logger = logger.WithValues("Resource", c.Resource, "Name", c.Name)
-
-	// Init new printer
-	p, err := printer.New(c.Output)
-	if err != nil {
-		return errors.Wrap(err, errInitPrinter)
-	}
-
-	logger.Debug("Built printer", "output", c.Output)
-
-	clientconfig, client, rmapper, err := c.setupKubeClient(logger)
-	if err != nil {
-		return err
-	}
-
-	res, name, err := c.getResourceAndName()
-	if err != nil {
-		return errors.Wrap(err, errInvalidResourceAndName)
-	}
-
-	mapping, err := internal.MappingFor(rmapper, res)
-	if err != nil {
-		return errors.Wrap(err, errGetMapping)
-	}
-
-	// Get Resource object. Contains k8s resource and all its children, also as Resource.
-	rootRef := &v1.ObjectReference{
-		Kind:       mapping.GroupVersionKind.Kind,
-		APIVersion: mapping.GroupVersionKind.GroupVersion().String(),
-		Name:       name,
-	}
-	if mapping.Scope.Name() == meta.RESTScopeNameNamespace {
-		namespace := c.Namespace
-		if namespace == "" {
-			namespace, _, err = clientconfig.Namespace()
-			if err != nil {
-				return errors.Wrap(err, errKubeNamespace)
-			}
-		}
-
-		logger.Debug("Requested resource is namespaced", "namespace", namespace)
-		rootRef.Namespace = namespace
-	}
-
-	// If no name is provided, we should print a list of resources.
-	shouldPrintAsList := name == ""
-
-	logger.Debug("Getting resource tree", "rootRef", rootRef.String())
-	var resourceList *resource.ResourceList
-	if shouldPrintAsList {
-		// If no name is provided, we list all resources of the kind.
-		logger.Debug("No name provided, listing all resources of the kind")
-		resourceList = resource.ListResources(ctx, client, rootRef)
-	} else {
-		// If a name is provided, we get the specific resource.
-		logger.Debug("Name provided, getting specific resource", "name", name)
-		res := resource.GetResource(ctx, client, rootRef)
-		resourceList = &resource.ResourceList{
-			Items: []*resource.Resource{res},
-			Error: res.Error,
-		}
-	}
-
-	// We should just surface any error getting the root resource immediately.
-	nameDisplay := name
-	if nameDisplay == "" {
-		nameDisplay = "<all>"
-	}
-	if err := resourceList.Error; err != nil {
-		return errors.Wrapf(err, errFmtGetResource, mapping.GroupVersionKind.Kind, nameDisplay, rootRef.Namespace)
-	}
-
-	// getResourceTrees mutates the items in place and, with --show-ancestors,
-	// re-roots them at their topmost owner; watch mode keeps watching the
-	// resource that was actually requested.
-	var requested *resource.Resource
-	if !shouldPrintAsList && len(resourceList.Items) > 0 {
-		requested = resourceList.Items[0]
-	}
-
-	if err := c.getResourceTrees(ctx, resourceList, mapping, client, rmapper, logger); err != nil {
-		return err
-	}
-
-	// Watch mode for a single resource
-	if c.Watch && !shouldPrintAsList && requested != nil {
-		return c.watchResourceTree(ctx, k, logger, client, requested, mapping, rmapper, p)
-	}
-
-	if shouldPrintAsList {
-		// Print list of resources
-		err = p.PrintList(k.Stdout, resourceList)
-		if err != nil {
-			return errors.Wrap(err, errCliOutput)
-		}
-		// Warn if watch mode was requested with multiple resources
-		if c.Watch {
-			if _, err := k.Stdout.Write([]byte("error: you may only watch a single resource at a time\n")); err != nil {
-				return errors.Wrap(err, errCliOutput)
-			}
-		}
-		return nil
-	}
-
-	// Print a single resource
-	err = p.Print(k.Stdout, resourceList.Items[0])
-	if err != nil {
-		return errors.Wrap(err, errCliOutput)
-	}
-
-	return nil
-}
-
-func (c *Cmd) getResourceAndName() (string, string, error) {
+func (c *Flags) getResourceAndName() (string, string, error) {
 	// If no resource was provided, error out (should never happen as it's
 	// required by Kong)
 	if c.Resource == "" {
@@ -297,10 +264,9 @@ func (c *Cmd) getResourceAndName() (string, string, error) {
 	return "", "", errors.New(errInvalidResource)
 }
 
-// getResourceTrees builds the resource tree of each resource in the list in
-// place, re-rooting each tree at its topmost ancestor and attaching the
-// related operations, if requested.
-func (c *Cmd) getResourceTrees(ctx context.Context, resourceList *resource.ResourceList, mapping *meta.RESTMapping, client client.Client, rmapper meta.RESTMapper, logger logging.Logger) error {
+// buildResourceTrees builds the resource tree of each resource in the list in
+// place. It does not attach related operations.
+func (c *Flags) buildResourceTrees(ctx context.Context, resourceList *resource.ResourceList, mapping *meta.RESTMapping, client client.Client, logger logging.Logger) error {
 	for i := range resourceList.Items {
 		root := resourceList.Items[i]
 		itemKind, itemName, itemNamespace := root.Unstructured.GetKind(), root.Unstructured.GetName(), root.Unstructured.GetNamespace()
@@ -313,6 +279,17 @@ func (c *Cmd) getResourceTrees(ctx context.Context, resourceList *resource.Resou
 		logger.Debug("Got resource tree", "root", root)
 
 		resourceList.Items[i] = root
+	}
+
+	return nil
+}
+
+// getResourceTrees builds the resource tree of each resource in the list in
+// place, re-rooting each tree at its topmost ancestor and attaching the
+// related operations, if requested.
+func (c *Flags) getResourceTrees(ctx context.Context, resourceList *resource.ResourceList, mapping *meta.RESTMapping, client client.Client, rmapper meta.RESTMapper, logger logging.Logger) error {
+	if err := c.buildResourceTrees(ctx, resourceList, mapping, client, logger); err != nil {
+		return err
 	}
 
 	isPackage := xpkg.IsPackageType(mapping.GroupVersionKind.GroupKind())
@@ -340,7 +317,7 @@ func (c *Cmd) getResourceTrees(ctx context.Context, resourceList *resource.Resou
 
 // enrichOperations attaches the operations related to each resource in the
 // given trees, per the --show-operations flag.
-func (c *Cmd) enrichOperations(ctx context.Context, client client.Client, roots ...*resource.Resource) error {
+func (c *Flags) enrichOperations(ctx context.Context, client client.Client, roots ...*resource.Resource) error {
 	mode := ops.Mode(c.ShowOperations)
 	if mode == ops.ModeNone {
 		return nil
@@ -349,7 +326,7 @@ func (c *Cmd) enrichOperations(ctx context.Context, client client.Client, roots 
 	return ops.NewEnricher(client, mode).Enrich(ctx, roots...)
 }
 
-func (c *Cmd) getResourceTree(ctx context.Context, root *resource.Resource, mapping *meta.RESTMapping, client client.Client, logger logging.Logger) (*resource.Resource, error) {
+func (c *Flags) getResourceTree(ctx context.Context, root *resource.Resource, mapping *meta.RESTMapping, client client.Client, logger logging.Logger) (*resource.Resource, error) {
 	var treeClient resource.TreeClient
 	var err error
 	switch {
@@ -375,4 +352,31 @@ func (c *Cmd) getResourceTree(ctx context.Context, root *resource.Resource, mapp
 	logger.Debug("Built client")
 
 	return treeClient.GetResourceTree(ctx, root)
+}
+
+// printResources prints the supplied resources to w. If asList is true all
+// resources are printed as a list, otherwise only the first one is printed.
+func printResources(w io.Writer, p printer.Printer, resourceList *resource.ResourceList, asList, watch bool) error {
+	if asList {
+		if err := p.PrintList(w, resourceList); err != nil {
+			return errors.Wrap(err, errCliOutput)
+		}
+		// Warn if watch mode was requested with multiple resources
+		if watch {
+			if _, err := w.Write([]byte("error: you may only watch a single resource at a time\n")); err != nil {
+				return errors.Wrap(err, errCliOutput)
+			}
+		}
+		return nil
+	}
+
+	if len(resourceList.Items) == 0 {
+		return nil
+	}
+
+	if err := p.Print(w, resourceList.Items[0]); err != nil {
+		return errors.Wrap(err, errCliOutput)
+	}
+
+	return nil
 }

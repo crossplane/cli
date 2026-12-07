@@ -264,13 +264,12 @@ Health: 1 of 1 XR unhealthy before apply; 1 resource failing (Synced=False).
 `,
 		},
 		"FlatNested": {
-			reason: "A single XR's composed health holds the nested XR and what it composes, flattened with Via set; the nested XR is listed and its resource nests under it. With no diffs, the XR: line is followed by two blank lines (its own and the trailer separator).",
+			reason: "A single XR's composed health holds the nested XR and what it composes, flattened with Via set; the nested XR is listed and its resource nests under it. With no diffs, the XR: line is followed by one blank line, as with diffs.",
 			args: args{groups: []dt.XRDiffGroup{group("a", notReady, []dt.ResourceHealth{
 				{ObjectReference: ref("XNetwork", "b"), Health: notReady},
 				{ObjectReference: ref("RouteTable", "rt"), Via: new(ref("XNetwork", "b")), Health: failing},
 			})}},
 			want: `XR: XNetwork/a ⚠ not ready (Ready=False, Creating)
-
 
 Unhealthy resources without changes:
   XNetwork/b ⚠ not ready (Ready=False, Creating)
@@ -288,7 +287,6 @@ Health: 1 of 1 XR unhealthy before apply; 1 resource failing (Synced=False), 1 n
 				{ObjectReference: ref("Subnet", "sn"), Via: new(ref("XNetwork", "c")), Health: failing},
 			})}},
 			want: `XR: XNetwork/a ⚠ not ready (Ready=False, Creating)
-
 
 Unhealthy resources without changes:
   XNetwork/b ⚠ not ready (Ready=False, Creating)

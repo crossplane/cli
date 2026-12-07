@@ -332,8 +332,9 @@ func (r *DefaultDiffRenderer) renderFlat(groups, xrGroups []dt.XRDiffGroup) erro
 	}
 
 	// The block, Summary and Health lines are separated by blank lines from
-	// whatever precedes them.
-	written := head != "" || counts.output > 0
+	// whatever precedes them. head ends in its own blank line, so the first
+	// needs none after it.
+	written := counts.output > 0
 	for _, s := range []string{block, summaryText(summary), healthLine} {
 		if s == "" || s == "\n" {
 			continue

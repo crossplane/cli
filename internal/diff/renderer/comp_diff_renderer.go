@@ -479,7 +479,7 @@ func (r *DefaultCompDiffRenderer) renderUnhealthyBlocks(comp *dt.CompositionDiff
 			continue
 		}
 
-		block := ownedBlock(impact.Health, owned[i], impact.Diffs, r.opts.FullMessages)
+		block := ownedBlock(impact.Health, owned[i], impact.Diffs, r.opts.FullMessages, r.opts.WrapWidth)
 		if len(block) == 0 {
 			continue
 		}
@@ -637,7 +637,7 @@ func (r *DefaultCompDiffRenderer) buildXRStatusList(impacts []dt.XRImpact) strin
 
 		// What is not healthy before apply follows, uncoloured: its marker is
 		// not the status indicator.
-		desc := healthDescription(impact.Health.XR, r.opts.FullMessages)
+		desc := healthDescription(impact.Health.XR, r.opts.FullMessages, r.opts.WrapWidth)
 		if len(desc) > 0 {
 			desc[0] = " " + desc[0]
 		} else {

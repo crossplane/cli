@@ -357,6 +357,9 @@ func (yamlRenderer) Render(w io.Writer, r Result) error {
 type planRenderer struct {
 	// fullMessages prints health condition messages in full.
 	fullMessages bool
+	// wrapWidth is the width full messages are wrapped to. Zero uses
+	// health.DefaultWrapWidth.
+	wrapWidth int
 }
 
 // Render writes the result to w in the human-readable plan format.
@@ -364,7 +367,7 @@ func (pr planRenderer) Render(w io.Writer, r Result) error {
 	impacts := revisionImpactLines(r.Compositions)
 	if len(r.Composites) == 0 && !slices.ContainsFunc(r.Plans, func(p *plan.ResourcePlan) bool { return p.Composite != nil }) {
 		for _, p := range r.Plans {
-			plan.RenderPlan(w, p, impacts[p.ResourceRef()], pr.fullMessages)
+			plan.RenderPlan(w, p, impacts[p.ResourceRef()], pr.fullMessages, pr.wrapWidth)
 		}
 	} else {
 		pr.renderGrouped(w, r, impacts)
@@ -426,7 +429,7 @@ func (pr planRenderer) renderGrouped(w io.Writer, r Result, impacts map[plan.Res
 	}
 	for _, p := range r.Plans {
 		if p.Composite == nil {
-			plan.RenderPlan(w, p, impacts[p.ResourceRef()], pr.fullMessages)
+			plan.RenderPlan(w, p, impacts[p.ResourceRef()], pr.fullMessages, pr.wrapWidth)
 			continue
 		}
 		ref := *p.Composite
@@ -448,7 +451,7 @@ func (pr planRenderer) renderGrouped(w io.Writer, r Result, impacts map[plan.Res
 // healthy and have no plan.
 func (pr planRenderer) renderComposite(w io.Writer, c CompositeResult, ref plan.ResourceRef, plans []*plan.ResourcePlan) {
 	h := compositeHeader(c, ref)
-	desc := health.Lines(c.Health, pr.fullMessages)
+	desc := health.Lines(c.Health, pr.fullMessages, pr.wrapWidth)
 	if len(desc) > 0 {
 		h += " " + desc[0]
 	}
@@ -489,9 +492,9 @@ func (pr planRenderer) renderComposite(w io.Writer, c CompositeResult, ref plan.
 			own.Health = nil
 			p = &own
 		}
-		plan.RenderPlan(&block, p, "", pr.fullMessages)
+		plan.RenderPlan(&block, p, "", pr.fullMessages, pr.wrapWidth)
 	}
-	if lines := unhealthyBlock(c.Unhealthy, plans, pr.fullMessages); len(lines) > 0 {
+	if lines := unhealthyBlock(c.Unhealthy, plans, pr.fullMessages, pr.wrapWidth); len(lines) > 0 {
 		_, _ = fmt.Fprintln(&block, strings.Join(lines, "\n"))
 		_, _ = fmt.Fprintln(&block)
 	}
@@ -510,7 +513,7 @@ func (pr planRenderer) renderComposite(w io.Writer, c CompositeResult, ref plan.
 // not healthy and have no plan, or nil when there are none. A resource a
 // nested composite composes is nested under that composite's line: its own,
 // or, when the composite has a plan in plans, one naming it.
-func unhealthyBlock(unhealthy []UnhealthyResource, plans []*plan.ResourcePlan, full bool) []string {
+func unhealthyBlock(unhealthy []UnhealthyResource, plans []*plan.ResourcePlan, full bool, width int) []string {
 	if len(unhealthy) == 0 {
 		return nil
 	}
@@ -526,7 +529,7 @@ func unhealthyBlock(unhealthy []UnhealthyResource, plans []*plan.ResourcePlan, f
 		}
 		items = append(items, it)
 	}
-	return health.Block(items, listed, full)
+	return health.Block(items, listed, full, width)
 }
 
 // displayName returns e.g. "XNetwork.example.org prod/network", as a plan's

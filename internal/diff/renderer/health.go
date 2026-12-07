@@ -34,7 +34,7 @@ func refName(ref corev1.ObjectReference) string {
 // that have no changes in diffs, or nil when there is nothing. A resource a
 // nested composite composes is nested under that composite, as in plan
 // output.
-func ownedBlock(h dt.CompositeHealth, owned []int, diffs map[string]*dt.ResourceDiff, full bool) []string {
+func ownedBlock(h dt.CompositeHealth, owned []int, diffs map[string]*dt.ResourceDiff, full bool, width int) []string {
 	listed := listedDiffs(diffs)
 
 	var items []health.Item
@@ -48,7 +48,7 @@ func ownedBlock(h dt.CompositeHealth, owned []int, diffs map[string]*dt.Resource
 		items = append(items, blockItem(r))
 	}
 
-	return health.Block(items, listed, full)
+	return health.Block(items, listed, full, width)
 }
 
 // listedDiffs returns, by key, how the diff list names each resource in diffs
@@ -135,8 +135,8 @@ func write(w io.Writer, s string) error {
 
 // healthDescription returns h's description for a line of its own: the first
 // line of health.Lines, with any wrapped message indented beneath it.
-func healthDescription(h *health.Health, full bool) []string {
-	lines := health.Lines(h, full)
+func healthDescription(h *health.Health, full bool, width int) []string {
+	lines := health.Lines(h, full, width)
 	for i := 1; i < len(lines); i++ {
 		lines[i] = "    " + lines[i]
 	}

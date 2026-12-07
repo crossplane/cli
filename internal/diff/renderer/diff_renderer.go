@@ -136,7 +136,7 @@ func (r *DefaultDiffRenderer) renderDiffList(diffs map[string]*dt.ResourceDiff, 
 
 		// A resource the cluster has is marked when it is not healthy.
 		h := health.Of(diff.Current.Raw)
-		if desc := healthDescription(h, r.diffOpts.FullMessages); len(desc) > 0 {
+		if desc := healthDescription(h, r.diffOpts.FullMessages, r.diffOpts.WrapWidth); len(desc) > 0 {
 			if described != (objref.Key{}) && diffKey(diff) == described {
 				desc = []string{health.Tier(h)}
 			}
@@ -290,6 +290,7 @@ func (r *DefaultDiffRenderer) RenderDiffs(groups []dt.XRDiffGroup, errs []dt.Out
 func (r *DefaultDiffRenderer) renderFlat(groups, xrGroups []dt.XRDiffGroup) error {
 	stdout := r.diffOpts.Stdout
 	full := r.diffOpts.FullMessages
+	width := r.diffOpts.WrapWidth
 	diffs := flattenGroups(groups)
 
 	var head, block, healthLine string
@@ -304,13 +305,13 @@ func (r *DefaultDiffRenderer) renderFlat(groups, xrGroups []dt.XRDiffGroup) erro
 
 		i := slices.IndexFunc(groups, hasIdentity)
 		g := groups[i]
-		if desc := healthDescription(g.Health.XR, full); len(desc) > 0 {
+		if desc := healthDescription(g.Health.XR, full, width); len(desc) > 0 {
 			desc[0] = "XR: " + groupTitle(g) + " " + desc[0]
 			head = joinLines(desc) + "\n"
 			described = refKey(g.XR)
 		}
 
-		block = joinLines(ownedBlock(g.Health, owned[i], g.Diffs, full))
+		block = joinLines(ownedBlock(g.Health, owned[i], g.Diffs, full, width))
 		healthLine = joinLines([]string{health.SummaryLine(counts)})
 	}
 
@@ -442,7 +443,7 @@ func (r *DefaultDiffRenderer) renderSection(g dt.XRDiffGroup, owned []int) (diff
 	}
 
 	var described objref.Key
-	if s := joinLines(healthDescription(g.Health.XR, r.diffOpts.FullMessages)); s != "" {
+	if s := joinLines(healthDescription(g.Health.XR, r.diffOpts.FullMessages, r.diffOpts.WrapWidth)); s != "" {
 		if err := write(stdout, s+"\n"); err != nil {
 			return diffCounts{}, err
 		}
@@ -463,7 +464,7 @@ func (r *DefaultDiffRenderer) renderSection(g dt.XRDiffGroup, owned []int) (diff
 		return counts, err
 	}
 
-	block := joinLines(ownedBlock(g.Health, owned, g.Diffs, r.diffOpts.FullMessages))
+	block := joinLines(ownedBlock(g.Health, owned, g.Diffs, r.diffOpts.FullMessages, r.diffOpts.WrapWidth))
 
 	if counts.output == 0 {
 		if _, err := fmt.Fprintf(stdout, "No changes.\n\n"); err != nil {

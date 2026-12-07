@@ -44,6 +44,22 @@ const (
 // no width is given.
 const DefaultWrapWidth = 100
 
+// minWrapWidth is the fewest runes MessageWidth leaves a message, so a narrow
+// terminal or a deep indent still makes progress.
+const minWrapWidth = 20
+
+// MessageWidth returns the width to wrap a full message to so that, printed
+// under indent runes, each of its lines fits a total line width of width, but
+// never fewer than 20 runes. A width that is not positive returns 0, which
+// wraps the message to DefaultWrapWidth whatever its indent.
+func MessageWidth(width, indent int) int {
+	if width <= 0 {
+		return 0
+	}
+
+	return max(width-indent, minWrapWidth)
+}
+
 // Tier returns the marker and the tier of h alone, e.g. "⚠ failing", or "" when
 // h is nil or healthy.
 func Tier(h *Health) string {
@@ -135,6 +151,9 @@ type Item struct {
 // its own item, or, for a composite listed elsewhere with changes, under a
 // line naming it. listed maps the IDs of the resources listed elsewhere to that
 // line. An item whose nested composite is neither names it, as "(via ...)".
+//
+// width is the total width of the block's lines, as for MessageWidth: each
+// wrapped message fits it under its indent.
 func Block(items []Item, listed map[objref.Key]string, full bool, width int) []string {
 	if len(items) == 0 {
 		return nil
@@ -175,7 +194,7 @@ func Block(items []Item, listed map[objref.Key]string, full bool, width int) []s
 			name += " (via " + it.ViaName + ")"
 		}
 
-		desc := Lines(it.Health, full, width)
+		desc := Lines(it.Health, full, MessageWidth(width, len(indent)+4))
 		if len(desc) == 0 {
 			lines = append(lines, indent+name)
 		} else {

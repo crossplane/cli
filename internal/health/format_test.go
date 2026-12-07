@@ -243,10 +243,51 @@ func TestBlock(t *testing.T) {
 	}
 }
 
+func TestMessageWidth(t *testing.T) {
+	type args struct {
+		width, indent int
+	}
+	cases := map[string]struct {
+		reason string
+		args   args
+		want   int
+	}{
+		"Default": {
+			reason: "A zero width stays zero, the default wrap, whatever the indent.",
+			args:   args{width: 0, indent: 8},
+			want:   0,
+		},
+		"Negative": {
+			reason: "A negative width is the default wrap too.",
+			args:   args{width: -1, indent: 4},
+			want:   0,
+		},
+		"Indent": {
+			reason: "The message gets the width less its indent.",
+			args:   args{width: 60, indent: 8},
+			want:   52,
+		},
+		"Floor": {
+			reason: "A narrow width or deep indent still leaves the message 20 runes.",
+			args:   args{width: 24, indent: 8},
+			want:   20,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := MessageWidth(tc.args.width, tc.args.indent); got != tc.want {
+				t.Errorf("\n%s\nMessageWidth(%d, %d): want %d, got %d", tc.reason, tc.args.width, tc.args.indent, tc.want, got)
+			}
+		})
+	}
+}
+
 func TestBlockFullMessages(t *testing.T) {
 	type args struct {
-		items []Item
-		width int
+		items  []Item
+		listed map[objref.Key]string
+		width  int
 	}
 	cases := map[string]struct {
 		reason string
@@ -265,9 +306,9 @@ func TestBlockFullMessages(t *testing.T) {
 				"      line two",
 			},
 		},
-		"Width40": {
-			reason: "A message is wrapped at word boundaries to the given width.",
-			args: args{width: 40, items: []Item{{ID: id("rt"), Name: "RouteTable rt", Health: &Health{
+		"TotalWidth46": {
+			reason: "A message is wrapped at word boundaries so each line, with its six-space indent, fits the given total width.",
+			args: args{width: 46, items: []Item{{ID: id("rt"), Name: "RouteTable rt", Health: &Health{
 				State: Failing, Synced: &Condition{Status: "False", Reason: "ReconcileError", Message: "the quick brown fox jumps over a lazy dog near the riverbank"},
 			}}}},
 			want: []string{
@@ -277,9 +318,9 @@ func TestBlockFullMessages(t *testing.T) {
 				"      dog near the riverbank",
 			},
 		},
-		"Width20LongWord": {
+		"FloorLongWord": {
 			reason: "A word longer than the width keeps a line to itself.",
-			args: args{width: 20, items: []Item{{ID: id("rt"), Name: "RouteTable rt", Health: &Health{
+			args: args{width: 26, items: []Item{{ID: id("rt"), Name: "RouteTable rt", Health: &Health{
 				State: Failing, Synced: &Condition{Status: "False", Reason: "ReconcileError", Message: "alpha beta gamma delta " + strings.Repeat("x", 25) + " end"},
 			}}}},
 			want: []string{
@@ -291,11 +332,51 @@ func TestBlockFullMessages(t *testing.T) {
 				"      end",
 			},
 		},
+		"NestedViaTotalWidth48": {
+			reason: "A resource nested under its composite is indented two more, so its message wraps to fit the total width beneath the deeper indent.",
+			args: args{width: 48, items: []Item{
+				{ID: id("x"), Name: "XNet x", Health: &Health{State: NotReady, Ready: &Condition{Status: "False", Reason: "Creating"}}},
+				{ID: id("rt"), Name: "RouteTable rt", Via: id("x"), ViaName: "XNet x", Health: &Health{
+					State: Failing, Synced: &Condition{Status: "False", Reason: "ReconcileError", Message: strings.Repeat("abcd ", 18) + "end"},
+				}},
+				{ID: id("sn"), Name: "Subnet sn", Via: id("rt"), ViaName: "RouteTable rt", Health: &Health{
+					State: Failing, Synced: &Condition{Status: "False", Reason: "ReconcileError", Message: strings.Repeat("abcd ", 18) + "end"},
+				}},
+			}},
+			want: []string{
+				"Unhealthy resources without changes:",
+				"  XNet x ⚠ not ready (Ready=False, Creating)",
+				"    RouteTable rt ⚠ failing (Synced=False, ReconcileError)",
+				"        " + strings.Repeat("abcd ", 7) + "abcd",
+				"        " + strings.Repeat("abcd ", 7) + "abcd",
+				"        abcd " + "abcd end",
+				"      Subnet sn ⚠ failing (Synced=False, ReconcileError)",
+				"          " + strings.Repeat("abcd ", 6) + "abcd",
+				"          " + strings.Repeat("abcd ", 6) + "abcd",
+				"          " + strings.Repeat("abcd ", 4) + "end",
+			},
+		},
+		"ListedElsewhereTotalWidth48": {
+			reason: "A composite listed elsewhere heads its resources at depth 1, so their messages wrap to fit the total width beneath the deeper indent.",
+			args: args{width: 48, listed: map[objref.Key]string{id("x"): "XNet x (listed above)"}, items: []Item{
+				{ID: id("rt"), Name: "RouteTable rt", Via: id("x"), ViaName: "XNet x", Health: &Health{
+					State: Failing, Synced: &Condition{Status: "False", Reason: "ReconcileError", Message: strings.Repeat("abcd ", 18) + "end"},
+				}},
+			}},
+			want: []string{
+				"Unhealthy resources without changes:",
+				"  XNet x (listed above)",
+				"    RouteTable rt ⚠ failing (Synced=False, ReconcileError)",
+				"        " + strings.Repeat("abcd ", 7) + "abcd",
+				"        " + strings.Repeat("abcd ", 7) + "abcd",
+				"        abcd " + "abcd end",
+			},
+		},
 	}
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			got := Block(tc.args.items, nil, true, tc.args.width)
+			got := Block(tc.args.items, tc.args.listed, true, tc.args.width)
 			if diff := cmp.Diff(tc.want, got); diff != "" {
 				t.Errorf("\n%s\nBlock(...): -want, +got:\n%s", tc.reason, diff)
 			}

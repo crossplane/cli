@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/google/go-cmp/cmp"
 	corev1 "k8s.io/api/core/v1"
@@ -938,6 +939,129 @@ func TestRenderHealthMismatch(t *testing.T) {
 
 			if diff := cmp.Diff(tc.want, got); diff != "" {
 				t.Errorf("\n%s\nRender...(...): -want, +got:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}
+
+// longestMessageLine returns the rune count of the longest line of s, indent
+// included, holding a wrapped message made of "word" repeated.
+func longestMessageLine(s string) int {
+	longest := 0
+
+	for l := range strings.Lines(s) {
+		l = strings.TrimSuffix(l, "\n")
+		if strings.HasPrefix(strings.TrimSpace(l), "word") {
+			longest = max(longest, utf8.RuneCountInString(l))
+		}
+	}
+
+	return longest
+}
+
+func TestRenderHealthWrapWidth(t *testing.T) {
+	msg := strings.Repeat("word ", 40)
+	failing := &health.Health{State: health.Failing, Synced: &health.Condition{Status: "False", Reason: "ReconcileError", Message: msg}}
+	rt := corev1.ObjectReference{APIVersion: "example.org/v1", Kind: "RouteTable", Name: "rt"}
+	group := func(name string) dt.XRDiffGroup {
+		g := xrGroup("XNetwork", name, map[string]*dt.ResourceDiff{})
+		d := liveWith(modifiedDiffFor("Bucket", name+"-b"), msg)
+		g.Diffs[d.GetDiffKey()] = d
+		g.Health = dt.CompositeHealth{XR: failing, Composed: []dt.ResourceHealth{{ObjectReference: rt, Health: failing}}}
+
+		return g
+	}
+	// Each path prints messages under indents of 4 (an XR or diff line) and 6
+	// (a block item) runes, or, in composition diffs, 4 and 8.
+	render := map[string]func(opts DiffOptions) error{
+		"Flat": func(opts DiffOptions) error {
+			groups := []dt.XRDiffGroup{group("a")}
+			opts.Health = groupsHealth(groups)
+
+			return NewDiffRenderer(tu.TestLogger(t, false), opts).RenderDiffs(groups, nil, nil)
+		},
+		"Grouped": func(opts DiffOptions) error {
+			groups := []dt.XRDiffGroup{group("a"), group("c")}
+			opts.Health = groupsHealth(groups)
+
+			return NewDiffRenderer(tu.TestLogger(t, false), opts).RenderDiffs(groups, nil, nil)
+		},
+		"Composition": func(opts DiffOptions) error {
+			comps := []dt.CompositionDiff{{
+				Name:              "xbuckets.example.org",
+				AffectedResources: dt.AffectedResourcesSummary{Total: 1, Unchanged: 1},
+				ImpactAnalysis: []dt.XRImpact{{
+					APIVersion: "example.org/v1", Kind: "XBucket", Name: "a", Status: dt.XRStatusUnchanged,
+					Health: dt.CompositeHealth{XR: failing, Composed: []dt.ResourceHealth{{ObjectReference: rt, Health: failing}}},
+				}},
+			}}
+			opts.Health = compHealth(comps)
+			r := NewDefaultCompDiffRenderer(tu.TestLogger(t, false), NewDiffRenderer(tu.TestLogger(t, false), opts), opts)
+
+			return r.RenderCompDiff(&dt.CompDiffOutput{Compositions: comps})
+		},
+	}
+
+	type args struct {
+		path  string
+		width int
+	}
+	cases := map[string]struct {
+		reason string
+		args   args
+		// want is the longest a message line may be; each path fills it to
+		// within a word.
+		want int
+	}{
+		"FlatWidth60": {
+			reason: "Flat xr diff output fits each wrapped line, indent included, in 60 runes.",
+			args:   args{path: "Flat", width: 60},
+			want:   60,
+		},
+		"FlatFloor": {
+			reason: "A width too narrow for the indent still leaves the message 20 runes.",
+			args:   args{path: "Flat", width: 10},
+			want:   6 + 20,
+		},
+		"FlatDefault": {
+			reason: "A zero width wraps the message at 100 runes whatever its indent.",
+			args:   args{path: "Flat", width: 0},
+			want:   6 + 100,
+		},
+		"GroupedWidth60": {
+			reason: "Grouped xr diff output fits each wrapped line, indent included, in 60 runes.",
+			args:   args{path: "Grouped", width: 60},
+			want:   60,
+		},
+		"CompositionWidth60": {
+			reason: "Composition diff output fits each wrapped line, indent included, in 60 runes.",
+			args:   args{path: "Composition", width: 60},
+			want:   60,
+		},
+		"CompositionDefault": {
+			reason: "A zero width wraps the message at 100 runes whatever its indent.",
+			args:   args{path: "Composition", width: 0},
+			want:   8 + 100,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			var stdout bytes.Buffer
+
+			opts := DefaultDiffOptions()
+			opts.UseColors = false
+			opts.FullMessages = true
+			opts.WrapWidth = tc.args.width
+			opts.Stdout = &stdout
+			opts.Stderr = &bytes.Buffer{}
+
+			if err := render[tc.args.path](opts); err != nil {
+				t.Fatalf("\n%s\nrender: unexpected error: %v", tc.reason, err)
+			}
+
+			if got := longestMessageLine(stdout.String()); got > tc.want || got <= tc.want-len("word ") {
+				t.Errorf("\n%s\nlongest message line: want at most %d runes, within a word, got %d in:\n%s", tc.reason, tc.want, got, stdout.String())
 			}
 		})
 	}

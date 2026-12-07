@@ -56,8 +56,8 @@ type DiffOptions struct {
 	// than cut to one line.
 	FullMessages bool
 
-	// WrapWidth is the width full health condition messages are wrapped to.
-	// Zero uses health.DefaultWrapWidth.
+	// WrapWidth is the total line width full health condition messages, with
+	// their indent, are wrapped to. Zero wraps them at health.DefaultWrapWidth.
 	WrapWidth int
 
 	// Health, when set, is the run's health: one composite per group of the

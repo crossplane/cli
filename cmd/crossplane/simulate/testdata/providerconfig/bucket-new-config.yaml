@@ -1,0 +1,11 @@
+apiVersion: s3.pc.example.org/v1alpha1
+kind: Bucket
+metadata:
+  name: example
+  namespace: default
+spec:
+  forProvider:
+    region: us-east-1
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: new-config

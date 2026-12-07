@@ -26,14 +26,19 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/alecthomas/kong"
 	diffv1alpha1 "github.com/crossplane/upjet/v2/proto/diff/v1alpha1"
+	"github.com/google/go-cmp/cmp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/structpb"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 
@@ -60,10 +65,10 @@ func (unrelatedDiffServer) Plan(context.Context, *diffv1alpha1.PlanRequest) (*di
 	return nil, status.Error(codes.InvalidArgument, "unrelated")
 }
 
-// developmentProviders starts unrelatedDiffServer and returns a Provider
-// manifest file that runs it as a Development diff server, so resource
-// simulate needs no Docker.
-func developmentProviders(t *testing.T) string {
+// developmentProviders starts server and returns a Provider manifest file that
+// runs it as a Development diff server for the comma-separated API groups, so
+// resource simulate needs no Docker.
+func developmentProviders(t *testing.T, server diffv1alpha1.PlanServiceServer, groups string) string {
 	t.Helper()
 
 	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -71,7 +76,7 @@ func developmentProviders(t *testing.T) string {
 		t.Fatalf("cannot listen: %v", err)
 	}
 	srv := grpc.NewServer()
-	diffv1alpha1.RegisterPlanServiceServer(srv, unrelatedDiffServer{})
+	diffv1alpha1.RegisterPlanServiceServer(srv, server)
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
 
@@ -79,14 +84,14 @@ func developmentProviders(t *testing.T) string {
 	manifest := fmt.Sprintf(`apiVersion: pkg.crossplane.io/v1
 kind: Provider
 metadata:
-  name: provider-unrelated
+  name: provider-development
   annotations:
     simulate.crossplane.io/runtime: Development
     simulate.crossplane.io/runtime-development-target: %s
-    simulate.crossplane.io/runtime-development-api-groups: unrelated.example.org
+    simulate.crossplane.io/runtime-development-api-groups: %s
 spec:
-  package: xpkg.example.org/provider-unrelated:v0.1.0
-`, lis.Addr())
+  package: xpkg.example.org/provider-development:v0.1.0
+`, lis.Addr(), groups)
 	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +244,7 @@ func TestResourceSimulateApplier(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			cluster := integration.Start(t, integration.Setup{CRDDirs: []string{crds}, FieldManagerApplies: tc.args.applies})
 
-			argv := append([]string{"-f", "testdata/mr-without-removable-field.yaml", "--providers", developmentProviders(t), "-o", "json"}, tc.args.flags...)
+			argv := append([]string{"-f", "testdata/mr-without-removable-field.yaml", "--providers", developmentProviders(t, unrelatedDiffServer{}, "unrelated.example.org"), "-o", "json"}, tc.args.flags...)
 			var stdout, stderr bytes.Buffer
 			code := runResourceSimulate(t, cluster.Kubeconfig, argv, &stdout, &stderr)
 
@@ -276,6 +281,111 @@ func TestResourceSimulateApplier(t *testing.T) {
 				if !strings.Contains(stderr.String(), w) {
 					t.Errorf("\n%s\nstderr lacks %q:\n%s", tc.reason, w, stderr.String())
 				}
+			}
+		})
+	}
+}
+
+// providerConfigDiffServer plans like a provider that resolves the desired
+// resource's providerConfigRef from the request's object store: it errors as
+// upjet does when the referenced ProviderConfig is not there. It records the
+// names of the ProviderConfigs each Plan's store held.
+type providerConfigDiffServer struct {
+	diffv1alpha1.UnimplementedPlanServiceServer
+
+	mu     sync.Mutex
+	stores [][]string
+}
+
+func (s *providerConfigDiffServer) Plan(_ context.Context, req *diffv1alpha1.PlanRequest) (*diffv1alpha1.PlanResponse, error) {
+	desired := req.GetDesiredResource().AsMap()
+	if len(desired) == 0 {
+		// The readiness probe.
+		return nil, status.Error(codes.InvalidArgument, "no desired resource")
+	}
+	var names []string
+	for _, o := range req.GetKubernetesObjectStore() {
+		u := &unstructured.Unstructured{Object: o.AsMap()}
+		names = append(names, u.GetName())
+	}
+	s.mu.Lock()
+	s.stores = append(s.stores, names)
+	s.mu.Unlock()
+
+	want, _, _ := unstructured.NestedString(desired, "spec", "providerConfigRef", "name")
+	if !slices.Contains(names, want) {
+		return nil, status.Errorf(codes.Internal, "cannot get referenced ProviderConfig: ClusterProviderConfig.pc.example.org %q not found", want)
+	}
+	region := &diffv1alpha1.FieldChange{
+		Field:   "spec.forProvider.region",
+		Actual:  &diffv1alpha1.FieldValue{Kind: &diffv1alpha1.FieldValue_Value{Value: structpb.NewStringValue("us-east-1")}},
+		Planned: &diffv1alpha1.FieldValue{Kind: &diffv1alpha1.FieldValue_Value{Value: structpb.NewStringValue("eu-west-1")}},
+	}
+	return &diffv1alpha1.PlanResponse{Action: diffv1alpha1.Action_ACTION_UPDATE, Changes: []*diffv1alpha1.FieldChange{region}}, nil
+}
+
+// TestResourceSimulateProviderConfigRef pins that the diff server is sent the
+// ProviderConfig the desired resource references, not only the live one's, so
+// changing a managed resource's providerConfigRef still plans.
+func TestResourceSimulateProviderConfigRef(t *testing.T) {
+	type args struct {
+		manifest string
+	}
+	type want struct {
+		// store are the ProviderConfig names the request's object store holds.
+		store []string
+	}
+	cases := map[string]struct {
+		reason string
+		args   args
+		want   want
+	}{
+		"RefChanged": {
+			reason: "A manifest that moves the live resource from old-config to new-config sends both, so the server resolves new-config and plans.",
+			args:   args{manifest: "testdata/providerconfig/bucket-new-config.yaml"},
+			want:   want{store: []string{"new-config", "old-config"}},
+		},
+		"RefUnchanged": {
+			reason: "A manifest that keeps old-config sends it once, and the server plans.",
+			args:   args{manifest: "testdata/providerconfig/bucket-old-config.yaml"},
+			want:   want{store: []string{"old-config"}},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			cluster := integration.Start(t, integration.Setup{
+				CRDDirs: []string{"testdata/providerconfig/crds"},
+				SetupFiles: []string{
+					"testdata/providerconfig/providerconfigs.yaml",
+					"testdata/providerconfig/bucket-old-config.yaml",
+				},
+			})
+
+			srv := &providerConfigDiffServer{}
+			argv := []string{"-f", tc.args.manifest, "--providers", developmentProviders(t, srv, "s3.pc.example.org"), "-o", "json"}
+			var stdout, stderr bytes.Buffer
+			code := runResourceSimulate(t, cluster.Kubeconfig, argv, &stdout, &stderr)
+
+			var res plan.Result
+			if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
+				t.Fatalf("\n%s\nstdout is not a plan.Result: %v\n%s\nstderr:\n%s", tc.reason, err, stdout.String(), stderr.String())
+			}
+			if len(res.Plans) != 1 {
+				t.Fatalf("\n%s\nwant one plan, got exit %d: %s", tc.reason, code, stdout.String())
+			}
+			if p := res.Plans[0]; p.Error != "" || p.Approximate {
+				t.Errorf("\n%s\nwant a provider plan without error, got error %q, approximate %t", tc.reason, p.Error, p.Approximate)
+			}
+
+			srv.mu.Lock()
+			defer srv.mu.Unlock()
+			if len(srv.stores) != 1 {
+				t.Fatalf("\n%s\nwant one Plan request, got %d", tc.reason, len(srv.stores))
+			}
+			got := slices.Sorted(slices.Values(srv.stores[0]))
+			if diff := cmp.Diff(tc.want.store, got); diff != "" {
+				t.Errorf("\n%s\nobject store ProviderConfigs: -want, +got:\n%s", tc.reason, diff)
 			}
 		})
 	}

@@ -96,7 +96,7 @@ func TestLines(t *testing.T) {
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			got := Lines(tc.args.h, tc.args.full)
+			got := Lines(tc.args.h, tc.args.full, DefaultWrapWidth)
 			if diff := cmp.Diff(tc.want, got); diff != "" {
 				t.Errorf("\n%s\nLines(...): -want, +got:\n%s", tc.reason, diff)
 			}
@@ -235,7 +235,7 @@ func TestBlock(t *testing.T) {
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			got := Block(tc.args.items, tc.args.listed, false)
+			got := Block(tc.args.items, tc.args.listed, false, DefaultWrapWidth)
 			if diff := cmp.Diff(tc.want, got); diff != "" {
 				t.Errorf("\n%s\nBlock(...): -want, +got:\n%s", tc.reason, diff)
 			}
@@ -246,6 +246,7 @@ func TestBlock(t *testing.T) {
 func TestBlockFullMessages(t *testing.T) {
 	type args struct {
 		items []Item
+		width int
 	}
 	cases := map[string]struct {
 		reason string
@@ -253,7 +254,7 @@ func TestBlockFullMessages(t *testing.T) {
 		want   []string
 	}{
 		"Wrapped": {
-			reason: "With full messages, a message prints in full beneath its resource, indented four more.",
+			reason: "With full messages and a zero width, a message prints in full beneath its resource, indented four more, wrapped to the default width.",
 			args: args{items: []Item{{ID: id("rt"), Name: "RouteTable rt", Health: &Health{
 				State: Failing, Synced: &Condition{Status: "False", Reason: "ReconcileError", Message: "line one\nline two"},
 			}}}},
@@ -264,11 +265,37 @@ func TestBlockFullMessages(t *testing.T) {
 				"      line two",
 			},
 		},
+		"Width40": {
+			reason: "A message is wrapped at word boundaries to the given width.",
+			args: args{width: 40, items: []Item{{ID: id("rt"), Name: "RouteTable rt", Health: &Health{
+				State: Failing, Synced: &Condition{Status: "False", Reason: "ReconcileError", Message: "the quick brown fox jumps over a lazy dog near the riverbank"},
+			}}}},
+			want: []string{
+				"Unhealthy resources without changes:",
+				"  RouteTable rt ⚠ failing (Synced=False, ReconcileError)",
+				"      the quick brown fox jumps over a lazy",
+				"      dog near the riverbank",
+			},
+		},
+		"Width20LongWord": {
+			reason: "A word longer than the width keeps a line to itself.",
+			args: args{width: 20, items: []Item{{ID: id("rt"), Name: "RouteTable rt", Health: &Health{
+				State: Failing, Synced: &Condition{Status: "False", Reason: "ReconcileError", Message: "alpha beta gamma delta " + strings.Repeat("x", 25) + " end"},
+			}}}},
+			want: []string{
+				"Unhealthy resources without changes:",
+				"  RouteTable rt ⚠ failing (Synced=False, ReconcileError)",
+				"      alpha beta gamma",
+				"      delta",
+				"      " + strings.Repeat("x", 25),
+				"      end",
+			},
+		},
 	}
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			got := Block(tc.args.items, nil, true)
+			got := Block(tc.args.items, nil, true, tc.args.width)
 			if diff := cmp.Diff(tc.want, got); diff != "" {
 				t.Errorf("\n%s\nBlock(...): -want, +got:\n%s", tc.reason, diff)
 			}

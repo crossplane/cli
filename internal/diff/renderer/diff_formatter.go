@@ -56,6 +56,10 @@ type DiffOptions struct {
 	// than cut to one line.
 	FullMessages bool
 
+	// WrapWidth is the width full health condition messages are wrapped to.
+	// Zero uses health.DefaultWrapWidth.
+	WrapWidth int
+
 	// Health, when set, is the run's health: one composite per group of the
 	// xr diff, or per impact of each composition of the composition diff, in
 	// order. It gives which composite lists each unhealthy resource, and the

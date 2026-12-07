@@ -314,17 +314,19 @@ func newObjectStoreCache() *objectStoreCache {
 }
 
 // gather returns the cluster objects the diff server needs to resolve
-// the desired resource: today the ProviderConfigs it references. The diff
+// the desired resource: today the ProviderConfigs it and its live counterpart
+// reference. The diff
 // server is offline and only sees what travels in the request, so anything it
 // must resolve is fetched here, with the user's own kubeconfig and RBAC. The
 // ProviderConfig's credentials Secret deliberately stays out: the server runs
 // offline with placeholder credentials and never needs the real ones.
 //
 // Both the desired resource's reference and, when the resource exists, the
-// live one's are gathered, desired first. The server resolves the desired
-// reference, while the live reference carries the CRD defaults the API server
-// applied, which the desired manifest may omit. The two differ when a plan
-// changes the reference; one object is sent when they resolve the same.
+// live one's are gathered, desired first. Kind and name the desired manifest
+// omits are defaulted as the CRD would default them. The live reference is
+// sent too because it is the one currently in effect, and may hold a
+// non-default value the manifest omits, which the server may resolve instead.
+// One object is sent when both resolve to the same ProviderConfig.
 // Gathering is best effort: a missing object simply stays out of the store,
 // and the server reports precisely what it could not resolve.
 func (c *objectStoreCache) gather(ctx context.Context, kubeClient client.Client, rmapper meta.RESTMapper, defaultNamespace string, desired, live *unstructured.Unstructured) []*structpb.Struct {
@@ -381,7 +383,8 @@ func providerConfigKey(rmapper meta.RESTMapper, defaultNamespace string, desired
 	return objectStoreKey{gvk: mapping.GroupVersionKind, key: key}, true
 }
 
-// fetch returns the cached store for ck, fetching and caching it on a miss.
+// fetch returns the cached store for ck, fetching it on a miss and caching
+// found and NotFound results. Other errors are not cached.
 func (c *objectStoreCache) fetch(ctx context.Context, kubeClient client.Client, ck objectStoreKey) []*structpb.Struct {
 	if store, ok := c.cache[ck]; ok {
 		return store

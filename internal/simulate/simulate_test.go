@@ -541,29 +541,52 @@ func TestPlanner(t *testing.T) {
 
 func TestGatherProviderConfigs(t *testing.T) {
 	pcGVK := schema.GroupVersionKind{Group: "aws.upbound.io", Version: "v1beta1", Kind: "ProviderConfig"}
+	bucketGVK := schema.GroupVersionKind{Group: "s3.aws.m.upbound.io", Version: "v1beta1", Kind: "Bucket"}
+	mpcGVK := schema.GroupVersionKind{Group: "aws.m.upbound.io", Version: "v1beta1", Kind: "ProviderConfig"}
+	mcpcGVK := mpcGVK.GroupVersion().WithKind("ClusterProviderConfig")
+
 	sc := runtime.NewScheme()
-	sc.AddKnownTypeWithName(pcGVK, &unstructured.Unstructured{})
-	sc.AddKnownTypeWithName(pcGVK.GroupVersion().WithKind("ProviderConfigList"), &unstructured.UnstructuredList{})
-	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{vpcGVK.GroupVersion(), pcGVK.GroupVersion()})
+	for _, gvk := range []schema.GroupVersionKind{pcGVK, mpcGVK, mcpcGVK} {
+		sc.AddKnownTypeWithName(gvk, &unstructured.Unstructured{})
+		sc.AddKnownTypeWithName(gvk.GroupVersion().WithKind(gvk.Kind+"List"), &unstructured.UnstructuredList{})
+	}
+	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{vpcGVK.GroupVersion(), pcGVK.GroupVersion(), bucketGVK.GroupVersion(), mpcGVK.GroupVersion()})
 	mapper.Add(vpcGVK, meta.RESTScopeRoot)
 	mapper.Add(pcGVK, meta.RESTScopeRoot)
+	mapper.Add(bucketGVK, meta.RESTScopeNamespace)
+	mapper.Add(mpcGVK, meta.RESTScopeNamespace)
+	mapper.Add(mcpcGVK, meta.RESTScopeRoot)
 
-	pc := func(name string) *unstructured.Unstructured {
-		return &unstructured.Unstructured{Object: map[string]any{
-			"apiVersion": "aws.upbound.io/v1beta1",
-			"kind":       "ProviderConfig",
-			"metadata":   map[string]any{"name": name},
-		}}
+	obj := func(gvk schema.GroupVersionKind, namespace, name string) client.Object {
+		u := &unstructured.Unstructured{}
+		u.SetGroupVersionKind(gvk)
+		u.SetNamespace(namespace)
+		u.SetName(name)
+		return u
 	}
+	pc := func(name string) client.Object { return obj(pcGVK, "", name) }
 	ref := func(name string) *unstructured.Unstructured {
 		u := vpc("a", "10.0.0.0/16")
 		_ = unstructured.SetNestedField(u.Object, name, "spec", "providerConfigRef", "name")
+		return u
+	}
+	// bucket is a namespaced managed resource referencing kind/name, or
+	// nothing when kind is empty.
+	bucket := func(kind, name string) *unstructured.Unstructured {
+		u := &unstructured.Unstructured{}
+		u.SetGroupVersionKind(bucketGVK)
+		u.SetNamespace("team")
+		u.SetName("b")
+		if kind != "" {
+			_ = unstructured.SetNestedStringMap(u.Object, map[string]string{"kind": kind, "name": name}, "spec", "providerConfigRef")
+		}
 		return u
 	}
 
 	type args struct {
 		objects       []client.Object
 		desired, live *unstructured.Unstructured
+		gathers       int
 	}
 	type want struct {
 		names []string
@@ -585,14 +608,50 @@ func TestGatherProviderConfigs(t *testing.T) {
 			want:   want{names: []string{"same"}, gets: 1},
 		},
 		"DesiredRefMissing": {
-			reason: "A missing desired ProviderConfig must not keep the live one out of the store.",
-			args:   args{objects: []client.Object{pc("old")}, desired: ref("gone"), live: ref("old")},
+			reason: "A missing desired ProviderConfig must not keep the live one out of the store, and its NotFound must be cached.",
+			args:   args{objects: []client.Object{pc("old")}, desired: ref("gone"), live: ref("old"), gathers: 2},
 			want:   want{names: []string{"old"}, gets: 2},
 		},
 		"NoLive": {
 			reason: "Without a live resource only the desired resource's ProviderConfig is sent.",
 			args:   args{objects: []client.Object{pc("default")}, desired: vpc("a", "10.0.0.0/16")},
 			want:   want{names: []string{"default"}, gets: 1},
+		},
+		"NamespacedRefChanged": {
+			reason: "A namespaced resource moving between ClusterProviderConfigs must send both.",
+			args: args{
+				objects: []client.Object{obj(mcpcGVK, "", "old"), obj(mcpcGVK, "", "new")},
+				desired: bucket("ClusterProviderConfig", "new"),
+				live:    bucket("ClusterProviderConfig", "old"),
+			},
+			want: want{names: []string{"new", "old"}, gets: 2},
+		},
+		"KindChanged": {
+			reason: "References with the same name but different kinds are distinct ProviderConfigs.",
+			args: args{
+				objects: []client.Object{obj(mcpcGVK, "", "x"), obj(mpcGVK, "team", "x")},
+				desired: bucket("ClusterProviderConfig", "x"),
+				live:    bucket("ProviderConfig", "x"),
+			},
+			want: want{names: []string{"x", "x"}, gets: 2},
+		},
+		"DesiredOmitsRef": {
+			reason: "A desired resource omitting its reference gets the CRD default, and live's non-default reference is sent too.",
+			args: args{
+				objects: []client.Object{obj(mcpcGVK, "", "default"), obj(mpcGVK, "team", "custom")},
+				desired: bucket("", ""),
+				live:    bucket("ProviderConfig", "custom"),
+			},
+			want: want{names: []string{"default", "custom"}, gets: 2},
+		},
+		"DesiredOmitsDefaultRef": {
+			reason: "A desired resource omitting a reference live holds at its default must fetch it once.",
+			args: args{
+				objects: []client.Object{obj(mcpcGVK, "", "default")},
+				desired: bucket("", ""),
+				live:    bucket("ClusterProviderConfig", "default"),
+			},
+			want: want{names: []string{"default"}, gets: 1},
 		},
 	}
 	for name, tc := range cases {
@@ -604,14 +663,17 @@ func TestGatherProviderConfigs(t *testing.T) {
 					return c.Get(ctx, key, obj, opts...)
 				}}).Build()
 
-			got := newObjectStoreCache().gather(t.Context(), kube, mapper, "default", tc.args.desired, tc.args.live)
+			stores := newObjectStoreCache()
+			for i := range max(tc.args.gathers, 1) {
+				got := stores.gather(t.Context(), kube, mapper, "default", tc.args.desired, tc.args.live)
 
-			names := make([]string, 0, len(got))
-			for _, s := range got {
-				names = append(names, s.GetFields()["metadata"].GetStructValue().GetFields()["name"].GetStringValue())
-			}
-			if diff := cmp.Diff(tc.want.names, names); diff != "" {
-				t.Errorf("%s\ngather(...): -want names, +got names:\n%s", tc.reason, diff)
+				names := make([]string, 0, len(got))
+				for _, s := range got {
+					names = append(names, s.GetFields()["metadata"].GetStructValue().GetFields()["name"].GetStringValue())
+				}
+				if diff := cmp.Diff(tc.want.names, names); diff != "" {
+					t.Errorf("%s\ngather(...) #%d: -want names, +got names:\n%s", tc.reason, i+1, diff)
+				}
 			}
 			if gets != tc.want.gets {
 				t.Errorf("%s\ngather(...): want %d fetches, got %d", tc.reason, tc.want.gets, gets)

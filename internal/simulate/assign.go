@@ -19,7 +19,6 @@ package simulate
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
@@ -36,10 +35,10 @@ import (
 // assignInputs checks the --resource-file inputs against the cluster's XRDs
 // (see checkComposites), which also gives namespaced inputs that set none ns,
 // rejects two named inputs of one group, kind, namespace and name, then assigns each to one of comps (see
-// assignComposites) into into, keyed by Composition name.
-func assignInputs(ctx context.Context, defs xpclient.DefinitionClient, ns string, comps, inputs []*un.Unstructured, into map[string][]*un.Unstructured) error {
+// assignComposites), returning them keyed by Composition name.
+func assignInputs(ctx context.Context, defs xpclient.DefinitionClient, ns string, comps, inputs []*un.Unstructured) (map[string][]*un.Unstructured, error) {
 	if err := checkComposites(ctx, defs, FlagResourceFile, ns, inputs); err != nil {
-		return err
+		return nil, err
 	}
 	seen := map[result.CompositeKey]bool{}
 	for _, in := range inputs {
@@ -49,18 +48,14 @@ func assignInputs(ctx context.Context, defs xpclient.DefinitionClient, ns string
 		}
 		id := result.CompositeKeyOf(in)
 		if seen[id] {
-			return rejectInput(in, FlagResourceFile, rejectDuplicate, "which another --resource-file input also names", "pass each composite once")
+			return nil, rejectInput(in, FlagResourceFile, rejectDuplicate, "which another --resource-file input also names", "pass each composite once")
 		}
 		seen[id] = true
 	}
 	byComp, err := assignComposites(comps, inputs, func(in *un.Unstructured) (xrdInfo, error) {
 		return clusterXRDInfo(ctx, defs, in)
 	})
-	if err != nil {
-		return err
-	}
-	maps.Copy(into, byComp)
-	return nil
+	return byComp, err
 }
 
 // clusterXRDInfo returns the xrdInfo of the cluster XRD that defines in, a

@@ -32,7 +32,6 @@ import (
 	"github.com/sergi/go-diff/diffmatchpatch"
 	corev1 "k8s.io/api/core/v1"
 	un "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/yaml"
@@ -573,7 +572,6 @@ func exitCode(err error) int {
 
 func TestSimulateRun(t *testing.T) {
 	errBoom := errors.New("boom")
-	noInit := func(context.Context, logging.Logger) error { return nil }
 	// changed is a report of one Composition with an affected composite
 	// resource.
 	changed := func() *dt.CompDiffOutput {
@@ -597,10 +595,9 @@ func TestSimulateRun(t *testing.T) {
 	}
 
 	type args struct {
-		cmd         Runner
-		initClients func(context.Context, logging.Logger) error
-		proc        *fakeCompProc
-		cancel      bool
+		cmd    Runner
+		proc   *fakeCompProc
+		cancel bool
 		// files runs as composition simulate rather than project simulate.
 		files bool
 	}
@@ -620,119 +617,111 @@ func TestSimulateRun(t *testing.T) {
 	}{
 		"NoChanges": {
 			reason: "A run with no changes should succeed.",
-			args:   args{initClients: noInit, proc: &fakeCompProc{}},
+			args:   args{proc: &fakeCompProc{}},
 			want:   want{diffed: true},
 		},
 		"Changes": {
 			reason: "Changes should exit 3, as a result rather than an error.",
-			args: args{initClients: noInit, proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
+			args: args{proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
 				return changed(), nil
 			}}},
 			want: want{code: dp.ExitCodeDiffDetected, diffed: true},
 		},
 		"Failing": {
 			reason: "A run without changes whose composite is failing should exit 4, silently.",
-			args: args{initClients: noInit, proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
+			args: args{proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
 				return failing(dt.XRStatusUnchanged), nil
 			}}},
 			want: want{code: ExitCodeFailing, diffed: true},
 		},
 		"ChangesAndFailing": {
 			reason: "A run with changes whose composite is failing should exit 7, silently.",
-			args: args{initClients: noInit, proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
+			args: args{proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
 				return failing(dt.XRStatusChanged), nil
 			}}},
 			want: want{code: ExitCodeChanges | ExitCodeFailing, diffed: true},
 		},
 		"FailingDiffOutput": {
 			reason: "The failing bit should not depend on the output format.",
-			args: args{cmd: Runner{Flags: &Flags{Output: "diff"}}, initClients: noInit, proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
+			args: args{cmd: Runner{Flags: &Flags{Output: "diff"}}, proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
 				return failing(dt.XRStatusUnchanged), nil
 			}}},
 			want: want{code: ExitCodeFailing, diffed: true},
 		},
 		"ErrorOutranksFailing": {
 			reason: "A tool error should exit 1 even when a composite is failing.",
-			args: args{initClients: noInit, proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
+			args: args{proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
 				return failing(dt.XRStatusChanged), errBoom
 			}}},
 			want: want{code: dp.ExitCodeToolError, err: errBoom, diffed: true},
 		},
 		"ErrorWithChanges": {
 			reason: "A tool error should exit 1, not 3, even when there are changes.",
-			args: args{initClients: noInit, proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
+			args: args{proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
 				return changed(), errBoom
 			}}},
 			want: want{code: dp.ExitCodeToolError, err: errBoom, diffed: true},
 		},
 		"SchemaValidationErrorWithChanges": {
 			reason: "A schema validation failure should exit 2, not 3, even when there are changes.",
-			args: args{initClients: noInit, proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
+			args: args{proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
 				return changed(), dp.NewSchemaValidationError("XR/db", "invalid", errBoom)
 			}}},
 			want: want{code: dp.ExitCodeSchemaValidation, err: errBoom, diffed: true},
 		},
 		"RenderErrorKeepsDiffError": {
 			reason: "A render failure should be joined with the simulation's error, not replace it.",
-			args: args{cmd: Runner{Flags: &Flags{Output: "xml"}}, initClients: noInit, proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
+			args: args{cmd: Runner{Flags: &Flags{Output: "xml"}}, proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
 				return changed(), errBoom
 			}}},
 			want: want{code: dp.ExitCodeToolError, err: errBoom, errMsg: "failed to render diffs", diffed: true},
 		},
 		"Namespaced": {
 			reason: "The namespace Validate scoped to should reach DiffComposition.",
-			args:   args{cmd: Runner{sel: CompositionFlags{ns: "team-a"}}, initClients: noInit, proc: &fakeCompProc{}},
+			args:   args{cmd: Runner{sel: CompositionFlags{ns: "team-a"}}, proc: &fakeCompProc{}},
 			want:   want{diffed: true, namespace: "team-a"},
 		},
 		"Scoped": {
 			reason: "The refs Validate scoped to should reach DiffComposition.",
-			args:   args{cmd: Runner{sel: CompositionFlags{refs: []k8stypes.NamespacedName{{Namespace: "team-a", Name: "db"}}}}, initClients: noInit, proc: &fakeCompProc{}},
+			args:   args{cmd: Runner{sel: CompositionFlags{refs: []k8stypes.NamespacedName{{Namespace: "team-a", Name: "db"}}}}, proc: &fakeCompProc{}},
 			want:   want{diffed: true, refs: []k8stypes.NamespacedName{{Namespace: "team-a", Name: "db"}}},
-		},
-		"ClientInitError": {
-			reason: "A client initialization failure is a tool error.",
-			args: args{
-				initClients: func(context.Context, logging.Logger) error { return errBoom },
-				proc:        &fakeCompProc{},
-			},
-			want: want{code: dp.ExitCodeToolError, err: errBoom},
 		},
 		"ProcessorInitError": {
 			reason: "A processor initialization failure is a tool error.",
-			args:   args{initClients: noInit, proc: &fakeCompProc{initErr: errBoom}},
+			args:   args{proc: &fakeCompProc{initErr: errBoom}},
 			want:   want{code: dp.ExitCodeToolError, err: errBoom},
 		},
 		"DiffError": {
 			reason: "A failed simulation is a tool error.",
-			args: args{initClients: noInit, proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
+			args: args{proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
 				return changed(), errBoom
 			}}},
 			want: want{code: dp.ExitCodeToolError, err: errBoom, diffed: true},
 		},
 		"ProjectDiffErrorWrap": {
 			reason: "A project's simulation error should name the project.",
-			args: args{initClients: noInit, proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
+			args: args{proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
 				return nil, errBoom
 			}}},
 			want: want{code: dp.ExitCodeToolError, err: errBoom, errMsg: "cannot simulate project: boom", diffed: true},
 		},
 		"CompositionDiffErrorWrap": {
 			reason: "A Composition file's simulation error should name the Compositions.",
-			args: args{files: true, initClients: noInit, proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
+			args: args{files: true, proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
 				return nil, errBoom
 			}}},
 			want: want{code: dp.ExitCodeToolError, err: errBoom, errMsg: "cannot simulate Compositions: boom", diffed: true},
 		},
 		"SchemaValidationError": {
 			reason: "A simulation that failed only schema validation should exit 2.",
-			args: args{initClients: noInit, proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
+			args: args{proc: &fakeCompProc{diffFn: func(context.Context) (*dt.CompDiffOutput, error) {
 				return &dt.CompDiffOutput{}, dp.NewSchemaValidationError("XR/db", "invalid", errBoom)
 			}}},
 			want: want{code: dp.ExitCodeSchemaValidation, err: errBoom, diffed: true},
 		},
 		"Interrupted": {
 			reason: "An interrupted run should return the interruption, whatever it returned, which main exits 130 for.",
-			args: args{cancel: true, initClients: noInit, proc: &fakeCompProc{diffFn: func(ctx context.Context) (*dt.CompDiffOutput, error) {
+			args: args{cancel: true, proc: &fakeCompProc{diffFn: func(ctx context.Context) (*dt.CompDiffOutput, error) {
 				return changed(), ctx.Err()
 			}}},
 			want: want{code: dp.ExitCodeToolError, err: dp.ErrInterrupted, diffed: true},
@@ -760,7 +749,7 @@ func TestSimulateRun(t *testing.T) {
 				msg = "cannot simulate Compositions"
 			}
 			diff := tc.args.cmd.diffCompositions(k, logging.NewNopLogger(), terminal.NewNopSpinnerPrinter(), dp.NewProgress(), tc.args.proc, []*un.Unstructured{{}}, msg)
-			err := tc.args.cmd.simulate(ctx, logging.NewNopLogger(), tc.args.initClients, tc.args.proc, diff)
+			err := tc.args.cmd.simulate(ctx, logging.NewNopLogger(), tc.args.proc, diff)
 
 			if diff := cmp.Diff(tc.want.code, exitCode(err)); diff != "" {
 				t.Errorf("\n%s\nsimulate(...): -want exit code, +got:\n%s", tc.reason, diff)
@@ -1081,18 +1070,6 @@ func TestBuildFileInputsIgnoreProjectFile(t *testing.T) {
 }
 
 func TestDiffComposites(t *testing.T) {
-	xrGVK := schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: "XThing"}
-	defs := &testutils.MockDefinitionClient{
-		GetXRDForXRFn: func(_ context.Context, gvk schema.GroupVersionKind) (*un.Unstructured, error) {
-			if gvk == xrGVK {
-				return &un.Unstructured{}, nil
-			}
-			return nil, errors.New("no XRD found")
-		},
-		GetXRDForClaimFn: func(context.Context, schema.GroupVersionKind) (*un.Unstructured, error) {
-			return nil, errors.New("no XRD found")
-		},
-	}
 	res := func(apiVersion, kind string) *un.Unstructured {
 		return &un.Unstructured{Object: map[string]any{"apiVersion": apiVersion, "kind": kind, "metadata": map[string]any{"name": "n"}}}
 	}
@@ -1105,11 +1082,6 @@ func TestDiffComposites(t *testing.T) {
 		wantErr   string
 		wantOut   string
 	}{
-		"RejectedBeforeDiff": {
-			reason:  "An input no XRD defines should be rejected, unwrapped, before PerformDiff runs.",
-			xrs:     []*un.Unstructured{res("example.org/v1", "XThing"), res("v1", "ConfigMap")},
-			wantErr: `-f inputs include ConfigMap "n" (v1), which no XRD`,
-		},
 		"DiffErrorWrapsAndRenders": {
 			reason:    "A PerformDiff error should be wrapped, and the report rendered anyway.",
 			xrs:       []*un.Unstructured{res("example.org/v1", "XThing")},
@@ -1134,9 +1106,9 @@ func TestDiffComposites(t *testing.T) {
 			c := &Runner{Flags: &Flags{Output: "plan", NoColor: true}}
 			stdout := &bytes.Buffer{}
 			k := &kong.Context{Kong: &kong.Kong{Stdout: stdout, Stderr: &bytes.Buffer{}}}
-			xp := &xpclient.Clients{Definition: defs, Composition: &testutils.MockCompositionClient{}}
+			xp := &xpclient.Clients{Composition: &testutils.MockCompositionClient{}}
 
-			_, err := c.diffComposites(k, logging.NewNopLogger(), terminal.NewNopSpinnerPrinter(), dp.NewProgress(), proc, xp, "", tc.xrs)(context.Background())
+			_, err := c.diffComposites(k, logging.NewNopLogger(), terminal.NewNopSpinnerPrinter(), dp.NewProgress(), proc, xp, tc.xrs)(context.Background())
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Errorf("\n%s\ndiffComposites(...): want error containing %q, got %v", tc.reason, tc.wantErr, err)
 			}
@@ -1293,6 +1265,44 @@ func TestInputNamespace(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if diff := cmp.Diff(tc.want, inputNamespace(tc.args.sel, tc.args.ctxNS)); diff != "" {
 				t.Errorf("\n%s\ninputNamespace(...): -want, +got:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}
+
+func TestInterruptedOr(t *testing.T) {
+	errBoom := errors.New("boom")
+
+	type args struct {
+		cancel bool
+		err    error
+	}
+
+	cases := map[string]struct {
+		reason string
+		args   args
+		want   error
+	}{
+		"NotInterrupted": {
+			reason: "A step's error is returned as is when the run was not interrupted.",
+			args:   args{err: errBoom},
+			want:   errBoom,
+		},
+		"Interrupted": {
+			reason: "A step that fails because the run was interrupted, such as assigning the --resource-file inputs, reports the interruption.",
+			args:   args{cancel: true, err: errBoom},
+			want:   dp.ErrInterrupted,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.args.cancel {
+				cancel()
+			}
+			if got := interruptedOr(ctx, tc.args.err); !errors.Is(got, tc.want) {
+				t.Errorf("\n%s\ninterruptedOr(...): want %v, got %v", tc.reason, tc.want, got)
 			}
 		})
 	}

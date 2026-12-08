@@ -344,8 +344,7 @@ func TestAssignInputs(t *testing.T) {
 				builder = builder.WithXRDForGVK(gvk("XBucket"), tc.args.xrd).WithXRDForClaimGVK(gvk("Bucket"), tc.args.xrd)
 			}
 			defs := builder.Build()
-			into := map[string][]*un.Unstructured{}
-			err := assignInputs(context.Background(), defs, cmpstd.Or(tc.args.ns, "ctx-ns"), []*un.Unstructured{a, b}, tc.args.inputs, into)
+			into, err := assignInputs(context.Background(), defs, cmpstd.Or(tc.args.ns, "ctx-ns"), []*un.Unstructured{a, b}, tc.args.inputs)
 			gotRejected, gotErr := splitRejected(err)
 			if gotErr != nil {
 				t.Errorf("\n%s\nassignInputs(...): unexpected error: %v", tc.reason, gotErr)

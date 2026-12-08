@@ -238,15 +238,13 @@ func (c *Runner) diffCompositions(k *kong.Context, logger logging.Logger, sp ter
 }
 
 // diffComposites returns the diff simulate runs for composite resources and
-// claims: each rendered with the cluster's Compositions and functions, as in
+// claims, which Run has already checked against the cluster's XRDs: each
+// rendered with the cluster's Compositions and functions, as in
 // crossplane-diff's xr command. A claim is simulated as its XR, but the
 // report names the input, so its result is listed under the claim's name
 // (crossplane/cli#367).
-func (c *Runner) diffComposites(k *kong.Context, logger logging.Logger, sp terminal.SpinnerPrinter, progress *dp.Progress, proc dp.DiffProcessor, xp *xpclient.Clients, ns string, xrs []*un.Unstructured) func(context.Context) (outcome, error) {
+func (c *Runner) diffComposites(k *kong.Context, logger logging.Logger, sp terminal.SpinnerPrinter, progress *dp.Progress, proc dp.DiffProcessor, xp *xpclient.Clients, xrs []*un.Unstructured) func(context.Context) (outcome, error) {
 	return func(ctx context.Context) (outcome, error) {
-		if err := checkComposites(ctx, xp.Definition, FlagInput, ns, xrs); err != nil {
-			return outcome{}, err
-		}
 		var report *dt.XRReport
 		var err error
 		simulateWithProgress(sp, progress, func() {
@@ -318,13 +316,13 @@ func simulateWithProgress(sp terminal.SpinnerPrinter, progress *dp.Progress, fn 
 	})
 }
 
-// simulate initializes the clients and processor and runs diff. A run without
-// errors that finds changes or a failing resource returns a silent ExitError
-// that exits 3, 4 or 7 (see DetermineExitCode); one that fails only schema
-// validation returns one that exits 2.
+// simulate initializes the processor, whose clients Run has initialized, and
+// runs diff. A run without errors that finds changes or a failing resource
+// returns a silent ExitError that exits 3, 4 or 7 (see DetermineExitCode); one
+// that fails only schema validation returns one that exits 2.
 // ctx must not be cancelled by its owner until simulate returns, so a
 // cancellation reads as an interrupt.
-func (c *Runner) simulate(ctx context.Context, logger logging.Logger, initClients func(context.Context, logging.Logger) error, proc processor, diff func(context.Context) (outcome, error)) (err error) {
+func (c *Runner) simulate(ctx context.Context, logger logging.Logger, proc processor, diff func(context.Context) (outcome, error)) (err error) {
 	// An interrupted run reports the interruption, not the cancelled calls it
 	// caused. main exits 130 for it.
 	defer func() {
@@ -336,9 +334,6 @@ func (c *Runner) simulate(ctx context.Context, logger logging.Logger, initClient
 	// Covers paths that return before rendering; Cleanup is idempotent.
 	defer dp.CleanupDetached(ctx, proc, logger)
 
-	if err := initClients(ctx, logger); err != nil {
-		return errors.Wrap(err, "cannot initialize clients")
-	}
 	if err := proc.Initialize(ctx); err != nil {
 		return errors.Wrap(err, "cannot initialize diff processor")
 	}
@@ -720,21 +715,35 @@ func (c *Runner) Run(sigCtx context.Context, k *kong.Context, logger logging.Log
 		}
 		opts = append(opts, planOpts...)
 	}
+	// Initializing the clients caches the cluster's XRDs, which the inputs
+	// are checked against (and --resource-file inputs assigned by) before
+	// any processor is built.
+	if err := clients.Initialize(sigCtx, logger); err != nil {
+		return interruptedOr(sigCtx, errors.Wrap(err, "cannot initialize clients"))
+	}
 	xrProc := dp.NewDiffProcessor(clients.K8sClients, clients.XpClients, opts...)
 	if in.Composites != nil {
-		return c.simulate(sigCtx, logger, clients.Initialize, xrProc, c.diffComposites(k, logger, sp, progress, xrProc, &clients.XpClients, ns, in.Composites))
-	}
-	// The --resource-file inputs are checked and assigned once the clients
-	// initialize, which caches the cluster's XRDs, and before rendering.
-	supplied := map[string][]*un.Unstructured{}
-	proc := dp.NewCompDiffProcessor(xrProc, clients.XpClients.Composition, append(opts, dp.WithSuppliedComposites(supplied))...)
-	diff := c.diffCompositions(k, logger, sp, progress, proc, comps, msg)
-	return c.simulate(sigCtx, logger, clients.Initialize, proc, func(ctx context.Context) (outcome, error) {
-		if err := assignInputs(ctx, clients.XpClients.Definition, inputNamespace(c.sel, ns), comps, in.ResourceFile, supplied); err != nil {
-			return outcome{}, err
+		if err := checkComposites(sigCtx, clients.XpClients.Definition, FlagInput, ns, in.Composites); err != nil {
+			return interruptedOr(sigCtx, err)
 		}
-		return diff(ctx)
-	})
+		return c.simulate(sigCtx, logger, xrProc, c.diffComposites(k, logger, sp, progress, xrProc, &clients.XpClients, in.Composites))
+	}
+	supplied, err := assignInputs(sigCtx, clients.XpClients.Definition, inputNamespace(c.sel, ns), comps, in.ResourceFile)
+	if err != nil {
+		return interruptedOr(sigCtx, err)
+	}
+	proc := dp.NewCompDiffProcessor(xrProc, clients.XpClients.Composition, append(opts, dp.WithSuppliedComposites(supplied))...)
+	return c.simulate(sigCtx, logger, proc, c.diffCompositions(k, logger, sp, progress, proc, comps, msg))
+}
+
+// interruptedOr returns dp.ErrInterrupted when ctx was cancelled, as simulate
+// does, so an interrupt during the steps before it reports the interruption,
+// not the cancelled calls it caused; otherwise it returns err.
+func interruptedOr(ctx context.Context, err error) error {
+	if dp.Interrupted(ctx) {
+		return dp.ErrInterrupted
+	}
+	return err
 }
 
 // inputNamespace is the namespace a --resource-file input that sets none

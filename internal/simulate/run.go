@@ -325,11 +325,7 @@ func simulateWithProgress(sp terminal.SpinnerPrinter, progress *dp.Progress, fn 
 func (c *Runner) simulate(ctx context.Context, logger logging.Logger, proc processor, diff func(context.Context) (outcome, error)) (err error) {
 	// An interrupted run reports the interruption, not the cancelled calls it
 	// caused. main exits 130 for it.
-	defer func() {
-		if dp.Interrupted(ctx) {
-			err = dp.ErrInterrupted
-		}
-	}()
+	defer func() { err = interruptedOr(ctx, err) }()
 
 	// Covers paths that return before rendering; Cleanup is idempotent.
 	defer dp.CleanupDetached(ctx, proc, logger)
@@ -715,13 +711,13 @@ func (c *Runner) Run(sigCtx context.Context, k *kong.Context, logger logging.Log
 		}
 		opts = append(opts, planOpts...)
 	}
+	xrProc := dp.NewDiffProcessor(clients.K8sClients, clients.XpClients, opts...)
 	// Initializing the clients caches the cluster's XRDs, which the inputs
 	// are checked against (and --resource-file inputs assigned by) before
-	// any processor is built.
+	// the Composition processor is built with them.
 	if err := clients.Initialize(sigCtx, logger); err != nil {
 		return interruptedOr(sigCtx, errors.Wrap(err, "cannot initialize clients"))
 	}
-	xrProc := dp.NewDiffProcessor(clients.K8sClients, clients.XpClients, opts...)
 	if in.Composites != nil {
 		if err := checkComposites(sigCtx, clients.XpClients.Definition, FlagInput, ns, in.Composites); err != nil {
 			return interruptedOr(sigCtx, err)
@@ -736,8 +732,8 @@ func (c *Runner) Run(sigCtx context.Context, k *kong.Context, logger logging.Log
 	return c.simulate(sigCtx, logger, proc, c.diffCompositions(k, logger, sp, progress, proc, comps, msg))
 }
 
-// interruptedOr returns dp.ErrInterrupted when ctx was cancelled, as simulate
-// does, so an interrupt during the steps before it reports the interruption,
+// interruptedOr returns dp.ErrInterrupted when ctx was cancelled, so an
+// interrupt during simulate or the steps before it reports the interruption,
 // not the cancelled calls it caused; otherwise it returns err.
 func interruptedOr(ctx context.Context, err error) error {
 	if dp.Interrupted(ctx) {

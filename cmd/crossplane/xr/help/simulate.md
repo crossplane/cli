@@ -29,7 +29,12 @@ it: its XRD's `enforcedCompositionRef`, then its `compositionRef`, its
 `compositionSelector`, its XRD's `defaultCompositionRef`, then the only
 Composition of its type. A `compositionSelector` with no labels skips the
 `defaultCompositionRef`, as in Crossplane; Crossplane then picks any Composition
-of the type at random, so the simulation needs it to be the only one.
+of the type at random, so the simulation needs it to be the only one. A
+`compositionSelector` label with an empty value matches only a Composition
+carrying that label empty, as a Kubernetes label selector does. The command reads
+the composite's fields where its XRD's scope puts them: only under `spec` for a
+`LegacyCluster` XRD, as a v1 XRD is, otherwise under `spec.crossplane`, then
+`spec`.
 
 Functions come from the cluster. `--cache-dir` sets where the CLI caches
 provider package contents.

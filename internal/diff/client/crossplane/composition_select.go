@@ -7,6 +7,7 @@ import (
 	un "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
+	ucomposite "github.com/crossplane/crossplane-runtime/v2/pkg/resource/unstructured/composite"
 )
 
 // The fields SelectComposition passes ByName, naming where the Composition name came from.
@@ -48,6 +49,17 @@ func XRDSelectionRefs(xrd *un.Unstructured) SelectionRefs {
 	return SelectionRefs{Enforced: enforced, Default: def}
 }
 
+// SelectionAPIVersion returns the XRD apiVersion whose paths SelectComposition reads a composite of
+// xrd at: v1's (spec only) for a LegacyCluster XRD, which a v1 XRD is, otherwise v2's (spec.crossplane,
+// then spec). It goes by scope, as Crossplane does (see SchemaFromXRD), not by xrd's apiVersion.
+func SelectionAPIVersion(xrd *un.Unstructured) string {
+	if SchemaFromXRD(xrd) == ucomposite.SchemaLegacy {
+		return CrossplaneAPIExtGroupV1
+	}
+
+	return CrossplaneAPIExtGroupV2
+}
+
 // LabelsSelect reports whether every label in sel is on labels with the same value, as a Kubernetes
 // equality selector requires: a key with an empty value matches only a label that is present and
 // empty, where LabelsMatch also matches an absent label.
@@ -68,7 +80,7 @@ func LabelsSelect(sel, labels map[string]string) bool {
 // Crossplane then picks any Composition of the type at random, which can't be previewed, so the only
 // Composition of the type is used and several fail through l.ByType. A null compositionSelector is
 // none. The first step that applies decides; its lookup's error is returned as is. res's fields are
-// read at the paths xrdAPIVersion gives (see NestedCrossplaneValue), matchLabels from the selector
+// read at the paths xrdAPIVersion gives (see SelectionAPIVersion), matchLabels from the selector
 // found, and one of the wrong type fails through l.Malformed before any later step is tried.
 func SelectComposition[C any](ctx context.Context, res *un.Unstructured, xrdAPIVersion string, refs SelectionRefs, l CompositionLookup[C]) (C, error) {
 	var zero C

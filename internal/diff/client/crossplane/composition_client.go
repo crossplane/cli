@@ -515,7 +515,7 @@ func (c *DefaultCompositionClient) FindMatchingComposition(ctx context.Context, 
 		}
 	}
 
-	return SelectComposition(ctx, res, xrd.GetAPIVersion(), XRDSelectionRefs(xrd), clusterLookup{
+	return SelectComposition(ctx, res, SelectionAPIVersion(xrd), XRDSelectionRefs(xrd), clusterLookup{
 		c: c, xrd: xrd, res: res, targetGVK: targetGVK, resourceID: resourceID,
 	})
 }
@@ -790,7 +790,7 @@ func (c *DefaultCompositionClient) findByLabelSelector(ctx context.Context, matc
 	var matchingCompositions []*apiextensionsv1.Composition
 
 	for _, comp := range selected {
-		if c.isCompositionCompatible(comp, targetGVK) {
+		if c.isCompositionCompatible(comp, targetGVK) && LabelsSelect(matchLabels, comp.GetLabels()) {
 			matchingCompositions = append(matchingCompositions, comp)
 		}
 	}

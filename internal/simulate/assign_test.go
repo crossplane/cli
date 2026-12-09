@@ -479,7 +479,9 @@ func TestSelectionMatchesCluster(t *testing.T) {
 	selector := func(labels map[string]any) map[string]any { return map[string]any{"matchLabels": labels} }
 
 	type args struct {
-		xrdAPIVersion     string
+		xrdAPIVersion string
+		// scope is the XRD's scope; Cluster if empty.
+		scope             xpextv1.CompositeResourceScope
 		enforced, defalt  string
 		compositionFields map[string]any
 	}
@@ -527,6 +529,15 @@ func TestSelectionMatchesCluster(t *testing.T) {
 			reason: "Both skip the XRD's default for a present selector with no labels on a v1 XRD.",
 			args:   args{xrdAPIVersion: xpclient.CrossplaneAPIExtGroupV1, defalt: "b", compositionFields: map[string]any{"compositionSelector": selector(map[string]any{})}},
 		},
+		"EmptyLabelValueNeedsTheLabel": {
+			reason: "Both match a selector's empty label value only to a Composition carrying the label empty, so one lacking it does not match.",
+			args:   args{xrdAPIVersion: xpclient.CrossplaneAPIExtGroupV2, compositionFields: map[string]any{"compositionSelector": selector(map[string]any{"tier": "gold", "team": ""})}},
+		},
+		"LegacyClusterV2XRDReadsSpecOnly": {
+			reason: "Both read a composite of a LegacyCluster XRD at spec only, even through a v2 XRD, so a compositionRef under spec.crossplane is unset and the XRD's default picks.",
+			args:   args{xrdAPIVersion: xpclient.CrossplaneAPIExtGroupV2, scope: xpextv1.CompositeResourceScopeLegacyCluster, defalt: "a", compositionFields: map[string]any{"compositionRef": ref("b")}},
+			want:   want{comp: "a"},
+		},
 		"DefaultOverType": {
 			reason: "Both pick the XRD's default when the composite names and selects none.",
 			args:   args{xrdAPIVersion: xpclient.CrossplaneAPIExtGroupV1, defalt: "a"},
@@ -547,7 +558,7 @@ func TestSelectionMatchesCluster(t *testing.T) {
 			}
 			in := testutils.NewResource("example.org/v1", "XBucket", "x").WithSpec(spec).Build()
 			b := testutils.NewXRD("xbuckets.example.org", "example.org", "XBucket").
-				WithAPIVersion(tc.args.xrdAPIVersion).WithScope(xpextv1.CompositeResourceScopeCluster).
+				WithAPIVersion(tc.args.xrdAPIVersion).WithScope(cmpstd.Or(tc.args.scope, xpextv1.CompositeResourceScopeCluster)).
 				WithVersion("v1", false, true)
 			if tc.args.enforced != "" {
 				b = b.WithEnforcedCompositionRef(tc.args.enforced)

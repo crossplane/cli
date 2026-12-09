@@ -1046,11 +1046,11 @@ func TestFindByLabelSelectorWithoutFullCache(t *testing.T) {
 			res:     selecting(map[string]any{"environment": "production", "tier": "standard"}),
 			want:    want{composition: prodStandardXR1.Build()},
 		},
-		"EmptySelectedValueMatchesAbsentLabel": {
-			reason:  "A selected label with an empty value matches a composition without that label, as it always has",
+		"EmptySelectedValueNeedsTheLabel": {
+			reason:  "A selected label with an empty value matches only a composition carrying the label empty, as a Kubernetes equality selector does, not one without it",
 			cluster: []*un.Unstructured{prodXR1.BuildAsUnstructured(), stagingXR1.BuildAsUnstructured()},
 			res:     selecting(map[string]any{"environment": "production", "tier": ""}),
-			want:    want{composition: prodXR1.Build()},
+			want:    want{err: "no compatible composition found matching labels map[environment:production tier:] for example.org/v1, Kind=XR1/my-xr"},
 		},
 		"SeveralMatchIsAmbiguous": {
 			reason:  "Two compositions of the type carrying the labels fail as ambiguous rather than either being chosen",

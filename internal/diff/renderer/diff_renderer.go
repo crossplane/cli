@@ -66,7 +66,7 @@ func NewDiffRenderer(logger logging.Logger, diffOpts DiffOptions) DiffRenderer {
 }
 
 func getKindName(d *dt.ResourceDiff) string {
-	return fmt.Sprintf("%s/%s", d.Gvk.Kind, d.ResourceName)
+	return fmt.Sprintf("%s/%s", d.Kind, d.Name)
 }
 
 // diffCounts holds the per-diff-type tally produced while rendering a list of

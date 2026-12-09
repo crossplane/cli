@@ -20,7 +20,6 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 const (
@@ -37,17 +36,17 @@ const (
 // with the cluster's explanation detail.
 func unverifiedAddition(kind, name, namespace string, reason DryRunSkipReason, detail string) *ResourceDiff {
 	return &ResourceDiff{
-		Gvk:          schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: kind},
-		Namespace:    namespace,
-		ResourceName: name,
-		DiffType:     DiffTypeAdded,
-		DryRun:       &DryRunInfo{SkipReason: reason, Detail: detail},
+		Group: "example.org", Version: "v1", Kind: kind,
+		Namespace: namespace,
+		Name:      name,
+		DiffType:  DiffTypeAdded,
+		DryRun:    &DryRunInfo{SkipReason: reason, Detail: detail},
 	}
 }
 
 // storedAt makes d an addition requested at version and stored, by its CRD, at storageVersion.
 func storedAt(d *ResourceDiff, version, storageVersion string) *ResourceDiff {
-	d.Gvk.Version = version
+	d.Version = version
 	d.DryRun.StorageVersion = storageVersion
 
 	return d
@@ -184,10 +183,10 @@ func TestDryRunWarnings(t *testing.T) {
 		"VerifiedDiffsRaiseNothing": {
 			reason: "A diff without DryRunInfo was verified, and there is nothing to say about it.",
 			diffSets: []map[string]*ResourceDiff{diffMap(&ResourceDiff{
-				Gvk:          schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: "TestResource"},
-				Namespace:    "ns-a",
-				ResourceName: "a",
-				DiffType:     DiffTypeAdded,
+				Group: "example.org", Version: "v1", Kind: "TestResource",
+				Namespace: "ns-a",
+				Name:      "a",
+				DiffType:  DiffTypeAdded,
 			})},
 			want: nil,
 		},

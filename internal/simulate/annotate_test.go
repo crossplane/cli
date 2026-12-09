@@ -73,7 +73,7 @@ func objDiff(t *testing.T, name string, typ dt.DiffType, current, desired map[st
 	des, desText := text(desired)
 
 	d := &dt.ResourceDiff{
-		Gvk: dbGVK, ResourceName: name, DiffType: typ,
+		GroupVersionKind: dbGVK, Name: name, DiffType: typ,
 		Current: dt.ResourceViews{Raw: cur}, Desired: dt.ResourceViews{Raw: des},
 	}
 	if typ != dt.DiffTypeEqual {
@@ -88,7 +88,7 @@ func objDiff(t *testing.T, name string, typ dt.DiffType, current, desired map[st
 // textDiff builds a resource diff of dbGVK from the YAML of each side,
 // diffed by line, for YAML lineDiff cannot marshal.
 func textDiff(typ dt.DiffType, current, desired string) *dt.ResourceDiff {
-	return &dt.ResourceDiff{Gvk: dbGVK, ResourceName: "db", DiffType: typ, LineDiffs: compare.GetLineDiff(current, desired)}
+	return &dt.ResourceDiff{GroupVersionKind: dbGVK, Name: "db", DiffType: typ, LineDiffs: compare.GetLineDiff(current, desired)}
 }
 
 // render renders r as -o diff does with plans: annotated, and with the
@@ -130,7 +130,7 @@ func report(ds ...*dt.ResourceDiff) []dt.XRDiffGroup {
 
 func planFor(d *dt.ResourceDiff, a plan.Action, changes ...plan.FieldChange) map[string]*plan.ResourcePlan {
 	return map[string]*plan.ResourcePlan{d.GetDiffKey(): {
-		APIVersion: d.Gvk.GroupVersion().String(), Kind: d.Gvk.Kind, Name: d.ResourceName, Action: a, Changes: changes,
+		APIVersion: d.GroupVersionKind.GroupVersion().String(), Kind: d.Kind, Name: d.Name, Action: a, Changes: changes,
 	}}
 }
 
@@ -493,7 +493,7 @@ func TestAnnotateSecret(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			d := objDiff(t, "creds", tc.typ, tc.cur, tc.des)
-			d.Gvk = gvk
+			d.GroupVersionKind = gvk
 			for _, u := range []*unstructured.Unstructured{d.Current.Clean, d.Desired.Clean} {
 				if u != nil {
 					u.SetGroupVersionKind(gvk)
@@ -528,7 +528,7 @@ func TestAnnotateSecret(t *testing.T) {
 func TestAnnotateFailClosed(t *testing.T) {
 	removed := lineDiff(t, "db", dt.DiffTypeRemoved, map[string]any{"pw": "OLDSECRET"}, nil)
 	secret := textDiff(dt.DiffTypeModified, "data:\n  pw: OLDSECRET\n", "data:\n  pw: NEWSECRET\n")
-	secret.Gvk = schema.GroupVersionKind{Version: "v1", Kind: "Secret"}
+	secret.GroupVersionKind = schema.GroupVersionKind{Version: "v1", Kind: "Secret"}
 	cases := map[string]struct {
 		in    *dt.ResourceDiff
 		plans map[string]*plan.ResourcePlan

@@ -17,8 +17,8 @@ import (
 // liveWith returns d with a live object carrying a Synced=False condition.
 func liveWith(d *dt.ResourceDiff, msg string) *dt.ResourceDiff {
 	d.Current.Raw = &un.Unstructured{Object: map[string]any{
-		"apiVersion": d.Gvk.GroupVersion().String(), "kind": d.Gvk.Kind,
-		"metadata": map[string]any{"name": d.ResourceName},
+		"apiVersion": d.GroupVersionKind.GroupVersion().String(), "kind": d.Kind,
+		"metadata": map[string]any{"name": d.Name},
 		"status": map[string]any{"conditions": []any{map[string]any{
 			"type": "Synced", "status": "False", "reason": "ReconcileError", "message": msg,
 			"lastTransitionTime": "2026-01-01T00:00:00Z",

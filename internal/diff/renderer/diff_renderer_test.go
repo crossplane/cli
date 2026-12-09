@@ -18,18 +18,18 @@ import (
 func TestDefaultDiffRenderer_RenderDiffs(t *testing.T) {
 	// Create test diffs
 	addedDiff := &dt.ResourceDiff{
-		Gvk:          schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: "TestResource"},
-		ResourceName: "added-resource",
-		DiffType:     dt.DiffTypeAdded,
+		Group: "example.org", Version: "v1", Kind: "TestResource",
+		Name:     "added-resource",
+		DiffType: dt.DiffTypeAdded,
 		LineDiffs: []diffmatchpatch.Diff{
 			{Type: diffmatchpatch.DiffInsert, Text: "apiVersion: example.org/v1\nkind: TestResource\nmetadata:\n  name: added-resource\nspec:\n  field: value"},
 		},
 	}
 
 	modifiedDiff := &dt.ResourceDiff{
-		Gvk:          schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: "TestResource"},
-		ResourceName: "modified-resource",
-		DiffType:     dt.DiffTypeModified,
+		Group: "example.org", Version: "v1", Kind: "TestResource",
+		Name:     "modified-resource",
+		DiffType: dt.DiffTypeModified,
 		LineDiffs: []diffmatchpatch.Diff{
 			{Type: diffmatchpatch.DiffEqual, Text: "apiVersion: example.org/v1\nkind: TestResource\nmetadata:\n  name: modified-resource\n"},
 			{Type: diffmatchpatch.DiffDelete, Text: "spec:\n  field: old-value"},
@@ -38,19 +38,19 @@ func TestDefaultDiffRenderer_RenderDiffs(t *testing.T) {
 	}
 
 	removedDiff := &dt.ResourceDiff{
-		Gvk:          schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: "TestResource"},
-		ResourceName: "removed-resource",
-		DiffType:     dt.DiffTypeRemoved,
+		Group: "example.org", Version: "v1", Kind: "TestResource",
+		Name:     "removed-resource",
+		DiffType: dt.DiffTypeRemoved,
 		LineDiffs: []diffmatchpatch.Diff{
 			{Type: diffmatchpatch.DiffDelete, Text: "apiVersion: example.org/v1\nkind: TestResource\nmetadata:\n  name: removed-resource\nspec:\n  field: value"},
 		},
 	}
 
 	equalDiff := &dt.ResourceDiff{
-		Gvk:          schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: "TestResource"},
-		ResourceName: "equal-resource",
-		DiffType:     dt.DiffTypeEqual,
-		LineDiffs:    []diffmatchpatch.Diff{},
+		Group: "example.org", Version: "v1", Kind: "TestResource",
+		Name:      "equal-resource",
+		DiffType:  dt.DiffTypeEqual,
+		LineDiffs: []diffmatchpatch.Diff{},
 	}
 
 	changedBucket := modifiedDiffFor("Bucket", "my-xr-bucket")
@@ -263,9 +263,9 @@ func TestDefaultDiffRenderer_RenderDiffs(t *testing.T) {
 			groups: []dt.XRDiffGroup{
 				xrGroup("XNopResource", "equal-xr", map[string]*dt.ResourceDiff{
 					"equal": {
-						Gvk:          schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: "Bucket"},
-						ResourceName: "bucket-eq",
-						DiffType:     dt.DiffTypeEqual,
+						GroupVersionKind: schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: "Bucket"},
+						Name:             "bucket-eq",
+						DiffType:         dt.DiffTypeEqual,
 					},
 				}),
 				xrGroup("XNopResource", "changed-xr", map[string]*dt.ResourceDiff{
@@ -463,7 +463,7 @@ func TestDefaultDiffRenderer_RenderDiffs_WithErrors(t *testing.T) {
 
 // replacing returns opts with a Replaced hook reporting the named resources.
 func replacing(opts DiffOptions, names ...string) DiffOptions {
-	opts.Replaced = func(d *dt.ResourceDiff) bool { return slices.Contains(names, d.ResourceName) }
+	opts.Replaced = func(d *dt.ResourceDiff) bool { return slices.Contains(names, d.Name) }
 	return opts
 }
 
@@ -529,9 +529,9 @@ func TestDefaultDiffRenderer_NilReplacedIsUnchanged(t *testing.T) {
 // given kind/name, used to populate identity-bearing groups in grouped tests.
 func modifiedDiffFor(kind, name string) *dt.ResourceDiff {
 	return &dt.ResourceDiff{
-		Gvk:          schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: kind},
-		ResourceName: name,
-		DiffType:     dt.DiffTypeModified,
+		Group: "example.org", Version: "v1", Kind: kind,
+		Name:     name,
+		DiffType: dt.DiffTypeModified,
 		LineDiffs: []diffmatchpatch.Diff{
 			{Type: diffmatchpatch.DiffDelete, Text: "spec:\n  field: old"},
 			{Type: diffmatchpatch.DiffInsert, Text: "spec:\n  field: new"},

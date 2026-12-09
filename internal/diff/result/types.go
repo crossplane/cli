@@ -13,9 +13,9 @@ import (
 	"github.com/sergi/go-diff/diffmatchpatch"
 	corev1 "k8s.io/api/core/v1"
 	un "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 // XRDiffGroup pairs one input XR/claim with the diffs its render produced (or
@@ -125,13 +125,14 @@ type ResourceViews struct {
 
 // ResourceDiff represents the diff for a specific resource.
 type ResourceDiff struct {
-	Gvk          schema.GroupVersionKind
-	Namespace    string
-	ResourceName string
-	DiffType     DiffType
-	LineDiffs    []diffmatchpatch.Diff
-	Current      ResourceViews // the resource's current (cluster) state, raw + clean
-	Desired      ResourceViews // the resource's desired (rendered) state, raw + clean
+	// Ref identifies the resource. For a generated resource, Name is the display
+	// name, such as "gen(generated)", not necessarily metadata.name.
+	objref.Ref
+
+	DiffType  DiffType
+	LineDiffs []diffmatchpatch.Diff
+	Current   ResourceViews // the resource's current (cluster) state, raw + clean
+	Desired   ResourceViews // the resource's desired (rendered) state, raw + clean
 
 	// DryRun is set ONLY when this resource's desired state did not go through
 	// the apiserver even though it could have — see DryRunInfo. Nil is the
@@ -383,7 +384,7 @@ const (
 
 // GetDiffKey returns a key that can be used to identify this object for use in a map.
 func (d *ResourceDiff) GetDiffKey() string {
-	return MakeDiffKey(d.Gvk.GroupVersion().String(), d.Gvk.Kind, d.Namespace, d.ResourceName)
+	return d.DiffKey()
 }
 
 // MakeDiffKey creates a unique key for a resource diff.

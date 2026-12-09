@@ -104,9 +104,9 @@ func TestGenerateDiff(t *testing.T) {
 			resName: "test-resource",
 			options: Options{},
 			wantDiff: &dt.ResourceDiff{
-				Gvk:          current.GroupVersionKind(),
-				ResourceName: "test-resource",
-				DiffType:     dt.DiffTypeModified,
+				GroupVersionKind: current.GroupVersionKind(),
+				Name:             "test-resource",
+				DiffType:         dt.DiffTypeModified,
 				// Nothing to strip, so Clean is content-equal to Raw.
 				Current: dt.ResourceViews{Raw: current, Clean: current},
 				Desired: dt.ResourceViews{Raw: desired, Clean: desired},
@@ -120,9 +120,9 @@ func TestGenerateDiff(t *testing.T) {
 			resName: "test-resource",
 			options: Options{},
 			wantDiff: &dt.ResourceDiff{
-				Gvk:          current.GroupVersionKind(),
-				ResourceName: "test-resource",
-				DiffType:     dt.DiffTypeEqual,
+				GroupVersionKind: current.GroupVersionKind(),
+				Name:             "test-resource",
+				DiffType:         dt.DiffTypeEqual,
 				// Equal diffs render nothing, so Clean is left nil by generation.
 				Current: dt.ResourceViews{Raw: current},
 				Desired: dt.ResourceViews{Raw: noChanges},
@@ -135,11 +135,11 @@ func TestGenerateDiff(t *testing.T) {
 			resName: "test-resource",
 			options: Options{},
 			wantDiff: &dt.ResourceDiff{
-				Gvk:          desired.GroupVersionKind(),
-				ResourceName: "test-resource",
-				DiffType:     dt.DiffTypeAdded,
-				Current:      dt.ResourceViews{},
-				Desired:      dt.ResourceViews{Raw: desired, Clean: desired},
+				GroupVersionKind: desired.GroupVersionKind(),
+				Name:             "test-resource",
+				DiffType:         dt.DiffTypeAdded,
+				Current:          dt.ResourceViews{},
+				Desired:          dt.ResourceViews{Raw: desired, Clean: desired},
 				// LineDiffs will be checked separately
 			},
 		},
@@ -150,11 +150,11 @@ func TestGenerateDiff(t *testing.T) {
 			resName: "test-resource",
 			options: Options{},
 			wantDiff: &dt.ResourceDiff{
-				Gvk:          current.GroupVersionKind(),
-				ResourceName: "test-resource",
-				DiffType:     dt.DiffTypeRemoved,
-				Current:      dt.ResourceViews{Raw: current, Clean: current},
-				Desired:      dt.ResourceViews{},
+				GroupVersionKind: current.GroupVersionKind(),
+				Name:             "test-resource",
+				DiffType:         dt.DiffTypeRemoved,
+				Current:          dt.ResourceViews{Raw: current, Clean: current},
+				Desired:          dt.ResourceViews{},
 				// LineDiffs will be checked separately
 			},
 		},
@@ -168,11 +168,11 @@ func TestGenerateDiff(t *testing.T) {
 			resName: "test-resource",
 			options: ignoreOpts,
 			wantDiff: &dt.ResourceDiff{
-				Gvk:          noisyCurrent.GroupVersionKind(),
-				ResourceName: "test-resource",
-				DiffType:     dt.DiffTypeModified,
-				Current:      dt.ResourceViews{Raw: noisyCurrent, Clean: noisyCurrentClean},
-				Desired:      dt.ResourceViews{Raw: noisyDesired, Clean: noisyDesiredClean},
+				GroupVersionKind: noisyCurrent.GroupVersionKind(),
+				Name:             "test-resource",
+				DiffType:         dt.DiffTypeModified,
+				Current:          dt.ResourceViews{Raw: noisyCurrent, Clean: noisyCurrentClean},
+				Desired:          dt.ResourceViews{Raw: noisyDesired, Clean: noisyDesiredClean},
 			},
 		},
 		"ModifiedResource_PrefersCurrentNamespace": {
@@ -184,12 +184,12 @@ func TestGenerateDiff(t *testing.T) {
 			resName: "test-resource",
 			options: Options{},
 			wantDiff: &dt.ResourceDiff{
-				Gvk:          nsCurrent.GroupVersionKind(),
-				ResourceName: "test-resource",
-				Namespace:    "production",
-				DiffType:     dt.DiffTypeModified,
-				Current:      dt.ResourceViews{Raw: nsCurrent, Clean: nsCurrent},
-				Desired:      dt.ResourceViews{Raw: nsDesired, Clean: nsDesired},
+				GroupVersionKind: nsCurrent.GroupVersionKind(),
+				Name:             "test-resource",
+				Namespace:        "production",
+				DiffType:         dt.DiffTypeModified,
+				Current:          dt.ResourceViews{Raw: nsCurrent, Clean: nsCurrent},
+				Desired:          dt.ResourceViews{Raw: nsDesired, Clean: nsDesired},
 			},
 		},
 		"BothNil": {
@@ -222,12 +222,12 @@ func TestGenerateDiff(t *testing.T) {
 			}
 
 			// Check the basic properties
-			if diffStr := cmp.Diff(tt.wantDiff.Gvk, diff.Gvk); diffStr != "" {
-				t.Errorf("Gvk mismatch (-want +got):\n%s", diffStr)
+			if diffStr := cmp.Diff(tt.wantDiff.GroupVersionKind, diff.GroupVersionKind); diffStr != "" {
+				t.Errorf("GroupVersionKind mismatch (-want +got):\n%s", diffStr)
 			}
 
-			if diffStr := cmp.Diff(tt.wantDiff.ResourceName, diff.ResourceName); diffStr != "" {
-				t.Errorf("ResourceName mismatch (-want +got):\n%s", diffStr)
+			if diffStr := cmp.Diff(tt.wantDiff.Name, diff.Name); diffStr != "" {
+				t.Errorf("Name mismatch (-want +got):\n%s", diffStr)
 			}
 
 			if diffStr := cmp.Diff(tt.wantDiff.DiffType, diff.DiffType); diffStr != "" {

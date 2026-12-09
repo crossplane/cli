@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	gcmp "github.com/google/go-cmp/cmp"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	tu "github.com/crossplane/cli/v2/internal/diff/testutils"
@@ -188,7 +187,7 @@ func TestDefaultCompDiffRenderer_RenderCompDiff(t *testing.T) {
 			output: &dt.CompDiffOutput{
 				Compositions: []dt.CompositionDiff{{
 					Name:              "test-comp",
-					CompositionDiff:   &dt.ResourceDiff{DiffType: dt.DiffTypeModified, ResourceName: "test-comp", Gvk: schema.GroupVersionKind{Group: "apiextensions.crossplane.io", Version: "v1", Kind: "Composition"}},
+					CompositionDiff:   &dt.ResourceDiff{DiffType: dt.DiffTypeModified, Name: "test-comp", Group: "apiextensions.crossplane.io", Version: "v1", Kind: "Composition"},
 					AffectedResources: dt.AffectedResourcesSummary{Total: 1, Unchanged: 1},
 					ImpactAnalysis:    []dt.XRImpact{{APIVersion: "example.org/v1", Kind: "XResource", Name: "xr-1", Status: dt.XRStatusUnchanged}},
 				}},

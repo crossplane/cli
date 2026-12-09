@@ -330,7 +330,7 @@ func (a *assembler) addDiff(d *dt.ResourceDiff, composite *plan.ResourceRef) boo
 	// Redacted after the duplicate check, so two Secrets differing only in
 	// their redacted values are not mistaken for one change.
 	p.Before, p.After = redactViews(p.Before, p.After, p.Changes)
-	p.Changes = plan.RedactSecretChanges(d.Gvk, p.Changes)
+	p.Changes = plan.RedactSecretChanges(d.GroupVersionKind, p.Changes)
 	a.plans = append(a.plans, p)
 
 	return changed
@@ -440,10 +440,10 @@ func (a *assembler) result(warnings []dt.OutputWarning) Result {
 // on whether any field changes remain.
 func resourcePlan(d *dt.ResourceDiff) *plan.ResourcePlan {
 	p := &plan.ResourcePlan{
-		APIVersion: d.Gvk.GroupVersion().String(),
-		Kind:       d.Gvk.Kind,
-		// ResourceName carries the "(generated)" display name.
-		Name:      d.ResourceName,
+		APIVersion: d.GroupVersionKind.GroupVersion().String(),
+		Kind:       d.Kind,
+		// Name carries the "(generated)" display name.
+		Name:      d.Name,
 		Namespace: d.Namespace,
 		DryRun:    verification(d.DryRun),
 		// The views the changes are diffed from. Clean is nil for an equal
@@ -504,8 +504,8 @@ func object(u *unstructured.Unstructured) map[string]any {
 // then the full key.
 func diffOrder(a, b *dt.ResourceDiff) int {
 	return cmp.Or(
-		cmp.Compare(a.Gvk.Kind, b.Gvk.Kind),
-		cmp.Compare(a.ResourceName, b.ResourceName),
+		cmp.Compare(a.Kind, b.Kind),
+		cmp.Compare(a.Name, b.Name),
 		cmp.Compare(a.GetDiffKey(), b.GetDiffKey()),
 	)
 }

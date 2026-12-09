@@ -1516,7 +1516,7 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_PerXR(t *testing.T) {
 	slow := tu.NewResource("example.org/v1", "XResource", "slow").Build()
 	fast := tu.NewResource("example.org/v1", "XResource", "fast").Build()
 	failing := tu.NewResource("example.org/v1", "XResource", "failing").Build()
-	diff := &dt.ResourceDiff{ResourceName: "cm", DiffType: dt.DiffTypeAdded}
+	diff := &dt.ResourceDiff{Name: "cm", DiffType: dt.DiffTypeAdded}
 
 	var hooked []string
 	processor := &DefaultCompDiffProcessor{
@@ -3125,7 +3125,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_RenderOverlaps(t *testing.T) {
 	shared := func(v string) *dt.ResourceDiff {
 		obj := tu.NewResource("example.org/v1", "Bucket", "shared").WithSpecField("v", v).Build()
 		return &dt.ResourceDiff{
-			Gvk: obj.GroupVersionKind(), ResourceName: "shared", DiffType: dt.DiffTypeAdded,
+			GroupVersionKind: obj.GroupVersionKind(), Name: "shared", DiffType: dt.DiffTypeAdded,
 			Desired: dt.ResourceViews{Raw: obj, Clean: obj},
 		}
 	}
@@ -3134,7 +3134,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_RenderOverlaps(t *testing.T) {
 	}
 	self := func(res *un.Unstructured) *dt.ResourceDiff {
 		return &dt.ResourceDiff{
-			Gvk: res.GroupVersionKind(), Namespace: res.GetNamespace(), ResourceName: res.GetName(), DiffType: dt.DiffTypeEqual,
+			GroupVersionKind: res.GroupVersionKind(), Namespace: res.GetNamespace(), Name: res.GetName(), DiffType: dt.DiffTypeEqual,
 			Current: dt.ResourceViews{Raw: res, Clean: res}, Desired: dt.ResourceViews{Raw: res, Clean: res},
 		}
 	}
@@ -3146,7 +3146,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_RenderOverlaps(t *testing.T) {
 		clean.SetOwnerReferences(nil)
 
 		return &dt.ResourceDiff{
-			Gvk: obj.GroupVersionKind(), ResourceName: "shared", DiffType: typ,
+			GroupVersionKind: obj.GroupVersionKind(), Name: "shared", DiffType: typ,
 			Current: dt.ResourceViews{Raw: obj, Clean: clean}, Desired: dt.ResourceViews{Raw: obj, Clean: clean},
 		}
 	}
@@ -3336,7 +3336,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_Health(t *testing.T) {
 					rendered.AddObserved(bucket)
 					diffs := map[string]*dt.ResourceDiff{}
 					if tc.args.changed {
-						d := &dt.ResourceDiff{Gvk: bucket.GroupVersionKind(), ResourceName: "bucket", DiffType: dt.DiffTypeModified, Current: dt.ResourceViews{Raw: bucket}, Desired: dt.ResourceViews{Raw: bucket}}
+						d := &dt.ResourceDiff{GroupVersionKind: bucket.GroupVersionKind(), Name: "bucket", DiffType: dt.DiffTypeModified, Current: dt.ResourceViews{Raw: bucket}, Desired: dt.ResourceViews{Raw: bucket}}
 						diffs[d.GetDiffKey()] = d
 					}
 					return diffs, rendered, nil
@@ -3385,7 +3385,7 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_ReportsProgress(t *testing.T) {
 	processor := &DefaultCompDiffProcessor{
 		xrProc: &tu.MockDiffProcessor{
 			DiffSingleResourceFn: func(_ context.Context, xr *un.Unstructured, _ types.CompositionProvider) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
-				return map[string]*dt.ResourceDiff{xr.GetName(): {ResourceName: xr.GetName(), DiffType: dt.DiffTypeAdded}}, types.RenderedResources{}, nil
+				return map[string]*dt.ResourceDiff{xr.GetName(): {Name: xr.GetName(), DiffType: dt.DiffTypeAdded}}, types.RenderedResources{}, nil
 			},
 		},
 		config: ProcessorConfig{

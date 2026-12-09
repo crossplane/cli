@@ -558,24 +558,24 @@ func TestDefaultDiffProcessor_PerformDiff(t *testing.T) {
 
 							diffKey1 := "example.org/v1/XR1/test-xr"
 							diffs[diffKey1] = &dt.ResourceDiff{
-								Gvk:          schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: "XR1"},
-								ResourceName: "test-xr",
-								DiffType:     dt.DiffTypeModified,
-								LineDiffs:    lineDiffs,                                          // Add line diffs
-								Current:      dt.ResourceViews{Raw: resource1, Clean: resource1}, // for completeness
-								Desired:      dt.ResourceViews{Raw: resource1, Clean: resource1}, // for completeness
+								Group: "example.org", Version: "v1", Kind: "XR1",
+								Name:      "test-xr",
+								DiffType:  dt.DiffTypeModified,
+								LineDiffs: lineDiffs,                                          // Add line diffs
+								Current:   dt.ResourceViews{Raw: resource1, Clean: resource1}, // for completeness
+								Desired:   dt.ResourceViews{Raw: resource1, Clean: resource1}, // for completeness
 							}
 							rendered.AddKey(diffKey1)
 
 							// Add a composed resource diff that's also modified
 							diffKey2 := "example.org/v1/ComposedResource/resource-a"
 							diffs[diffKey2] = &dt.ResourceDiff{
-								Gvk:          schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: "ComposedResource"},
-								ResourceName: "resource-a",
-								DiffType:     dt.DiffTypeModified,
-								LineDiffs:    lineDiffs,
-								Current:      dt.ResourceViews{Raw: composedResource, Clean: composedResource},
-								Desired:      dt.ResourceViews{Raw: composedResource, Clean: composedResource},
+								Group: "example.org", Version: "v1", Kind: "ComposedResource",
+								Name:      "resource-a",
+								DiffType:  dt.DiffTypeModified,
+								LineDiffs: lineDiffs,
+								Current:   dt.ResourceViews{Raw: composedResource, Clean: composedResource},
+								Desired:   dt.ResourceViews{Raw: composedResource, Clean: composedResource},
 							}
 							rendered.AddKey(diffKey2)
 
@@ -763,11 +763,11 @@ func TestDefaultDiffProcessor_PerformDiff_Groups(t *testing.T) {
 		clean.SetOwnerReferences(nil)
 
 		return &dt.ResourceDiff{
-			Gvk:          schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: "Bucket"},
-			Namespace:    "default",
-			ResourceName: "shared",
-			DiffType:     dt.DiffTypeModified,
-			Desired:      dt.ResourceViews{Raw: desired, Clean: clean},
+			Group: "example.org", Version: "v1", Kind: "Bucket",
+			Namespace: "default",
+			Name:      "shared",
+			DiffType:  dt.DiffTypeModified,
+			Desired:   dt.ResourceViews{Raw: desired, Clean: clean},
 		}
 	}
 
@@ -1297,11 +1297,11 @@ func TestDefaultDiffProcessor_PerformDiff_Health(t *testing.T) {
 						CalculateNonRemovalDiffsFn: func(_ context.Context, xr *cmp.Unstructured, _ render.CompositionOutputs, _ *plan.Applier) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
 							key := dt.MakeDiffKeyFromResource(xr.GetUnstructured())
 							return map[string]*dt.ResourceDiff{key: {
-								Gvk:          xr.GroupVersionKind(),
-								Namespace:    xr.GetNamespace(),
-								ResourceName: xr.GetName(),
-								DiffType:     dt.DiffTypeEqual,
-								Current:      dt.ResourceViews{Raw: cluster[key]},
+								GroupVersionKind: xr.GroupVersionKind(),
+								Namespace:        xr.GetNamespace(),
+								Name:             xr.GetName(),
+								DiffType:         dt.DiffTypeEqual,
+								Current:          dt.ResourceViews{Raw: cluster[key]},
 							}}, types.RenderedResources{}, nil
 						},
 					}
@@ -3350,9 +3350,9 @@ func TestDefaultDiffProcessor_ProcessNestedXRs(t *testing.T) {
 							gvk := xr.GroupVersionKind()
 							resourceID := gvk.Kind + "/" + xr.GetName()
 							diffs[resourceID] = &dt.ResourceDiff{
-								Gvk:          gvk,
-								ResourceName: xr.GetName(),
-								DiffType:     dt.DiffTypeAdded,
+								GroupVersionKind: gvk,
+								Name:             xr.GetName(),
+								DiffType:         dt.DiffTypeAdded,
 							}
 							rendered.AddKey(resourceID)
 

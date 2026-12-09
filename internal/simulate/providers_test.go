@@ -58,7 +58,7 @@ func (c *countingPlanClient) Plan(context.Context, *diffv1alpha1.PlanRequest, ..
 
 // vpcDiff is a VPC diff of type t whose dry-run result is desired.
 func vpcDiff(t dt.DiffType, name string) *dt.ResourceDiff {
-	d := &dt.ResourceDiff{Gvk: vpcGVK, ResourceName: name, DiffType: t}
+	d := &dt.ResourceDiff{GroupVersionKind: vpcGVK, Name: name, DiffType: t}
 	d.Desired.Raw = vpc(name, "10.1.0.0/16")
 	if t != dt.DiffTypeAdded {
 		d.Current.Raw = vpc(name, "10.0.0.0/16")
@@ -82,9 +82,9 @@ func TestPlanDiffs(t *testing.T) {
 		Changes: []*diffv1alpha1.FieldChange{{Field: "spec.forProvider.cidrBlock", Actual: fieldValue("10.0.0.0/16"), Planned: fieldValue("10.1.0.0/16")}},
 	}
 
-	cm := &dt.ResourceDiff{Gvk: cmGVK, ResourceName: "cm", DiffType: dt.DiffTypeModified}
+	cm := &dt.ResourceDiff{GroupVersionKind: cmGVK, Name: "cm", DiffType: dt.DiffTypeModified}
 	cm.Desired.Raw = obj(cmGVK, "cm", nil)
-	cmEqual := &dt.ResourceDiff{Gvk: cmGVK, ResourceName: "cm-eq", DiffType: dt.DiffTypeEqual}
+	cmEqual := &dt.ResourceDiff{GroupVersionKind: cmGVK, Name: "cm-eq", DiffType: dt.DiffTypeEqual}
 	cmEqual.Desired.Raw = obj(cmGVK, "cm-eq", nil)
 
 	cases := map[string]struct {

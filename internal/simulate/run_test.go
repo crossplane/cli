@@ -361,7 +361,7 @@ func TestSimulateRenderReports(t *testing.T) {
 	xr := corev1.ObjectReference{APIVersion: "example.org/v1", Kind: "XNetwork", Name: "prod"}
 	cm := &un.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]any{"name": "cm"}, "data": map[string]any{"k": "v"}}}
 	added := &dt.ResourceDiff{
-		Gvk: cm.GroupVersionKind(), ResourceName: "cm", DiffType: dt.DiffTypeAdded,
+		GroupVersionKind: cm.GroupVersionKind(), Name: "cm", DiffType: dt.DiffTypeAdded,
 		Desired:   dt.ResourceViews{Raw: cm, Clean: cm},
 		LineDiffs: []diffmatchpatch.Diff{{Type: diffmatchpatch.DiffInsert, Text: "data:\n  k: v\n"}},
 	}

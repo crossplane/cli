@@ -12,6 +12,7 @@ import (
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 // flattenGroups merges every group's diffs into a single map, for the human
@@ -86,7 +87,7 @@ type diffCounts struct {
 // aggregate summary from the returned counts. Equal diffs are skipped. The
 // diff whose diffKey is described, an XR whose health line was already
 // printed, is marked with its tier alone.
-func (r *DefaultDiffRenderer) renderDiffList(diffs map[string]*dt.ResourceDiff, described string) (diffCounts, error) {
+func (r *DefaultDiffRenderer) renderDiffList(diffs map[string]*dt.ResourceDiff, described objref.Key) (diffCounts, error) {
 	stdout := r.diffOpts.Stdout
 
 	// Sort by GetKindName, which is how it's displayed to the user. The same kind and name in two
@@ -136,7 +137,7 @@ func (r *DefaultDiffRenderer) renderDiffList(diffs map[string]*dt.ResourceDiff, 
 		// A resource the cluster has is marked when it is not healthy.
 		h := health.Of(diff.Current.Raw)
 		if desc := healthDescription(h, r.diffOpts.FullMessages); len(desc) > 0 {
-			if described != "" && diffKey(diff) == described {
+			if described != (objref.Key{}) && diffKey(diff) == described {
 				desc = []string{health.Tier(h)}
 			}
 
@@ -291,7 +292,9 @@ func (r *DefaultDiffRenderer) renderFlat(groups, xrGroups []dt.XRDiffGroup) erro
 	full := r.diffOpts.FullMessages
 	diffs := flattenGroups(groups)
 
-	var head, block, described, healthLine string
+	var head, block, healthLine string
+
+	var described objref.Key
 
 	if len(xrGroups) == 1 {
 		owned, counts, err := runHealth(r.diffOpts, composedCounts(groups))
@@ -392,7 +395,7 @@ func (r *DefaultDiffRenderer) renderGrouped(groups []dt.XRDiffGroup) error {
 		// owning XR to head a section, so fold its diffs into the aggregate
 		// without a header or per-section summary.
 		if !hasIdentity(g) {
-			counts, err := r.renderDiffList(g.Diffs, "")
+			counts, err := r.renderDiffList(g.Diffs, objref.Key{})
 			if err != nil {
 				return err
 			}
@@ -438,7 +441,7 @@ func (r *DefaultDiffRenderer) renderSection(g dt.XRDiffGroup, owned []int) (diff
 		return diffCounts{}, errors.Wrap(err, "failed to write XR section header")
 	}
 
-	described := ""
+	var described objref.Key
 	if s := joinLines(healthDescription(g.Health.XR, r.diffOpts.FullMessages)); s != "" {
 		if err := write(stdout, s+"\n"); err != nil {
 			return diffCounts{}, err

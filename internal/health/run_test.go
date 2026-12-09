@@ -20,6 +20,8 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 func TestBuild(t *testing.T) {
@@ -27,12 +29,12 @@ func TestBuild(t *testing.T) {
 	notReady := &Health{State: NotReady}
 	healthy := &Health{State: Healthy}
 
-	xr := Key("example.org/v1", "XR", "", "xr")
-	child := Key("example.org/v1", "Child", "", "child")
-	grand := Key("example.org/v1", "Grand", "", "grand")
-	a := Key("v1", "ConfigMap", "ns", "a")
-	b := Key("v1", "ConfigMap", "ns", "b")
-	unnamedNs := Key("", "", "ns", "")
+	xr := objref.KeyOf("example.org/v1", "XR", "", "xr")
+	child := objref.KeyOf("example.org/v1", "Child", "", "child")
+	grand := objref.KeyOf("example.org/v1", "Grand", "", "grand")
+	a := objref.KeyOf("v1", "ConfigMap", "ns", "a")
+	b := objref.KeyOf("v1", "ConfigMap", "ns", "b")
+	unnamedNs := objref.KeyOf("", "", "ns", "")
 
 	type args struct {
 		composites []Composite

@@ -11,16 +11,17 @@ import (
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
-// refKey identifies ref across API versions, as health.Key does.
-func refKey(ref corev1.ObjectReference) string {
-	return health.Key(ref.APIVersion, ref.Kind, ref.Namespace, ref.Name)
+// refKey identifies ref across API versions.
+func refKey(ref corev1.ObjectReference) objref.Key {
+	return objref.KeyOf(ref.APIVersion, ref.Kind, ref.Namespace, ref.Name)
 }
 
-// diffKey identifies d's resource across API versions, as health.Key does.
-func diffKey(d *dt.ResourceDiff) string {
-	return health.Key(d.Gvk.GroupVersion().String(), d.Gvk.Kind, d.Namespace, d.ResourceName)
+// diffKey identifies d's resource across API versions.
+func diffKey(d *dt.ResourceDiff) objref.Key {
+	return objref.KeyOf(d.Gvk.GroupVersion().String(), d.Gvk.Kind, d.Namespace, d.ResourceName)
 }
 
 // refName returns how the diff list names ref, e.g. "Bucket/my-bucket".
@@ -52,8 +53,8 @@ func ownedBlock(h dt.CompositeHealth, owned []int, diffs map[string]*dt.Resource
 
 // listedDiffs returns, by key, how the diff list names each resource in diffs
 // with changes.
-func listedDiffs(diffs map[string]*dt.ResourceDiff) map[string]string {
-	listed := map[string]string{}
+func listedDiffs(diffs map[string]*dt.ResourceDiff) map[objref.Key]string {
+	listed := map[objref.Key]string{}
 
 	for _, d := range diffs {
 		if d.DiffType != dt.DiffTypeEqual {

@@ -29,6 +29,7 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 
 	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/internal/plan"
 	"github.com/crossplane/cli/v2/internal/plural"
 )
@@ -263,9 +264,9 @@ func (r Result) HealthLine() string {
 	return health.SummaryLine(r.healthRun().Counts)
 }
 
-// healthKey identifies ref across API versions, as health.Key does.
-func healthKey(ref plan.ResourceRef) string {
-	return health.Key(ref.APIVersion, ref.Kind, ref.Namespace, ref.Name)
+// healthKey identifies ref across API versions.
+func healthKey(ref plan.ResourceRef) objref.Key {
+	return objref.KeyOf(ref.APIVersion, ref.Kind, ref.Namespace, ref.Name)
 }
 
 // MarshalJSON writes the result with summary, composites and compositions
@@ -530,7 +531,7 @@ func unhealthyBlock(unhealthy []UnhealthyResource, plans []*plan.ResourcePlan, f
 	if len(unhealthy) == 0 {
 		return nil
 	}
-	listed := map[string]string{}
+	listed := map[objref.Key]string{}
 	for _, p := range plans {
 		listed[healthKey(p.ResourceRef())] = displayName(p.ResourceRef())
 	}

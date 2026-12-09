@@ -21,6 +21,8 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 func TestLines(t *testing.T) {
@@ -147,7 +149,7 @@ func TestBlock(t *testing.T) {
 
 	type args struct {
 		items  []Item
-		listed map[string]string
+		listed map[objref.Key]string
 	}
 	cases := map[string]struct {
 		reason string
@@ -160,8 +162,8 @@ func TestBlock(t *testing.T) {
 		"Direct": {
 			reason: "Each resource prints on one line under the heading, in order.",
 			args: args{items: []Item{
-				{ID: "a", Name: "RouteTable.ec2 rt", Health: failing},
-				{ID: "b", Name: "Subnet.ec2 sn", Health: notReady},
+				{ID: id("a"), Name: "RouteTable.ec2 rt", Health: failing},
+				{ID: id("b"), Name: "Subnet.ec2 sn", Health: notReady},
 			}},
 			want: []string{
 				"Unhealthy resources without changes:",
@@ -172,8 +174,8 @@ func TestBlock(t *testing.T) {
 		"NestedUnderListedComposite": {
 			reason: "A resource a nested composite composes is indented under that composite when the block lists it too.",
 			args: args{items: []Item{
-				{ID: "rt", Name: "RouteTable.ec2 rt", Via: "x", ViaName: "XSubnet.example.org x", Health: failing},
-				{ID: "x", Name: "XSubnet.example.org x", Health: notReady},
+				{ID: id("rt"), Name: "RouteTable.ec2 rt", Via: id("x"), ViaName: "XSubnet.example.org x", Health: failing},
+				{ID: id("x"), Name: "XSubnet.example.org x", Health: notReady},
 			}},
 			want: []string{
 				"Unhealthy resources without changes:",
@@ -184,8 +186,8 @@ func TestBlock(t *testing.T) {
 		"NestedUnderPlannedComposite": {
 			reason: "A resource whose nested composite has a plan is indented under a line naming that composite.",
 			args: args{
-				items:  []Item{{ID: "rt", Name: "RouteTable.ec2 rt", Via: "x", ViaName: "XSubnet.example.org x", Health: failing}},
-				listed: map[string]string{"x": "XSubnet.example.org x"},
+				items:  []Item{{ID: id("rt"), Name: "RouteTable.ec2 rt", Via: id("x"), ViaName: "XSubnet.example.org x", Health: failing}},
+				listed: map[objref.Key]string{id("x"): "XSubnet.example.org x"},
 			},
 			want: []string{
 				"Unhealthy resources without changes:",
@@ -196,7 +198,7 @@ func TestBlock(t *testing.T) {
 		"ViaNotListed": {
 			reason: "A resource whose nested composite is not listed names it on its line.",
 			args: args{items: []Item{
-				{ID: "rt", Name: "RouteTable.ec2 rt", Via: "x", ViaName: "XSubnet.example.org x", Health: failing},
+				{ID: id("rt"), Name: "RouteTable.ec2 rt", Via: id("x"), ViaName: "XSubnet.example.org x", Health: failing},
 			}},
 			want: []string{
 				"Unhealthy resources without changes:",
@@ -206,9 +208,9 @@ func TestBlock(t *testing.T) {
 		"DeeplyNested": {
 			reason: "Nesting follows each via, however deep.",
 			args: args{items: []Item{
-				{ID: "y", Name: "XInner y", Via: "x", ViaName: "XOuter x", Health: notReady},
-				{ID: "rt", Name: "RouteTable rt", Via: "y", ViaName: "XInner y", Health: failing},
-				{ID: "x", Name: "XOuter x", Health: notReady},
+				{ID: id("y"), Name: "XInner y", Via: id("x"), ViaName: "XOuter x", Health: notReady},
+				{ID: id("rt"), Name: "RouteTable rt", Via: id("y"), ViaName: "XInner y", Health: failing},
+				{ID: id("x"), Name: "XOuter x", Health: notReady},
 			}},
 			want: []string{
 				"Unhealthy resources without changes:",
@@ -220,8 +222,8 @@ func TestBlock(t *testing.T) {
 		"Cycle": {
 			reason: "Resources whose vias loop back on each other are still listed, once each.",
 			args: args{items: []Item{
-				{ID: "a", Name: "A", Via: "b", ViaName: "B", Health: failing},
-				{ID: "b", Name: "B", Via: "a", ViaName: "A", Health: notReady},
+				{ID: id("a"), Name: "A", Via: id("b"), ViaName: "B", Health: failing},
+				{ID: id("b"), Name: "B", Via: id("a"), ViaName: "A", Health: notReady},
 			}},
 			want: []string{
 				"Unhealthy resources without changes:",
@@ -252,7 +254,7 @@ func TestBlockFullMessages(t *testing.T) {
 	}{
 		"Wrapped": {
 			reason: "With full messages, a message prints in full beneath its resource, indented four more.",
-			args: args{items: []Item{{ID: "rt", Name: "RouteTable rt", Health: &Health{
+			args: args{items: []Item{{ID: id("rt"), Name: "RouteTable rt", Health: &Health{
 				State: Failing, Synced: &Condition{Status: "False", Reason: "ReconcileError", Message: "line one\nline two"},
 			}}}},
 			want: []string{
@@ -293,22 +295,22 @@ func TestTally(t *testing.T) {
 		"EachOnce": {
 			reason: "A resource added twice counts once, under the health it was first added with.",
 			args: args{add: func(t *tally) {
-				t.Resource("a", failing)
-				t.Resource("a", notReady)
-				t.Resource("b", &Health{State: Paused})
-				t.Resource("c", nil)
+				t.Resource(id("a"), failing)
+				t.Resource(id("a"), notReady)
+				t.Resource(id("b"), &Health{State: Paused})
+				t.Resource(id("c"), nil)
 			}},
 			want: Counts{Failing: 1, Paused: 1},
 		},
 		"CompositesCountedAsComposites": {
 			reason: "Composites count once each, the unhealthy ones apart, and not again as resources, whichever is added first.",
 			args: args{add: func(t *tally) {
-				t.Resource("x", failing)
-				t.Composite("x", failing)
-				t.Composite("y", nil)
-				t.Composite("y", failing)
-				t.Resource("y", failing)
-				t.Resource("r", notReady)
+				t.Resource(id("x"), failing)
+				t.Composite(id("x"), failing)
+				t.Composite(id("y"), nil)
+				t.Composite(id("y"), failing)
+				t.Resource(id("y"), failing)
+				t.Resource(id("r"), notReady)
 			}},
 			want: Counts{Composites: 2, UnhealthyComposites: 1, NotReady: 1},
 		},
@@ -369,47 +371,6 @@ func TestSummaryLine(t *testing.T) {
 	}
 }
 
-func TestKey(t *testing.T) {
-	type args struct {
-		apiVersion, kind, namespace, name string
-	}
-	cases := map[string]struct {
-		reason string
-		args   args
-		want   string
-	}{
-		"CoreGroup": {
-			reason: "A core group resource's key is just its kind, namespace and name.",
-			args:   args{apiVersion: "v1", kind: "ConfigMap", namespace: "ns", name: "cm"},
-			want:   "ConfigMap/ns/cm",
-		},
-		"NamedGroup": {
-			reason: "A named group resource's key includes its group after the kind.",
-			args:   args{apiVersion: "example.org/v1", kind: "XBucket", namespace: "ns", name: "b"},
-			want:   "XBucket.example.org/ns/b",
-		},
-		"VersionIgnored": {
-			reason: "Another version of the same kind gives the same key.",
-			args:   args{apiVersion: "example.org/v2", kind: "XBucket", namespace: "ns", name: "b"},
-			want:   "XBucket.example.org/ns/b",
-		},
-		"ClusterScoped": {
-			reason: "A cluster-scoped resource's key has an empty namespace.",
-			args:   args{apiVersion: "example.org/v1", kind: "XBucket", name: "b"},
-			want:   "XBucket.example.org//b",
-		},
-	}
-
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			got := Key(tc.args.apiVersion, tc.args.kind, tc.args.namespace, tc.args.name)
-			if diff := cmp.Diff(tc.want, got); diff != "" {
-				t.Errorf("\n%s\nKey(...): -want, +got:\n%s", tc.reason, diff)
-			}
-		})
-	}
-}
-
 func TestOwnedElsewhere(t *testing.T) {
 	type args struct {
 		entries []entry
@@ -417,67 +378,67 @@ func TestOwnedElsewhere(t *testing.T) {
 	cases := map[string]struct {
 		reason string
 		args   args
-		want   []map[string]bool
+		want   []map[objref.Key]bool
 	}{
 		"Single": {
 			reason: "A lone entry lists everything it composes.",
-			args:   args{entries: []entry{{Key: "a", HasHealth: true, Composes: []string{"r"}}}},
-			want:   []map[string]bool{{}},
+			args:   args{entries: []entry{{Key: id("a"), HasHealth: true, Composes: []objref.Key{id("r")}}}},
+			want:   []map[objref.Key]bool{{}},
 		},
 		"ChildWithHealth": {
 			reason: "A parent doesn't list a child with health, nor what the child composes.",
 			args: args{entries: []entry{
-				{Key: "a", HasHealth: true, Composes: []string{"b", "r1"}},
-				{Key: "b", HasHealth: true, Composes: []string{"r2"}},
+				{Key: id("a"), HasHealth: true, Composes: []objref.Key{id("b"), id("r1")}},
+				{Key: id("b"), HasHealth: true, Composes: []objref.Key{id("r2")}},
 			}},
-			want: []map[string]bool{{"b": true, "r2": true}, {}},
+			want: []map[objref.Key]bool{{id("b"): true, id("r2"): true}, {}},
 		},
 		"ChildWithoutHealth": {
 			reason: "A child without health stays listed by its parent, with what it composes.",
 			args: args{entries: []entry{
-				{Key: "a", HasHealth: true, Composes: []string{"b"}},
-				{Key: "b", Composes: []string{"r"}},
+				{Key: id("a"), HasHealth: true, Composes: []objref.Key{id("b")}},
+				{Key: id("b"), Composes: []objref.Key{id("r")}},
 			}},
-			want: []map[string]bool{{}, {}},
+			want: []map[objref.Key]bool{{}, {}},
 		},
 		"ThreeLevels": {
 			reason: "Each entry drops its child and the child's direct compositions only, not the grandchild's.",
 			args: args{entries: []entry{
-				{Key: "a", HasHealth: true, Composes: []string{"b"}},
-				{Key: "b", HasHealth: true, Composes: []string{"c"}},
-				{Key: "c", HasHealth: true, Composes: []string{"r"}},
+				{Key: id("a"), HasHealth: true, Composes: []objref.Key{id("b")}},
+				{Key: id("b"), HasHealth: true, Composes: []objref.Key{id("c")}},
+				{Key: id("c"), HasHealth: true, Composes: []objref.Key{id("r")}},
 			}},
-			want: []map[string]bool{{"b": true, "c": true}, {"c": true, "r": true}, {}},
+			want: []map[objref.Key]bool{{id("b"): true, id("c"): true}, {id("c"): true, id("r"): true}, {}},
 		},
 		"MiddleHasNoEntry": {
 			reason: "With no entry for the middle level, the top lists it and the bottom entry is owned by nobody.",
 			args: args{entries: []entry{
-				{Key: "a", HasHealth: true, Composes: []string{"b"}},
-				{Key: "c", HasHealth: true, Composes: []string{"r"}},
+				{Key: id("a"), HasHealth: true, Composes: []objref.Key{id("b")}},
+				{Key: id("c"), HasHealth: true, Composes: []objref.Key{id("r")}},
 			}},
-			want: []map[string]bool{{}, {}},
+			want: []map[objref.Key]bool{{}, {}},
 		},
 		"DuplicateKeys": {
 			reason: "Entries sharing a key with health have their compositions merged.",
 			args: args{entries: []entry{
-				{Key: "a", HasHealth: true, Composes: []string{"b"}},
-				{Key: "b", HasHealth: true, Composes: []string{"r1"}},
-				{Key: "b", HasHealth: true, Composes: []string{"r2"}},
+				{Key: id("a"), HasHealth: true, Composes: []objref.Key{id("b")}},
+				{Key: id("b"), HasHealth: true, Composes: []objref.Key{id("r1")}},
+				{Key: id("b"), HasHealth: true, Composes: []objref.Key{id("r2")}},
 			}},
-			want: []map[string]bool{{"b": true, "r1": true, "r2": true}, {}, {}},
+			want: []map[objref.Key]bool{{id("b"): true, id("r1"): true, id("r2"): true}, {}, {}},
 		},
 		"ComposesItself": {
 			reason: "An entry that composes itself drops itself and everything it composes.",
-			args:   args{entries: []entry{{Key: "a", HasHealth: true, Composes: []string{"a", "r"}}}},
-			want:   []map[string]bool{{"a": true, "r": true}},
+			args:   args{entries: []entry{{Key: id("a"), HasHealth: true, Composes: []objref.Key{id("a"), id("r")}}}},
+			want:   []map[objref.Key]bool{{id("a"): true, id("r"): true}},
 		},
 		"OrderIndependent": {
 			reason: "The child listed before its parent gives the same result, by position.",
 			args: args{entries: []entry{
-				{Key: "b", HasHealth: true, Composes: []string{"r2"}},
-				{Key: "a", HasHealth: true, Composes: []string{"b", "r1"}},
+				{Key: id("b"), HasHealth: true, Composes: []objref.Key{id("r2")}},
+				{Key: id("a"), HasHealth: true, Composes: []objref.Key{id("b"), id("r1")}},
 			}},
-			want: []map[string]bool{{}, {"b": true, "r2": true}},
+			want: []map[objref.Key]bool{{}, {id("b"): true, id("r2"): true}},
 		},
 	}
 
@@ -489,4 +450,9 @@ func TestOwnedElsewhere(t *testing.T) {
 			}
 		})
 	}
+}
+
+// id returns an ID named name, for tests that only need IDs to differ.
+func id(name string) objref.Key {
+	return objref.Key{Name: name}
 }

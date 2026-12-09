@@ -169,6 +169,18 @@ if [ -n "${DOCS_DIR:-}" ]; then
 	fi
 	docs_dir=$(cd "${DOCS_DIR}" && pwd -P)
 	DOCS_FLAGS=(-e "DOCS_DIR=${docs_dir}" -v "${docs_dir}:${docs_dir}")
+
+# Pass through a custom CA bundle (e.g. for corporate TLS-inspecting proxies)
+# when NIX_SSL_CERT_FILE or SSL_CERT_FILE points to a regular file on the host.
+SSL_CERT_FLAGS=()
+cert_file="${NIX_SSL_CERT_FILE:-${SSL_CERT_FILE:-}}"
+if [ -n "${cert_file}" ] && [ -f "${cert_file}" ]; then
+	SSL_CERT_FLAGS=(
+		-v "${cert_file}:/etc/ssl/certs/custom-ca-bundle.crt:ro"
+		-e "NIX_SSL_CERT_FILE=/etc/ssl/certs/custom-ca-bundle.crt"
+		-e "SSL_CERT_FILE=/etc/ssl/certs/custom-ca-bundle.crt"
+		-e "GIT_SSL_CAINFO=/etc/ssl/certs/custom-ca-bundle.crt"
+	)
 fi
 
 # Run with --privileged for Docker-in-Docker (required for kind clusters).
@@ -177,6 +189,7 @@ docker run --rm --privileged --cgroupns=host ${INTERACTIVE_FLAGS} \
 	-v "crossplane-cli-nix:/nix" \
 	${WORKTREE_FLAGS[@]+"${WORKTREE_FLAGS[@]}"} \
 	${DOCS_FLAGS[@]+"${DOCS_FLAGS[@]}"} \
+	${SSL_CERT_FLAGS[@]+"${SSL_CERT_FLAGS[@]}"} \
 	-w /crossplane-cli \
 	-e "NIX_SH_CONTAINER=1" \
 	-e "NIX_CONFIG=${NIX_CONFIG}" \

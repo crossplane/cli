@@ -83,7 +83,7 @@ func (c *DefaultDiffCalculator) CalculateDiff(ctx context.Context, composite *un
 
 	switch {
 	case name != "":
-		resourceID = fmt.Sprintf("%s/%s", desired.GetKind(), name)
+		resourceID = objref.FromUnstructured(desired).KindName()
 	case generateName != "":
 		resourceID = fmt.Sprintf("%s/%s(generated)", desired.GetKind(), generateName)
 	default:
@@ -375,7 +375,7 @@ func (c *DefaultDiffCalculator) CalculateNonRemovalDiffs(ctx context.Context, xr
 		generateName := un.GetGenerateName()
 
 		// For logging purposes - create a resource ID that might use generateName
-		resourceID := fmt.Sprintf("%s/%s", kind, name)
+		resourceID := objref.FromUnstructured(un).KindName()
 		if name == "" && generateName != "" {
 			resourceID = fmt.Sprintf("%s/%s*", kind, generateName)
 		}
@@ -512,7 +512,7 @@ func (c *DefaultDiffCalculator) CalculateRemovedResourceDiffs(ctx context.Contex
 	findRemovedResources = func(composite, node *resource.Resource) {
 		// Only composed resources carry the annotation; a claim's backing XR, say, does not.
 		if resName, hasAnno := node.Unstructured.GetAnnotations()["crossplane.io/composition-resource-name"]; hasAnno && garbageCollected(composite, node, resName, rendered) {
-			resourceID := fmt.Sprintf("%s/%s", node.Unstructured.GetKind(), node.Unstructured.GetName())
+			resourceID := objref.FromUnstructured(&node.Unstructured).KindName()
 
 			// Crossplane garbage collects before it applies what was rendered, so it would delete this
 			// object and then create it again: a removal and an addition that no single diff of it shows.

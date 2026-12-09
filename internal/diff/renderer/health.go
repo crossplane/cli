@@ -24,11 +24,6 @@ func diffKey(d *dt.ResourceDiff) objref.Key {
 	return objref.KeyOf(d.GroupVersionKind.GroupVersion().String(), d.Kind, d.Namespace, d.Name)
 }
 
-// refName returns how the diff list names ref, e.g. "Bucket/my-bucket".
-func refName(ref corev1.ObjectReference) string {
-	return ref.Kind + "/" + ref.Name
-}
-
 // ownedBlock returns the lines listing the resources of h.Composed at the
 // indexes in owned, the unhealthy ones its entry lists in the run's health,
 // that have no changes in diffs, or nil when there is nothing. A resource a
@@ -58,7 +53,7 @@ func listedDiffs(diffs map[objref.Ref]*dt.ResourceDiff) map[objref.Key]string {
 
 	for _, d := range diffs {
 		if d.DiffType != dt.DiffTypeEqual {
-			listed[diffKey(d)] = getKindName(d)
+			listed[diffKey(d)] = d.KindName()
 		}
 	}
 
@@ -67,9 +62,9 @@ func listedDiffs(diffs map[objref.Ref]*dt.ResourceDiff) map[objref.Key]string {
 
 // blockItem returns r as an item of an unhealthy block.
 func blockItem(r dt.ResourceHealth) health.Item {
-	it := health.Item{ID: refKey(r.ObjectReference), Name: refName(r.ObjectReference), Health: r.Health}
+	it := health.Item{ID: refKey(r.ObjectReference), Name: objref.FromObjectReference(r.ObjectReference).KindName(), Health: r.Health}
 	if r.Via != nil {
-		it.Via, it.ViaName = refKey(*r.Via), refName(*r.Via)
+		it.Via, it.ViaName = refKey(*r.Via), objref.FromObjectReference(*r.Via).KindName()
 	}
 
 	return it

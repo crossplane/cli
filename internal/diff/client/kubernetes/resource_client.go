@@ -2,7 +2,6 @@ package kubernetes
 
 import (
 	"context"
-	"fmt"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -14,6 +13,7 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 
 	"github.com/crossplane/cli/v2/internal/diff/client/core"
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 // ResourceClient handles basic CRUD operations for Kubernetes resources.
@@ -54,7 +54,7 @@ func NewResourceClient(clients *core.Clients, converter TypeConverter, logger lo
 
 // GetResource retrieves a resource from the cluster based on its GVK, namespace, and name.
 func (c *DefaultResourceClient) GetResource(ctx context.Context, gvk schema.GroupVersionKind, namespace, name string) (*un.Unstructured, error) {
-	resourceID := fmt.Sprintf("%s/%s/%s", gvk.String(), namespace, name)
+	resourceID := objref.RefOf(gvk.GroupVersion().String(), gvk.Kind, namespace, name).APIVersionKindName()
 	c.logger.Debug("Getting resource from cluster", "resource", resourceID)
 
 	// Convert GVK to GVR

@@ -65,10 +65,6 @@ func NewDiffRenderer(logger logging.Logger, diffOpts DiffOptions) DiffRenderer {
 	}
 }
 
-func getKindName(d *dt.ResourceDiff) string {
-	return fmt.Sprintf("%s/%s", d.Kind, d.Name)
-}
-
 // diffCounts holds the per-diff-type tally produced while rendering a list of
 // diffs. outputCount is the number of diffs that actually emitted content
 // (non-equal with a non-empty rendered body).
@@ -85,7 +81,7 @@ type diffCounts struct {
 // the human-readable +++/~~~/--- form and returns the per-type counts. It does
 // not print a summary; callers decide whether to emit a per-section or
 // aggregate summary from the returned counts. Equal diffs are skipped. The
-// diff whose diffKey is described, an XR whose health line was already
+// diff whose Key is described, an XR whose health line was already
 // printed, is marked with its tier alone.
 func (r *DefaultDiffRenderer) renderDiffList(diffs map[objref.Ref]*dt.ResourceDiff, described objref.Key) (diffCounts, error) {
 	stdout := r.diffOpts.Stdout
@@ -95,7 +91,7 @@ func (r *DefaultDiffRenderer) renderDiffList(diffs map[objref.Ref]*dt.ResourceDi
 	d := slices.AppendSeq(make([]*dt.ResourceDiff, 0, len(diffs)), maps.Values(diffs))
 	slices.SortFunc(d, func(a, b *dt.ResourceDiff) int {
 		return cmp.Or(
-			cmp.Compare(getKindName(a), getKindName(b)),
+			cmp.Compare(a.KindName(), b.KindName()),
 			cmp.Compare(a.DiffKey(), b.DiffKey()),
 		)
 	})
@@ -103,7 +99,7 @@ func (r *DefaultDiffRenderer) renderDiffList(diffs map[objref.Ref]*dt.ResourceDi
 	var counts diffCounts
 
 	for _, diff := range d {
-		resourceID := getKindName(diff)
+		resourceID := diff.KindName()
 
 		var header string
 
@@ -305,7 +301,7 @@ func (r *DefaultDiffRenderer) renderFlat(groups, xrGroups []dt.XRDiffGroup) erro
 		i := slices.IndexFunc(groups, hasIdentity)
 		g := groups[i]
 		if desc := healthDescription(g.Health.XR, full); len(desc) > 0 {
-			desc[0] = "XR: " + groupTitle(g) + " " + desc[0]
+			desc[0] = "XR: " + objref.FromObjectReference(g.XR).KindNamespacedName() + " " + desc[0]
 			head = joinLines(desc) + "\n"
 			described = refKey(g.XR)
 		}
@@ -359,16 +355,6 @@ func summaryText(line string) string {
 	}
 
 	return "Summary: " + line + "\n"
-}
-
-// groupTitle names a group's XR, e.g. "XNetwork/prod/net". The namespace is
-// part of the identity: same-named XRs in different namespaces are distinct.
-func groupTitle(g dt.XRDiffGroup) string {
-	if g.XR.Namespace != "" {
-		return g.XR.Kind + "/" + g.XR.Namespace + "/" + g.XR.Name
-	}
-
-	return g.XR.Kind + "/" + g.XR.Name
 }
 
 // renderGrouped renders each group as a per-input-XR section (header + diffs +
@@ -437,7 +423,7 @@ func (r *DefaultDiffRenderer) renderGrouped(groups []dt.XRDiffGroup) error {
 func (r *DefaultDiffRenderer) renderSection(g dt.XRDiffGroup, owned []int) (diffCounts, error) {
 	stdout := r.diffOpts.Stdout
 
-	if _, err := fmt.Fprintf(stdout, "=== %s ===\n\n", groupTitle(g)); err != nil {
+	if _, err := fmt.Fprintf(stdout, "=== %s ===\n\n", objref.FromObjectReference(g.XR).KindNamespacedName()); err != nil {
 		return diffCounts{}, errors.Wrap(err, "failed to write XR section header")
 	}
 

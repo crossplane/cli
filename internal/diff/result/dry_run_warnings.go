@@ -121,8 +121,8 @@ func DryRunWarnings(diffSets ...map[string]*ResourceDiff) []OutputWarning {
 			}
 
 			g := dryRunGroup{
-				gvk:            d.Gvk.String(),
-				version:        d.Gvk.Version,
+				gvk:            d.GroupVersionKind.String(),
+				version:        d.Version,
 				namespace:      d.Namespace,
 				reason:         d.DryRun.SkipReason,
 				detail:         d.DryRun.Detail,

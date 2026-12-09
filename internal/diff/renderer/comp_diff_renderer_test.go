@@ -189,7 +189,7 @@ func TestDefaultCompDiffRenderer_RenderCompDiff(t *testing.T) {
 			output: &dt.CompDiffOutput{
 				Compositions: []dt.CompositionDiff{{
 					Name:              "test-comp",
-					CompositionDiff:   &dt.ResourceDiff{DiffType: dt.DiffTypeModified, ResourceName: "test-comp", Gvk: schema.GroupVersionKind{Group: "apiextensions.crossplane.io", Version: "v1", Kind: "Composition"}},
+					CompositionDiff:   &dt.ResourceDiff{DiffType: dt.DiffTypeModified, Name: "test-comp", Group: "apiextensions.crossplane.io", Version: "v1", Kind: "Composition"},
 					AffectedResources: dt.AffectedResourcesSummary{Total: 1, Unchanged: 1},
 					ImpactAnalysis:    []dt.XRImpact{{APIVersion: "example.org/v1", Kind: "XResource", Name: "xr-1", Status: dt.XRStatusUnchanged}},
 				}},
@@ -816,10 +816,10 @@ func TestRenderCompDiff_SkippedWithSupplied(t *testing.T) {
 			{Kind: "XBucket", Name: "pinned", Status: dt.XRStatusFiltered, FilterReason: dt.FilterReasonManualPolicy},
 			{Kind: "XBucket", Name: "new-xr", Status: dt.XRStatusChanged, Supplied: true, Diffs: map[string]*dt.ResourceDiff{
 				"example.org/v1/Bucket/composed": {
-					Gvk:          schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: "Bucket"},
-					ResourceName: "composed",
-					DiffType:     dt.DiffTypeAdded,
-					LineDiffs:    []diffmatchpatch.Diff{{Type: diffmatchpatch.DiffInsert, Text: "apiVersion: example.org/v1\nkind: Bucket\nmetadata:\n  name: composed"}},
+					GroupVersionKind: schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: "Bucket"},
+					Name:             "composed",
+					DiffType:         dt.DiffTypeAdded,
+					LineDiffs:        []diffmatchpatch.Diff{{Type: diffmatchpatch.DiffInsert, Text: "apiVersion: example.org/v1\nkind: Bucket\nmetadata:\n  name: composed"}},
 				},
 			}},
 		},

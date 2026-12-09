@@ -232,13 +232,13 @@ func GenerateDiff(_ context.Context, current, desired *un.Unstructured, logger l
 	}
 
 	return &t.ResourceDiff{
-		Gvk:          gvk,
-		Namespace:    namespace,
-		ResourceName: name,
-		DiffType:     diffType,
-		LineDiffs:    lineDiffs,
-		Current:      t.ResourceViews{Raw: current, Clean: currentClean},
-		Desired:      t.ResourceViews{Raw: desired, Clean: desiredClean},
+		GroupVersionKind: gvk,
+		Namespace:        namespace,
+		Name:             name,
+		DiffType:         diffType,
+		LineDiffs:        lineDiffs,
+		Current:          t.ResourceViews{Raw: current, Clean: currentClean},
+		Desired:          t.ResourceViews{Raw: desired, Clean: desiredClean},
 	}, nil
 }
 
@@ -270,11 +270,11 @@ func stripSyntheticName(metadata map[string]any, name string, nameFound bool, ge
 
 func equalDiff(current *un.Unstructured, desired *un.Unstructured) *t.ResourceDiff {
 	return &t.ResourceDiff{
-		Gvk:          current.GroupVersionKind(),
-		Namespace:    current.GetNamespace(),
-		ResourceName: current.GetName(),
-		DiffType:     t.DiffTypeEqual,
-		LineDiffs:    []diffmatchpatch.Diff{},
+		GroupVersionKind: current.GroupVersionKind(),
+		Namespace:        current.GetNamespace(),
+		Name:             current.GetName(),
+		DiffType:         t.DiffTypeEqual,
+		LineDiffs:        []diffmatchpatch.Diff{},
 		// Equal diffs render nothing, so only the Raw views are populated
 		// (kept for identity/reference); Clean is intentionally left nil.
 		Current: t.ResourceViews{Raw: current},

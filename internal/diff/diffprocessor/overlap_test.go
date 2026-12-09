@@ -7,7 +7,6 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	corev1 "k8s.io/api/core/v1"
 	un "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 
@@ -439,11 +438,11 @@ func TestRenderOverlapErrors(t *testing.T) {
 		clean.SetOwnerReferences(nil)
 
 		return &dt.ResourceDiff{
-			Gvk:          schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: "Bucket"},
-			Namespace:    "default",
-			ResourceName: "shared",
-			DiffType:     diffType,
-			Desired:      dt.ResourceViews{Raw: raw, Clean: clean},
+			Group: "example.org", Version: "v1", Kind: "Bucket",
+			Namespace: "default",
+			Name:      "shared",
+			DiffType:  diffType,
+			Desired:   dt.ResourceViews{Raw: raw, Clean: clean},
 		}
 	}
 
@@ -451,7 +450,7 @@ func TestRenderOverlapErrors(t *testing.T) {
 	const betaKey = "example.org/v1beta1/Bucket/default/shared"
 
 	atV1beta1 := func(d *dt.ResourceDiff) *dt.ResourceDiff {
-		d.Gvk.Version = "v1beta1"
+		d.Version = "v1beta1"
 		d.Desired.Raw.SetAPIVersion("example.org/v1beta1")
 		d.Desired.Clean.SetAPIVersion("example.org/v1beta1")
 

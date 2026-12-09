@@ -156,7 +156,7 @@ func annotateDiff(d *dt.ResourceDiff, pp *plan.ResourcePlan) *dt.ResourceDiff {
 		}
 		// A Secret missing a view its diff needs can't be read for keys:
 		// a sensitive change makes objectDiff hide the body.
-		if d.Gvk.Group == "" && d.Gvk.Kind == "Secret" &&
+		if d.Group == "" && d.Kind == "Secret" &&
 			((d.DiffType != dt.DiffTypeRemoved && d.Desired.Clean == nil) ||
 				(d.DiffType != dt.DiffTypeAdded && d.Current.Clean == nil)) {
 			secret = append(secret, plan.FieldChange{Path: "data", Actual: &plan.Value{Sensitive: true}})

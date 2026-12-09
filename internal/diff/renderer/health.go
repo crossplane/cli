@@ -21,7 +21,7 @@ func refKey(ref corev1.ObjectReference) objref.Key {
 
 // diffKey identifies d's resource across API versions.
 func diffKey(d *dt.ResourceDiff) objref.Key {
-	return objref.KeyOf(d.Gvk.GroupVersion().String(), d.Gvk.Kind, d.Namespace, d.ResourceName)
+	return objref.KeyOf(d.GroupVersionKind.GroupVersion().String(), d.Kind, d.Namespace, d.Name)
 }
 
 // refName returns how the diff list names ref, e.g. "Bucket/my-bucket".

@@ -58,7 +58,7 @@ func (f *funcPlanClient) Plan(ctx context.Context, in *diffv1alpha1.PlanRequest,
 }
 
 func added(r *unstructured.Unstructured) *dt.ResourceDiff {
-	d := &dt.ResourceDiff{Gvk: vpcGVK, DiffType: dt.DiffTypeAdded}
+	d := &dt.ResourceDiff{GroupVersionKind: vpcGVK, DiffType: dt.DiffTypeAdded}
 	d.Desired.Raw = r
 	return d
 }
@@ -78,7 +78,7 @@ func TestXRPlanner(t *testing.T) {
 
 	removed := added(vpc("gone", "10.0.0.0/16"))
 	removed.DiffType = dt.DiffTypeRemoved
-	nilDesired := &dt.ResourceDiff{Gvk: vpcGVK, DiffType: dt.DiffTypeAdded}
+	nilDesired := &dt.ResourceDiff{GroupVersionKind: vpcGVK, DiffType: dt.DiffTypeAdded}
 
 	cases := map[string]struct {
 		diffs       map[string]*dt.ResourceDiff

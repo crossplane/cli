@@ -55,7 +55,7 @@ func obj(gvk schema.GroupVersionKind, name string, fields map[string]any) *unstr
 }
 
 func rdiff(gvk schema.GroupVersionKind, name string, t dt.DiffType, current, desired map[string]any) *dt.ResourceDiff {
-	d := &dt.ResourceDiff{Gvk: gvk, ResourceName: name, DiffType: t}
+	d := &dt.ResourceDiff{GroupVersionKind: gvk, Name: name, DiffType: t}
 	if current != nil {
 		d.Current.Clean = obj(gvk, name, current)
 	}
@@ -625,7 +625,7 @@ func TestHealth(t *testing.T) {
 		return map[string]any{"status": map[string]any{"conditions": []any{map[string]any{"type": typ, "status": status, "reason": "R"}}}}
 	}
 	live := func(d *dt.ResourceDiff, fields map[string]any) *dt.ResourceDiff {
-		d.Current.Raw = obj(d.Gvk, d.ResourceName, fields)
+		d.Current.Raw = obj(d.GroupVersionKind, d.Name, fields)
 		return d
 	}
 	desired := func(d *dt.ResourceDiff) *dt.ResourceDiff {

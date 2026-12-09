@@ -46,7 +46,7 @@ func PlanDiffs(ctx context.Context, p *Planner, keep func(*unstructured.Unstruct
 		if d.DiffType == dt.DiffTypeEqual && (keep == nil || !keep(d.Desired.Raw)) {
 			continue
 		}
-		if !p.CanPlan(ctx, d.Gvk) {
+		if !p.CanPlan(ctx, d.GroupVersionKind) {
 			continue
 		}
 

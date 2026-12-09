@@ -1420,7 +1420,7 @@ resource under two identities, because its two consumers mean different things b
   resource name is unique only within its composite, so a root XR and a nested XR may both use `bucket`. The composite
   recorded is the one render consumed (`desired.CompositeResource`): for a claim, its backing XR.
 
-**Removal detection matches Crossplane's garbage collector.** In crossplane v2.4.2
+**Removal detection matches Crossplane's garbage collector.** In crossplane v2.5.0
 (`internal/controller/apiextensions/composite/composition_functions.go`), `ExistingComposedResourceObserver.
 ObserveComposedResources` observes each resource in a composite's `resourceRefs`, keyed by its composition resource
 name, skipping any another controller owns. `DeletingComposedResourceGarbageCollector.GarbageCollectComposedResources`
@@ -1428,7 +1428,9 @@ then deletes each observed resource whose name is not a key of the desired resou
 reference. `CalculateRemovedResourceDiffs` applies the same rule. It walks the XR's resource tree, and treats a composed
 resource as removed only when its controller reference names the composite it hangs from in the tree (by UID) and that
 composite's render no longer desires its composition resource name. A composite that was not rendered, such as a nested
-XR being removed, desires nothing, so what it composed is removed with it.
+XR being removed, desires nothing, so what it composed is removed with it. With Composition deletion policies enabled
+(`WithFunctionControlledDeletion`), Crossplane also skips resources already being deleted and keeps referencing them
+until they are gone; the diff does not model this.
 
 Matching is deliberately not by diff key. A resource Crossplane composed at `v1beta1`, which a new revision renders at
 `v1beta2`, is still named at `v1beta1` in the XR's `resourceRefs`, so a key match would report it removed. Crossplane
@@ -1792,7 +1794,7 @@ func (r *CompositeResolver) Resolve(ctx context.Context, authored *cmp.Unstructu
   `resourceRef` naming an XR that does not exist gets one under the ref's name, with a warning, because that is the XR
   the claim syncer would create. Any other fetch error is fatal (#533). Effective is the backing XR with the claim's spec
   synced in by `syncClaimSpec`, which mirrors upstream's claim syncers (`internal/controller/apiextensions/claim/
-  syncer_ssa.go` and `syncer_csa.go`, crossplane v2.4.2) using the same `xcrd` field sets they do: the claim's spec is
+  syncer_ssa.go` and `syncer_csa.go`, crossplane v2.5.0) using the same `xcrd` field sets they do: the claim's spec is
   propagated minus the claim's own fields and the XR machinery a claim must not set; `compositionRevisionRef` is
   propagated only when the backing XR's policy is `Manual`, since under `Automatic` the XR controller owns it; and
   `spec.claimRef` is set to the claim. The SSA syncer applies that with its own field manager, so a field the claim no

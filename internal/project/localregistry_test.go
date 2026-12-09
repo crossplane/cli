@@ -17,30 +17,41 @@ limitations under the License.
 package project
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
+	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
-	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/random"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
-	"github.com/spf13/afero"
+	"github.com/moby/moby/client"
 
+	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 
 	pkgv1beta1 "github.com/crossplane/crossplane/apis/v2/pkg/v1beta1"
+
+	"github.com/crossplane/cli/v2/internal/containerruntime/fake"
 )
+
+var _ DockerClient = &fake.Client{}
 
 // sideloadLayout writes a multi-arch function image into dir the way the dev
 // control plane's Sideload does, and returns the index digest a Function
-// package would pin and the amd64 image's digest.
+// package would pin and the amd64 image's ID. The ID, the config digest, is
+// what `docker load` preserves, so it identifies the image written to the
+// daemon.
 func sideloadLayout(t *testing.T, dir, tag string) (v1.Hash, v1.Hash) {
 	t.Helper()
 
@@ -67,20 +78,12 @@ func sideloadLayout(t *testing.T, dir, tag string) (v1.Hash, v1.Hash) {
 		t.Fatalf("idx.Digest(): %v", err)
 	}
 
-	// BuildIndex annotates the images, so get the appended one's digest back
-	// from the index rather than from the input image.
-	mf, err := idx.IndexManifest()
+	amdID, err := amd.ConfigName()
 	if err != nil {
-		t.Fatalf("idx.IndexManifest(): %v", err)
-	}
-	var amdDigest v1.Hash
-	for _, d := range mf.Manifests {
-		if d.Platform != nil && d.Platform.Architecture == "amd64" {
-			amdDigest = d.Digest
-		}
+		t.Fatalf("amd.ConfigName(): %v", err)
 	}
 
-	return idxDigest, amdDigest
+	return idxDigest, amdID
 }
 
 func archImage(t *testing.T, arch string) v1.Image {
@@ -107,6 +110,31 @@ func localRegistryIC(prefix, rewrite string) pkgv1beta1.ImageConfig {
 	}
 }
 
+// loadedImageID returns a MockImageLoad recording the ID of the image loaded
+// into the daemon, by reading the `docker save` stream back as an image.
+func loadedImageID(t *testing.T, id *string) func(ctx context.Context, input io.Reader, options ...client.ImageLoadOption) (client.ImageLoadResult, error) {
+	t.Helper()
+
+	return func(_ context.Context, input io.Reader, _ ...client.ImageLoadOption) (client.ImageLoadResult, error) {
+		b, err := io.ReadAll(input)
+		if err != nil {
+			return nil, err
+		}
+		img, err := tarball.Image(func() (io.ReadCloser, error) {
+			return io.NopCloser(bytes.NewReader(b)), nil
+		}, nil)
+		if err != nil {
+			return nil, err
+		}
+		cn, err := img.ConfigName()
+		if err != nil {
+			return nil, err
+		}
+		*id = cn.String()
+		return io.NopCloser(bytes.NewReader(nil)), nil
+	}
+}
+
 func TestLocalRegistryMaterializerMaterialize(t *testing.T) {
 	const (
 		prefix  = "xpkg.example.org/acme/net"
@@ -116,7 +144,7 @@ func TestLocalRegistryMaterializerMaterialize(t *testing.T) {
 
 	// The layout a `project run` sideloaded for the embedded function.
 	root := t.TempDir()
-	idxDigest, amdDigest := sideloadLayout(t, filepath.Join(root, "acme", "net_compose"), tagStr)
+	idxDigest, amdID := sideloadLayout(t, filepath.Join(root, "acme", "net_compose"), tagStr)
 	pkg := "xpkg.example.org/acme/net_compose@" + idxDigest.String()
 
 	bindMounts := []container.MountPoint{{Type: mount.TypeBind, Source: root, Destination: LocalRegistryDataDir}}
@@ -128,9 +156,9 @@ func TestLocalRegistryMaterializerMaterialize(t *testing.T) {
 	}
 
 	type want struct {
-		ref     string
-		written string // digest of the image written to the daemon, "" for none
-		err     bool
+		ref    string
+		loaded string // ID of the image loaded into the daemon, "" for none
+		err    bool
 	}
 
 	cases := map[string]struct {
@@ -145,7 +173,7 @@ func TestLocalRegistryMaterializerMaterialize(t *testing.T) {
 			ics:    []pkgv1beta1.ImageConfig{localRegistryIC(prefix, rewrite)},
 			pkg:    pkg,
 			hooks:  testHooks{containerFound: true, mounts: bindMounts},
-			want:   want{ref: "xpkg.example.org/acme/net_compose:" + tagStr, written: amdDigest.String()},
+			want:   want{ref: "xpkg.example.org/acme/net_compose:" + tagStr, loaded: amdID.String()},
 		},
 		"NoMatchingImageConfig": {
 			reason: "A package no ImageConfig rewrites keeps its normal pull path.",
@@ -159,6 +187,13 @@ func TestLocalRegistryMaterializerMaterialize(t *testing.T) {
 			ics:    []pkgv1beta1.ImageConfig{localRegistryIC(prefix, rewrite)},
 			pkg:    pkg,
 			hooks:  testHooks{containerFound: false},
+			want:   want{ref: ""},
+		},
+		"RegistryNameIsOnlyASubstring": {
+			reason: "A container whose name merely contains the registry hostname is not the local registry; the daemon's name filter matches substrings, but the rewrite keeps its normal pull path.",
+			ics:    []pkgv1beta1.ImageConfig{localRegistryIC(prefix, "registry:5000/acme/net")},
+			pkg:    pkg,
+			hooks:  testHooks{containerFound: true, mounts: bindMounts},
 			want:   want{ref: ""},
 		},
 		"AlreadyInDaemon": {
@@ -186,24 +221,36 @@ func TestLocalRegistryMaterializerMaterialize(t *testing.T) {
 
 	for tname, tc := range cases {
 		t.Run(tname, func(t *testing.T) {
-			var written string
+			var loaded string
 
-			m := NewLocalRegistryMaterializer(tc.ics, logging.NewNopLogger())
-			m.findContainer = func(_ context.Context, _ string) (*container.Summary, bool, error) {
-				return &container.Summary{ID: "cid", Mounts: tc.hooks.mounts}, tc.hooks.containerFound, nil
+			cli := &fake.Client{
+				MockContainerList: func(_ context.Context, _ client.ContainerListOptions) (client.ContainerListResult, error) {
+					if !tc.hooks.containerFound {
+						return client.ContainerListResult{}, nil
+					}
+					// The name filter the daemon runs matches substrings, so
+					// the local registry is listed with the other containers
+					// its name is a substring of.
+					return client.ContainerListResult{Items: []container.Summary{
+						{ID: "other", Names: []string{"/test-registry-2"}},
+						{ID: "cid", Names: []string{"/test-registry"}, Mounts: tc.hooks.mounts},
+					}}, nil
+				},
+				MockImageInspect: func(_ context.Context, _ string, _ ...client.ImageInspectOption) (client.ImageInspectResult, error) {
+					if tc.hooks.hasImage {
+						return client.ImageInspectResult{}, nil
+					}
+					return client.ImageInspectResult{}, errors.New("no such image")
+				},
+				MockImageLoad: loadedImageID(t, &loaded),
+				MockServerVersion: func(_ context.Context, _ client.ServerVersionOptions) (client.ServerVersionResult, error) {
+					// Docker reports x86_64; the materializer must match it
+					// to the layout's amd64 image.
+					return client.ServerVersionResult{Arch: "x86_64"}, nil
+				},
 			}
-			m.hasImage = func(_ context.Context, _ string) (bool, error) {
-				return tc.hooks.hasImage, nil
-			}
-			m.writeDaemon = func(_ context.Context, _ name.Tag, img v1.Image) error {
-				d, err := img.Digest()
-				if err != nil {
-					return err
-				}
-				written = d.String()
-				return nil
-			}
-			m.daemonArch = func(_ context.Context) string { return "amd64" }
+
+			m := NewLocalRegistryMaterializer(tc.ics, logging.NewNopLogger(), WithDockerClient(cli))
 
 			got, err := m.Materialize(t.Context(), tc.pkg)
 			if tc.want.err != (err != nil) {
@@ -213,11 +260,52 @@ func TestLocalRegistryMaterializerMaterialize(t *testing.T) {
 			if diff := cmp.Diff(tc.want.ref, got); diff != "" {
 				t.Errorf("\n%s\nMaterialize(%q): -want, +got:\n%s", tc.reason, tc.pkg, diff)
 			}
-			if diff := cmp.Diff(tc.want.written, written); diff != "" {
-				t.Errorf("\n%s\nMaterialize(%q) daemon write: -want, +got:\n%s", tc.reason, tc.pkg, diff)
+			if diff := cmp.Diff(tc.want.loaded, loaded); diff != "" {
+				t.Errorf("\n%s\nMaterialize(%q) daemon load: -want, +got:\n%s", tc.reason, tc.pkg, diff)
 			}
 		})
 	}
+}
+
+// layoutTar tars dir the way `docker cp` would, with each entry under the
+// directory's base name.
+func layoutTar(t *testing.T, dir string) io.ReadCloser {
+	t.Helper()
+
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	base := filepath.Base(dir)
+
+	err := filepath.Walk(dir, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		name := path.Join(base, filepath.ToSlash(rel))
+		if info.IsDir() {
+			return tw.WriteHeader(&tar.Header{Name: name + "/", Typeflag: tar.TypeDir, Mode: 0o755})
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(b))}); err != nil {
+			return err
+		}
+		_, err = tw.Write(b)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("layoutTar(%q): %v", dir, err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatalf("layoutTar(%q): close: %v", dir, err)
+	}
+
+	return io.NopCloser(&buf)
 }
 
 // TestLocalRegistryMaterializerVolumeStorage ensures a registry whose storage
@@ -225,55 +313,44 @@ func TestLocalRegistryMaterializerMaterialize(t *testing.T) {
 func TestLocalRegistryMaterializerVolumeStorage(t *testing.T) {
 	const tagStr = "v0.0.0-1700000000"
 
-	// The layout lives in the container; the test's copyFrom hook copies it
-	// out, as docker.CopyFromContainer would.
+	// The layout lives in the container; CopyFromContainer streams it out as
+	// a tarball, the way the real daemon would.
 	inContainer := t.TempDir()
 	idxDigest, _ := sideloadLayout(t, filepath.Join(inContainer, "acme", "net_compose"), tagStr)
 	pkg := "xpkg.example.org/acme/net_compose@" + idxDigest.String()
 
+	var loaded string
+	cli := &fake.Client{
+		MockContainerList: func(_ context.Context, _ client.ContainerListOptions) (client.ContainerListResult, error) {
+			return client.ContainerListResult{Items: []container.Summary{
+				{ID: "cid", Names: []string{"/test-registry"}, Mounts: []container.MountPoint{
+					{Type: mount.TypeVolume, Name: "reg-data", Destination: LocalRegistryDataDir},
+				}},
+			}}, nil
+		},
+		MockCopyFromContainer: func(_ context.Context, cid string, options client.CopyFromContainerOptions) (client.CopyFromContainerResult, error) {
+			if cid != "cid" {
+				t.Errorf("CopyFromContainer container: want cid, got %s", cid)
+			}
+			if want := LocalRegistryDataDir + "/acme/net_compose"; options.SourcePath != want {
+				t.Errorf("CopyFromContainer path: want %s, got %s", want, options.SourcePath)
+			}
+			return client.CopyFromContainerResult{
+				Content: layoutTar(t, filepath.Join(inContainer, "acme", "net_compose")),
+			}, nil
+		},
+		MockImageInspect: func(_ context.Context, _ string, _ ...client.ImageInspectOption) (client.ImageInspectResult, error) {
+			return client.ImageInspectResult{}, errors.New("no such image")
+		},
+		MockImageLoad: loadedImageID(t, &loaded),
+		MockServerVersion: func(_ context.Context, _ client.ServerVersionOptions) (client.ServerVersionResult, error) {
+			return client.ServerVersionResult{Arch: "aarch64"}, nil
+		},
+	}
+
 	m := NewLocalRegistryMaterializer([]pkgv1beta1.ImageConfig{
 		localRegistryIC("xpkg.example.org/acme/net", "test-registry:5000/acme/net"),
-	}, logging.NewNopLogger())
-	m.findContainer = func(_ context.Context, _ string) (*container.Summary, bool, error) {
-		return &container.Summary{ID: "cid", Mounts: []container.MountPoint{
-			{Type: mount.TypeVolume, Name: "reg-data", Destination: LocalRegistryDataDir},
-		}}, true, nil
-	}
-	m.copyFrom = func(_ context.Context, cid, basePath string, fs afero.Fs) error {
-		if cid != "cid" {
-			t.Errorf("copyFrom container: want cid, got %s", cid)
-		}
-		if want := LocalRegistryDataDir + "/acme/net_compose"; basePath != want {
-			t.Errorf("copyFrom path: want %s, got %s", want, basePath)
-		}
-		// Replay the layout into the target fs, as the tar copy would.
-		src := filepath.Join(inContainer, "acme", "net_compose")
-		return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
-			if err != nil {
-				return err
-			}
-			rel, err := filepath.Rel(src, path)
-			if err != nil {
-				return err
-			}
-			if info.IsDir() {
-				return fs.MkdirAll(rel, 0o750)
-			}
-			b, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			return afero.WriteFile(fs, rel, b, 0o600)
-		})
-	}
-	m.hasImage = func(_ context.Context, _ string) (bool, error) { return false, nil }
-
-	var wrote bool
-	m.writeDaemon = func(_ context.Context, _ name.Tag, _ v1.Image) error {
-		wrote = true
-		return nil
-	}
-	m.daemonArch = func(_ context.Context) string { return "arm64" }
+	}, logging.NewNopLogger(), WithDockerClient(cli))
 
 	got, err := m.Materialize(t.Context(), pkg)
 	if err != nil {
@@ -282,7 +359,7 @@ func TestLocalRegistryMaterializerVolumeStorage(t *testing.T) {
 	if want := "xpkg.example.org/acme/net_compose:" + tagStr; got != want {
 		t.Errorf("Materialize(%q): want %q, got %q", pkg, want, got)
 	}
-	if !wrote {
-		t.Error("Materialize(...): the image was not written to the daemon")
+	if loaded == "" {
+		t.Error("Materialize(...): no image was loaded into the daemon")
 	}
 }

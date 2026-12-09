@@ -34,6 +34,8 @@ import (
 
 	"github.com/docker/cli/cli/config"
 	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	archive "github.com/moby/go-archive"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
@@ -60,7 +62,11 @@ func Check(ctx context.Context) error {
 
 // GetContainerIDByName returns the ID of the container with the given name.
 func GetContainerIDByName(ctx context.Context, name string, includeStopped bool) (string, bool, error) {
-	c, found, err := GetContainerByName(ctx, name, includeStopped)
+	cli, err := NewClient()
+	if err != nil {
+		return "", false, err
+	}
+	c, found, err := GetContainerByName(ctx, cli, name, includeStopped)
 	if err != nil {
 		return "", false, err
 	}
@@ -70,13 +76,14 @@ func GetContainerIDByName(ctx context.Context, name string, includeStopped bool)
 	return c.ID, true, nil
 }
 
-// GetContainerByName returns the container with the given name.
-func GetContainerByName(ctx context.Context, name string, includeStopped bool) (*container.Summary, bool, error) {
-	cli, err := NewClient()
-	if err != nil {
-		return nil, false, err
-	}
+// A ContainerLister is the subset of the Docker client GetContainerByName
+// uses.
+type ContainerLister interface {
+	ContainerList(ctx context.Context, options client.ContainerListOptions) (client.ContainerListResult, error)
+}
 
+// GetContainerByName returns the container with the given name.
+func GetContainerByName(ctx context.Context, cli ContainerLister, name string, includeStopped bool) (*container.Summary, bool, error) {
 	cs, err := cli.ContainerList(ctx, client.ContainerListOptions{
 		Filters: make(client.Filters).Add("name", name),
 		All:     includeStopped,
@@ -85,20 +92,15 @@ func GetContainerByName(ctx context.Context, name string, includeStopped bool) (
 		return nil, false, errors.Wrap(err, "failed to list containers")
 	}
 
-	c, found := containerNamed(cs.Items, name)
-	return c, found, nil
-}
-
-// containerNamed returns the container whose name matches name exactly. The
-// daemon's name filter matches substrings, so e.g. "registry" also matches a
-// container named "dev-registry"; the API reports names with a leading slash.
-func containerNamed(cs []container.Summary, name string) (*container.Summary, bool) {
-	for i := range cs {
-		if slices.Contains(cs[i].Names, "/"+name) {
-			return &cs[i], true
+	// The daemon's name filter matches substrings, so e.g. "registry" also
+	// matches a container named "dev-registry". Compare the returned names
+	// exactly; the API reports them with a leading slash.
+	for i := range cs.Items {
+		if slices.Contains(cs.Items[i].Names, "/"+name) {
+			return &cs.Items[i], true, nil
 		}
 	}
-	return nil, false
+	return nil, false, nil
 }
 
 // GetNetworkIDByName returns the ID of the network with the given name.
@@ -624,13 +626,14 @@ func startAndAttach(ctx context.Context, id string, stdin bool, cli containerSta
 	return rsp, errors.Wrap(err, "failed to attach to container")
 }
 
-// CopyFromContainer copies files from a container to an afero filesystem.
-func CopyFromContainer(ctx context.Context, cid, basePath string, fs afero.Fs) error {
-	cli, err := NewClient()
-	if err != nil {
-		return err
-	}
+// A ContainerCopier is the subset of the Docker client CopyFromContainer
+// uses.
+type ContainerCopier interface {
+	CopyFromContainer(ctx context.Context, containerID string, options client.CopyFromContainerOptions) (client.CopyFromContainerResult, error)
+}
 
+// CopyFromContainer copies files from a container to an afero filesystem.
+func CopyFromContainer(ctx context.Context, cli ContainerCopier, cid, basePath string, fs afero.Fs) error {
 	resp, err := cli.CopyFromContainer(ctx, cid, client.CopyFromContainerOptions{SourcePath: basePath})
 	if err != nil {
 		return errors.Wrap(err, "failed to copy files from container")
@@ -763,13 +766,13 @@ func ConnectContainerToNetwork(ctx context.Context, containerRef, networkName st
 	return nil
 }
 
-// HasImage returns whether the Docker daemon has an image for the reference.
-func HasImage(ctx context.Context, ref string) (bool, error) {
-	cli, err := NewClient()
-	if err != nil {
-		return false, err
-	}
+// An ImageInspector is the subset of the Docker client HasImage uses.
+type ImageInspector interface {
+	ImageInspect(ctx context.Context, imageID string, options ...client.ImageInspectOption) (client.ImageInspectResult, error)
+}
 
+// HasImage returns whether the Docker daemon has an image for the reference.
+func HasImage(ctx context.Context, cli ImageInspector, ref string) (bool, error) {
 	if _, err := cli.ImageInspect(ctx, ref); err != nil {
 		// The moby client returns a typed not-found, but any error means the
 		// daemon can't vouch for the image, so the caller should (re)load it.
@@ -777,6 +780,31 @@ func HasImage(ctx context.Context, ref string) (bool, error) {
 	}
 
 	return true, nil
+}
+
+// An ImageLoader is the subset of the Docker client LoadImage uses.
+type ImageLoader interface {
+	ImageLoad(ctx context.Context, input io.Reader, options ...client.ImageLoadOption) (client.ImageLoadResult, error)
+}
+
+// LoadImage loads an image into the Docker daemon under the given tag, by
+// streaming it in `docker save` format as `docker load` would.
+func LoadImage(ctx context.Context, cli ImageLoader, tag name.Tag, img v1.Image) error {
+	pr, pw := io.Pipe()
+	go func() {
+		_ = pw.CloseWithError(tarball.Write(tag, img, pw))
+	}()
+
+	out, err := cli.ImageLoad(ctx, pr)
+	if err != nil {
+		return errors.Wrap(err, "failed to load image")
+	}
+	defer out.Close() //nolint:errcheck // Draining the response is what matters.
+
+	// Each line read from out is a JSON object reporting the load's progress;
+	// consuming the stream is what blocks until the daemon loaded the image.
+	_, err = io.Copy(io.Discard, out)
+	return errors.Wrap(err, "failed reading the image load response")
 }
 
 // NewClient creates a new Docker client configured from environment variables.

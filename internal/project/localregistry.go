@@ -21,15 +21,16 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
-	"github.com/google/go-containerregistry/pkg/v1/daemon"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/client"
 	"github.com/spf13/afero"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
@@ -70,16 +71,34 @@ type LocalRegistryMaterializer struct {
 	mu    sync.Mutex
 	cache map[string]string
 
-	// Test seams; the defaults talk to Docker.
-	findContainer func(ctx context.Context, name string) (*container.Summary, bool, error)
-	copyFrom      func(ctx context.Context, cid, basePath string, fs afero.Fs) error
-	hasImage      func(ctx context.Context, ref string) (bool, error)
-	writeDaemon   func(ctx context.Context, tag name.Tag, img v1.Image) error
-	daemonArch    func(ctx context.Context) string
+	// cli talks to the local Docker daemon; nil until the first Materialize
+	// creates one, or a WithDockerClient option injected one.
+	cli DockerClient
 }
+
+// A DockerClient is the subset of the Docker client a
+// LocalRegistryMaterializer uses: find the registry container, read its
+// storage, and load its images into the daemon.
+type DockerClient interface {
+	docker.ContainerLister
+	docker.ContainerCopier
+	docker.ImageInspector
+	docker.ImageLoader
+	ServerVersion(ctx context.Context, options client.ServerVersionOptions) (client.ServerVersionResult, error)
+}
+
+var _ DockerClient = (*client.Client)(nil)
 
 // A LocalRegistryOption configures a LocalRegistryMaterializer.
 type LocalRegistryOption func(*LocalRegistryMaterializer)
+
+// WithDockerClient configures the Docker client a LocalRegistryMaterializer
+// uses, instead of one built from the environment.
+func WithDockerClient(cli DockerClient) LocalRegistryOption {
+	return func(m *LocalRegistryMaterializer) {
+		m.cli = cli
+	}
+}
 
 // NewLocalRegistryMaterializer returns a materializer resolving packages
 // through ics, the cluster's ImageConfigs.
@@ -88,16 +107,6 @@ func NewLocalRegistryMaterializer(ics []pkgv1beta1.ImageConfig, log logging.Logg
 		store: clixpkg.NewStaticImageConfigStore(ics),
 		log:   log,
 		cache: map[string]string{},
-		findContainer: func(ctx context.Context, name string) (*container.Summary, bool, error) {
-			return docker.GetContainerByName(ctx, name, true)
-		},
-		copyFrom: docker.CopyFromContainer,
-		hasImage: docker.HasImage,
-		writeDaemon: func(ctx context.Context, tag name.Tag, img v1.Image) error {
-			_, err := daemon.Write(tag, img, daemon.WithContext(ctx))
-			return err
-		},
-		daemonArch: getDockerDaemonArchitecture,
 	}
 	for _, o := range opts {
 		o(m)
@@ -116,6 +125,14 @@ func (m *LocalRegistryMaterializer) Materialize(ctx context.Context, pkg string)
 
 	if ref, ok := m.cache[pkg]; ok {
 		return ref, nil
+	}
+
+	if m.cli == nil {
+		cli, err := docker.NewClient()
+		if err != nil {
+			return "", errors.Wrap(err, "cannot create a Docker client")
+		}
+		m.cli = cli
 	}
 
 	ref, err := m.materialize(ctx, pkg)
@@ -147,7 +164,7 @@ func (m *LocalRegistryMaterializer) materialize(ctx context.Context, pkg string)
 	// mirror the normal pull path handles.
 	host, _, _ := strings.Cut(target.Context().RegistryStr(), ":")
 
-	reg, found, err := m.findContainer(ctx, host)
+	reg, found, err := docker.GetContainerByName(ctx, m.cli, host, true)
 	if err != nil {
 		return "", errors.Wrapf(err, "cannot look up Docker container %q for the registry ImageConfig %q rewrites to", host, ic)
 	}
@@ -186,7 +203,7 @@ func (m *LocalRegistryMaterializer) materialize(ctx context.Context, pkg string)
 
 	tag := orig.Context().Tag(tagStr)
 
-	if ok, err := m.hasImage(ctx, tag.Name()); err == nil && ok {
+	if ok, err := docker.HasImage(ctx, m.cli, tag.Name()); err == nil && ok {
 		// Already loaded, e.g. by a previous run: the tag embeds the build
 		// timestamp or the image digest, so same tag means same image.
 		m.log.Debug("Local registry image already in the Docker daemon", "package", pkg, "image", tag.Name())
@@ -195,7 +212,7 @@ func (m *LocalRegistryMaterializer) materialize(ctx context.Context, pkg string)
 
 	m.log.Debug("Loading local registry image into the Docker daemon", "package", pkg, "image", tag.Name())
 
-	if err := m.writeDaemon(ctx, tag, img); err != nil {
+	if err := docker.LoadImage(ctx, m.cli, tag, img); err != nil {
 		return "", errors.Wrapf(err, "cannot load the local registry image for package %q into the Docker daemon", pkg)
 	}
 
@@ -238,7 +255,7 @@ func (m *LocalRegistryMaterializer) layoutDir(ctx context.Context, reg *containe
 	}
 	cleanup := func() { _ = os.RemoveAll(tmp) }
 
-	if err := m.copyFrom(ctx, reg.ID, path.Join(LocalRegistryDataDir, repo), afero.NewBasePathFs(afero.NewOsFs(), tmp)); err != nil {
+	if err := docker.CopyFromContainer(ctx, m.cli, reg.ID, path.Join(LocalRegistryDataDir, repo), afero.NewBasePathFs(afero.NewOsFs(), tmp)); err != nil {
 		cleanup()
 		return "", nop, errors.Wrapf(err, "cannot copy %s out of the container", path.Join(LocalRegistryDataDir, repo))
 	}
@@ -319,4 +336,16 @@ func (m *LocalRegistryMaterializer) resolve(ctx context.Context, dir string, tar
 	}
 
 	return nil, "", errors.Errorf("no image for the Docker daemon's architecture %q; the layout has %v", arch, archs)
+}
+
+// daemonArch returns the Docker daemon's architecture. By the time resolve
+// needs it the daemon has already answered a container lookup, so ask it
+// rather than guessing from DOCKER_HOST; the local GOARCH is only the
+// fallback when it does not say.
+func (m *LocalRegistryMaterializer) daemonArch(ctx context.Context) string {
+	v, err := m.cli.ServerVersion(ctx, client.ServerVersionOptions{})
+	if err != nil || v.Arch == "" {
+		return runtime.GOARCH
+	}
+	return normalizeArchitecture(v.Arch)
 }

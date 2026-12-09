@@ -197,8 +197,13 @@ func (r RealSchemaRunner) Generate(ctx context.Context, fromFS afero.Fs, baseFol
 		return err
 	}
 
+	cli, err := docker.NewClient()
+	if err != nil {
+		return err
+	}
+
 	return errors.Wrapf(
-		docker.CopyFromContainer(ctx, cid, o.CopyFromPath, fromFS),
+		docker.CopyFromContainer(ctx, cli, cid, o.CopyFromPath, fromFS),
 		"failed to copy tar from container",
 	)
 }

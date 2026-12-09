@@ -3547,25 +3547,35 @@ name filtering, have been removed. So has diffing provider changes, which simula
 
 1. **File Output**: Add a flag to write diffs to a named file rather than stdout. (The structured output formats already
    make this straightforward via shell redirection.)
-2. **Diff Against Composition Revisions**: Surface the existing `CompositionRevisionClient` through user-facing flags
-   so Composition Developers can visualise the impact of moving from one Composition Revision to another, without
-   first updating the Composition in the cluster.
-3. **Diff Against Unreleased Components**: Support diffing against upgraded schemas or compositions that aren't yet
-   applied to the cluster.
+2. **Diff Against Composition Revisions**: Part of this exists. A `Manual` `xr simulate` input whose
+   `compositionRevisionRef` names another existing revision renders against that revision, which previews moving the
+   composite from one revision to another (§6.4a; `V2ManualRevisionUpgradeDiff` in `cmd/crossplane/xr`). A composition
+   run reports what applying the Composition does to its revisions as `RevisionImpact` (§6.8.3), and honours each
+   composite's `compositionRevisionSelector` (§6.9.2). What is left is a way to diff against a named
+   CompositionRevision rather than a Composition file: `composition simulate` takes only Compositions, so previewing
+   every composite of a Composition moving to a given revision still means writing each composite's input.
+3. **Diff Against Unreleased Schemas**: Diffing against Compositions not yet applied to the cluster has shipped.
+   `composition simulate` diffs Composition files against the composites that use them, and `project simulate` does the
+   same with a project's built Compositions and embedded functions (§5.1). Rendering composite files against a
+   Composition the cluster does not have yet is open in crossplane/cli#601 (`--resource-file`). XRDs still come from
+   the cluster, so diffing against a changed or new XRD, such as one a project defines, is left.
 4. **Selective Diff**: Allow diffing only specific resources or resource types within an XR's composed tree.
 5. **Integration with Policy Tools**: Evaluate the produced diffs against compliance rules (OPA, Kyverno, etc.).
 6. **Web UI Visualization**: For complex differences.
 7. **Save/Export Diffs**: For review or documentation purposes (could compose with item 1).
 8. **Shared Client Layer**: The engine's client abstractions (`internal/diff/client`, §6.9) duplicate some of what
-   other CLI commands do to load resources and build Kubernetes clients. Moving them where other commands can use them
-   would reduce that duplication.
+   other CLI commands do to load resources and build Kubernetes clients. `resource simulate` already builds its
+   clients from them; commands outside simulate, such as `xpkg install` and `cluster top`, still build their own.
+   Moving them where those commands can use them would reduce that duplication.
 9. **Command-line Requirements**: Support providing requirements directly on the command line instead of querying the
    cluster, reducing permission requirements for the End-User Developer persona.
 10. **Local Rendering Mode**: Support a mode where rendering is performed without accessing the cluster for all
     dependency resolution, using only locally available information and command-line inputs. This has considerable
     overlap with the existing functionality of `crossplane composition render`.
-11. **Targeted Permission Sets**: Define more granular permission sets for specific diff operations, allowing for
-    least-privilege implementations in restricted environments.
+11. **Targeted Permission Sets**: The engine already reads only what its input needs, so a run works with `get`
+    rather than `list` on most of Crossplane's types (§4.14). What is left is publishing the permission set each
+    command needs, for example as a ClusterRole, so restricted environments can grant least privilege without reading
+    the tests.
 12. **Function Container Reuse Across Invocations**: The render engine reuses each function's container across XRs
     in a single run, and the run removes it on exit (§6.7.2). A daemon-mode could reuse them across runs.
 13. **Higher-Fidelity Local Defaulting**: Where an addition gets no apiserver result, the lenient `Defaulter` (§6.5a)

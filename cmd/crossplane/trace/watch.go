@@ -24,7 +24,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/alecthomas/kong"
-	v1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/fields"
@@ -35,6 +34,7 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 
 	"github.com/crossplane/cli/v2/cmd/crossplane/trace/internal/printer"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/pkg/resource"
 	"github.com/crossplane/cli/v2/pkg/resource/xpkg"
 	"github.com/crossplane/cli/v2/pkg/resource/xrm"
@@ -214,12 +214,8 @@ func (c *Cmd) watchProducer(ctx context.Context, logger logging.Logger, kClient 
 // renderCurrentTree re-fetches the resource tree and renders it, returning an
 // empty string once the resource is deleted.
 func (c *Cmd) renderCurrentTree(ctx context.Context, logger logging.Logger, kClient client.Client, root *resource.Resource, mapping *meta.RESTMapping, rmapper meta.RESTMapper, p printer.Printer) (string, error) {
-	current := resource.GetResource(ctx, kClient, &v1.ObjectReference{
-		Kind:       root.Unstructured.GetKind(),
-		APIVersion: root.Unstructured.GetAPIVersion(),
-		Name:       root.Unstructured.GetName(),
-		Namespace:  root.Unstructured.GetNamespace(),
-	})
+	ref := objref.FromUnstructured(&root.Unstructured).ObjectReference()
+	current := resource.GetResource(ctx, kClient, &ref)
 
 	if current.Error != nil {
 		if apierrors.IsNotFound(current.Error) {

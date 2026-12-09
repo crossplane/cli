@@ -34,6 +34,7 @@ import (
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	pkgv1 "github.com/crossplane/crossplane/apis/v2/pkg/v1"
 
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/pkg/resource"
 	"github.com/crossplane/cli/v2/pkg/resource/xpkg"
 	"github.com/crossplane/cli/v2/pkg/symbols"
@@ -253,7 +254,7 @@ func (p *DefaultPrinter) printResourceTree(tw *tabwriter.Writer, root *resource.
 			childPrefix += symbols.TreePipe
 		}
 
-		fmt.Fprintf(&name, "%s/%s", item.resource.Unstructured.GetKind(), item.resource.Unstructured.GetName())
+		name.WriteString(objref.FromUnstructured(&item.resource.Unstructured).KindName())
 
 		// Append the namespace if it's not empty
 		if item.resource.Unstructured.GetNamespace() != "" {

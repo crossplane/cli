@@ -36,6 +36,7 @@ import (
 
 	opsv1alpha1 "github.com/crossplane/crossplane/apis/v2/ops/v1alpha1"
 
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/pkg/resource"
 )
 
@@ -181,7 +182,7 @@ func enrich(r *resource.Resource, s *snapshot, mode Mode) {
 // under the WatchOperation or CronOperation that created them, if any.
 func relatedOperations(r *resource.Resource, s *snapshot, mode Mode) []*resource.Resource {
 	a := &attacher{
-		branches: map[string]*resource.Resource{},
+		branches: map[objref.Key]*resource.Resource{},
 		attached: map[string]bool{},
 	}
 
@@ -203,7 +204,7 @@ type attacher struct {
 	// related are the operations to attach to the resource.
 	related []*resource.Resource
 	// branches dedupes the WatchOperations and CronOperations in related.
-	branches map[string]*resource.Resource
+	branches map[objref.Key]*resource.Resource
 	// attached tracks the Operations already attached to a branch.
 	attached map[string]bool
 }
@@ -211,7 +212,7 @@ type attacher struct {
 // branchFor returns the existing branch for the given WatchOperation or
 // CronOperation, creating it with the given relation if needed.
 func (a *attacher) branchFor(o client.Object, gvk schema.GroupVersionKind, relation string) *resource.Resource {
-	key := gvk.Kind + "/" + o.GetName()
+	key := objref.Key{GroupKind: gvk.GroupKind(), NamespacedName: client.ObjectKeyFromObject(o)}
 	if b, ok := a.branches[key]; ok {
 		return b
 	}
@@ -348,18 +349,16 @@ func triggeredBy(op *opsv1alpha1.Operation, u *unstructured.Unstructured) bool {
 
 	a := op.GetAnnotations()
 
-	return a[opsv1alpha1.AnnotationWatchedResourceAPIVersion] == u.GetAPIVersion() &&
-		a[opsv1alpha1.AnnotationWatchedResourceKind] == u.GetKind() &&
-		a[opsv1alpha1.AnnotationWatchedResourceName] == u.GetName() &&
-		a[opsv1alpha1.AnnotationWatchedResourceNamespace] == u.GetNamespace()
+	return objref.RefOf(a[opsv1alpha1.AnnotationWatchedResourceAPIVersion], a[opsv1alpha1.AnnotationWatchedResourceKind],
+		a[opsv1alpha1.AnnotationWatchedResourceNamespace], a[opsv1alpha1.AnnotationWatchedResourceName]) == objref.FromUnstructured(u)
 }
 
 // applied returns true if the Operation reports having applied changes to the
 // given resource.
 func applied(op *opsv1alpha1.Operation, u *unstructured.Unstructured) bool {
+	want := objref.FromUnstructured(u)
 	for _, ref := range op.Status.AppliedResourceRefs {
-		if ref.APIVersion == u.GetAPIVersion() && ref.Kind == u.GetKind() &&
-			ref.Name == u.GetName() && ptr.Deref(ref.Namespace, "") == u.GetNamespace() {
+		if objref.RefOf(ref.APIVersion, ref.Kind, ptr.Deref(ref.Namespace, ""), ref.Name) == want {
 			return true
 		}
 	}

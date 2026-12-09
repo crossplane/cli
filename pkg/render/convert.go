@@ -33,6 +33,7 @@ import (
 
 	opsv1alpha1 "github.com/crossplane/crossplane/apis/v2/ops/v1alpha1"
 
+	"github.com/crossplane/cli/v2/internal/objref"
 	renderv1alpha1 "github.com/crossplane/cli/v2/proto/render/v1alpha1"
 )
 
@@ -289,9 +290,7 @@ func filterObservedXR(observed []composed.Unstructured, xr *ucomposite.Unstructu
 	out := make([]composed.Unstructured, 0, len(observed))
 	for i := range observed {
 		o := observed[i]
-		if o.GroupVersionKind() == xr.GroupVersionKind() &&
-			o.GetNamespace() == xr.GetNamespace() &&
-			o.GetName() == xr.GetName() {
+		if objref.FromUnstructured(&o.Unstructured) == objref.FromUnstructured(&xr.Unstructured) {
 			continue
 		}
 		out = append(out, o)

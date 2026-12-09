@@ -20,10 +20,12 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -590,5 +592,322 @@ func TestNewExactDocumentLoaderWithoutRecursion(t *testing.T) {
 				t.Errorf("%s\nLoad(...): -want, +got:\n%s", tc.reason, diff)
 			}
 		})
+	}
+}
+
+func TestReportUnreadable(t *testing.T) {
+	t.Parallel()
+
+	// An unreadable file is a symbolic link that points nowhere: unlike a file
+	// without permission, it is unreadable for any user.
+	dangling := func(t *testing.T, dir, name string) string {
+		t.Helper()
+
+		path := filepath.Join(dir, name)
+		if err := os.Symlink(filepath.Join(dir, "nowhere"), path); err != nil {
+			t.Skipf("cannot create a symbolic link: %v", err)
+		}
+
+		return path
+	}
+
+	write := func(t *testing.T, dir, name, content string) string {
+		t.Helper()
+
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		return path
+	}
+
+	type doc struct {
+		source string
+		err    error
+		raw    string
+
+		// startLine is 1 for a document of a file, empty or not, and 0 for one
+		// with an error, which has no line.
+		startLine int
+
+		// noFiles, if set, is the error that the document must have: the error of
+		// a directory with no YAML files, with these fields.
+		noFiles *NoYAMLFilesError
+
+		// errPrefix is how the message of err starts, if it is set: the error of
+		// the system says which operation failed.
+		errPrefix string
+	}
+
+	type args struct {
+		// setup builds the sources under dir and returns them.
+		setup func(t *testing.T, dir string) []string
+		opts  []DocumentLoaderOption
+	}
+
+	type want struct {
+		docs []doc
+	}
+
+	cases := map[string]struct {
+		reason string
+		args   args
+		want   want
+	}{
+		"MissingSource": {
+			reason: "A source that does not exist is a document with the error, and does not stop the others.",
+			args: args{setup: func(t *testing.T, dir string) []string {
+				t.Helper()
+				return []string{filepath.Join(dir, "missing.yaml"), write(t, dir, "a.yaml", "a: 1\n")}
+			}},
+			want: want{docs: []doc{
+				{source: "missing.yaml", err: fs.ErrNotExist, errPrefix: "stat "},
+				{source: "a.yaml", raw: "a: 1\n", startLine: 1},
+			}},
+		},
+		"DanglingLink": {
+			reason: "A symbolic link that points nowhere, given as a source, is a document with the error.",
+			args: args{setup: func(t *testing.T, dir string) []string {
+				t.Helper()
+				return []string{dangling(t, dir, "x.yaml"), write(t, dir, "a.yaml", "a: 1\n")}
+			}},
+			want: want{docs: []doc{
+				{source: "x.yaml", err: fs.ErrNotExist, errPrefix: "stat "},
+				{source: "a.yaml", raw: "a: 1\n", startLine: 1},
+			}},
+		},
+		"DanglingLinkInDirectory": {
+			reason: "A file of a directory that cannot be opened is a document with the error, and the other files are loaded.",
+			args: args{setup: func(t *testing.T, dir string) []string {
+				t.Helper()
+				dangling(t, dir, "b.yaml")
+				write(t, dir, "a.yaml", "a: 1\n")
+				write(t, dir, "c.yaml", "c: 1\n")
+				return []string{dir}
+			}},
+			want: want{docs: []doc{
+				{source: "a.yaml", raw: "a: 1\n", startLine: 1},
+				{source: "b.yaml", err: fs.ErrNotExist, errPrefix: "open "},
+				{source: "c.yaml", raw: "c: 1\n", startLine: 1},
+			}},
+		},
+		"EmptyDirectory": {
+			reason: "A directory with no YAML files is one document with the error, so that it is not missed.",
+			args: args{setup: func(t *testing.T, dir string) []string {
+				t.Helper()
+				d := filepath.Join(dir, "d")
+				if err := os.Mkdir(d, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				write(t, d, "notes.txt", "not YAML\n")
+				return []string{d}
+			}},
+			want: want{docs: []doc{{source: "d", err: cmpopts.AnyError, noFiles: &NoYAMLFilesError{}}}},
+		},
+		"EmptyDirectoryWithSkippedSubdirectories": {
+			reason: "A directory with no YAML files, whose subdirectories were not searched, says that the files may be in them.",
+			args: args{
+				setup: func(t *testing.T, dir string) []string {
+					t.Helper()
+					d := filepath.Join(dir, "d")
+					if err := os.MkdirAll(filepath.Join(d, "sub"), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					write(t, filepath.Join(d, "sub"), "a.yaml", "a: 1\n")
+					return []string{d}
+				},
+				opts: []DocumentLoaderOption{WithoutRecursion()},
+			},
+			want: want{docs: []doc{{source: "d", err: cmpopts.AnyError, noFiles: &NoYAMLFilesError{SubdirectoriesSkipped: true}}}},
+		},
+		"EmptyDirectoryWithSearchedSubdirectories": {
+			reason: "A directory whose subdirectories were searched, and have no YAML files either, does not say that the files may be in them.",
+			args: args{setup: func(t *testing.T, dir string) []string {
+				t.Helper()
+				d := filepath.Join(dir, "d")
+				if err := os.MkdirAll(filepath.Join(d, "sub"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				return []string{d}
+			}},
+			want: want{docs: []doc{{source: "d", err: cmpopts.AnyError, noFiles: &NoYAMLFilesError{}}}},
+		},
+		"UnreadableDirectory": {
+			reason: "A directory that cannot be read is a document with the error, and the other files are loaded.",
+			args: args{setup: func(t *testing.T, dir string) []string {
+				t.Helper()
+
+				// Permissions do not stop root, and are not the same on Windows.
+				if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+					t.Skip("the permissions of a directory do not stop this user")
+				}
+
+				write(t, dir, "a.yaml", "a: 1\n")
+
+				sub := filepath.Join(dir, "sub")
+				if err := os.Mkdir(sub, 0o755); err != nil {
+					t.Fatal(err)
+				}
+
+				if err := os.Chmod(sub, 0o000); err != nil {
+					t.Fatal(err)
+				}
+
+				// The cleanup of the temporary directory needs to read it.
+				t.Cleanup(func() { _ = os.Chmod(sub, 0o755) })
+
+				return []string{dir}
+			}},
+			want: want{docs: []doc{
+				{source: "a.yaml", raw: "a: 1\n", startLine: 1},
+				{source: "sub", err: fs.ErrPermission, errPrefix: "open "},
+			}},
+		},
+		"InvalidSeparator": {
+			reason: "A file that cannot be split into documents is one document with the error, and none of its documents, not even the one before the error.",
+			args: args{setup: func(t *testing.T, dir string) []string {
+				t.Helper()
+				return []string{write(t, dir, "bad.yaml", "a: 1\n--- b\n"), write(t, dir, "a.yaml", "a: 1\n")}
+			}},
+			want: want{docs: []doc{
+				{source: "bad.yaml", err: cmpopts.AnyError},
+				{source: "a.yaml", raw: "a: 1\n", startLine: 1},
+			}},
+		},
+		"EmptyFile": {
+			reason: "A file with no content is one empty document, so that it is not missed.",
+			args: args{setup: func(t *testing.T, dir string) []string {
+				t.Helper()
+				return []string{write(t, dir, "empty.yaml", "")}
+			}},
+			want: want{docs: []doc{{source: "empty.yaml", startLine: 1}}},
+		},
+		"EmptyFileInDirectory": {
+			reason: "An empty file of a directory is one empty document too.",
+			args: args{setup: func(t *testing.T, dir string) []string {
+				t.Helper()
+				write(t, dir, "a.yaml", "a: 1\n")
+				write(t, dir, "empty.yaml", "")
+				return []string{dir}
+			}},
+			want: want{docs: []doc{
+				{source: "a.yaml", raw: "a: 1\n", startLine: 1},
+				{source: "empty.yaml", startLine: 1},
+			}},
+		},
+		"EmptyStdin": {
+			reason: "Empty standard input is one empty document too, so that it is not missed.",
+			args: args{
+				setup: func(t *testing.T, _ string) []string {
+					t.Helper()
+					return []string{StdinSource}
+				},
+				opts: []DocumentLoaderOption{WithStdin(strings.NewReader(""))},
+			},
+			want: want{docs: []doc{{source: StdinSource, startLine: 1}}},
+		},
+		"Stdin": {
+			reason: "Standard input that cannot be split into documents is one document with the error, and none of its documents, not even the one before the error.",
+			args: args{
+				setup: func(t *testing.T, _ string) []string {
+					t.Helper()
+					return []string{StdinSource}
+				},
+				opts: []DocumentLoaderOption{WithStdin(strings.NewReader("a: 1\n--- b\n"))},
+			},
+			want: want{docs: []doc{{source: StdinSource, err: cmpopts.AnyError}}},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			sources := tc.args.setup(t, dir)
+
+			l, err := NewExactDocumentLoader(sources, append([]DocumentLoaderOption{ReportUnreadable()}, tc.args.opts...)...)
+			if err != nil {
+				t.Fatalf("%s\nNewExactDocumentLoader(...): unexpected error: %v", tc.reason, err)
+			}
+
+			docs, err := l.Load()
+			if err != nil {
+				t.Fatalf("%s\nLoad(): unexpected error: %v", tc.reason, err)
+			}
+
+			got := make([]doc, 0, len(docs))
+			for _, d := range docs {
+				got = append(got, doc{source: d.Source, err: d.Err, raw: string(d.Raw), startLine: d.StartLine})
+			}
+
+			// Sources are compared by their name in dir.
+			for i := range got {
+				if got[i].source != StdinSource {
+					got[i].source = filepath.Base(got[i].source)
+				}
+			}
+
+			if diff := cmp.Diff(tc.want.docs, got, cmp.AllowUnexported(doc{}), cmpopts.IgnoreFields(doc{}, "errPrefix", "noFiles"), cmpopts.EquateErrors()); diff != "" {
+				t.Fatalf("%s\nLoad(): -want, +got:\n%s", tc.reason, diff)
+			}
+
+			for i, w := range tc.want.docs {
+				var noFiles *NoYAMLFilesError
+				if w.noFiles != nil && (!errors.As(got[i].err, &noFiles) || *noFiles != *w.noFiles) {
+					t.Errorf("%s\nLoad(): want the error of %q to be %+v, got %#v", tc.reason, got[i].source, *w.noFiles, got[i].err)
+				}
+
+				// The error of the system says which operation failed.
+				if !strings.HasPrefix(fmt.Sprint(got[i].err), w.errPrefix) {
+					t.Errorf("%s\nLoad(): want the error of %q to start with %q, got %q", tc.reason, got[i].source, w.errPrefix, got[i].err)
+				}
+			}
+		})
+	}
+}
+
+// TestReportUnreadableDefault tests that what is unreadable fails the loader
+// unless it is asked to report it.
+func TestReportUnreadableDefault(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "empty.yaml"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	l, err := NewExactDocumentLoader([]string{dir})
+	if err != nil {
+		t.Fatalf("NewExactDocumentLoader(...): unexpected error: %v", err)
+	}
+
+	docs, err := l.Load()
+	if err != nil {
+		t.Fatalf("Load(): unexpected error: %v", err)
+	}
+
+	if len(docs) != 0 {
+		t.Errorf("Load(): want no documents for an empty file, got %v", docs)
+	}
+
+	// Nor for a directory with no YAML files.
+	empty := filepath.Join(t.TempDir(), "empty")
+	if err := os.Mkdir(empty, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	l, err = NewExactDocumentLoader([]string{empty})
+	if err != nil {
+		t.Fatalf("NewExactDocumentLoader(...): unexpected error: %v", err)
+	}
+
+	if docs, err := l.Load(); err != nil || len(docs) != 0 {
+		t.Errorf("Load(): want no documents and no error for a directory with no YAML files, got %v, %v", docs, err)
+	}
+
+	if _, err := NewExactDocumentLoader([]string{filepath.Join(dir, "missing.yaml")}); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("NewExactDocumentLoader(...): want %v, got %v", fs.ErrNotExist, err)
 	}
 }

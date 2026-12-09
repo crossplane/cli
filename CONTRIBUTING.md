@@ -122,6 +122,35 @@ In both cases, please scope vale overrides as tightly as possible and ensure all
 rules are re-enabled after the problematic section. Prefer to disable specific
 matches rather than whole rules, and rules rather than whole styles.
 
+## Design Docs
+
+The design docs under `design/` are maintained by hand, and drift quickly if
+they aren't updated alongside the code. When a change touches behavior that a
+design doc describes, update that doc in the same PR, including its diagrams.
+Diagrams are inline `mermaid` code blocks, which GitHub renders; there are no
+separate diagram files or images to regenerate.
+
+The diff engine behind the `simulate` commands is described in the [diff engine
+design]. Before completing a change, check these triggers and update the
+matching section and figure:
+
+| Code change | Update |
+|---|---|
+| Interface in `internal/diff/diffprocessor/` (`DiffProcessor`, `CompDiffProcessor`, `DiffCalculator`, `ResourceManager`, `SchemaValidator`, `FunctionProvider`): added, removed or renamed methods, or changed signatures | §6, the relevant interface block; Figures 1 and 3 |
+| New or removed client in `internal/diff/client/` | §5.2.4, §6.9; Figures 1 and 6 |
+| Renderer or report model change (`internal/diff/renderer/`, `internal/diff/result/`), or to how `internal/simulate/` presents the report (`result.go`, `report.go`, the `-o` formats and the error contract) | §6.8; Figure 5 |
+| New, renamed or removed `simulate` flag (`internal/simulate/flags.go`) or `simulate` command | §8.1 examples; if it sets a `ProcessorOption`, §6.1.2 |
+| Package layout: new or removed package under `internal/diff/`, or a moved engine dependency in `internal/simulate/`, `internal/diffserver/` or `internal/containerruntime/` | §12.1 |
+| The iterative render loop, eventual-state behavior, or how `RequiredResources` / `RequiredSchemas` are consumed | §9.5.6, especially §9.5.6.2 |
+| Behavior change in a domain component without a signature change (for example the schema-validation backend, defaulting, or which errors propagate) | The relevant §6 narrative; if it touches a shared CLI package (`pkg/render`, `pkg/load`, `pkg/validate`), the matching §9.5.x block |
+| Workflow change: the `simulate` entry path (`internal/simulate/run.go`), nested-XR handling, the two-phase diff, cleanup semantics, claim handling | §7; Figure 7 |
+| Provider plans or diff servers (`internal/simulate/xrplan.go`, `internal/diffserver/`) | The [simulate one-pager]; §6.8 if the report model changes |
+| New integration-test category or edge case (`cmd/crossplane/{xr,composition,project}/integration*_test.go`, `internal/testutils/integration/`) | §4 |
+| A future-work item ships, or a new follow-up is identified | §10 |
+
+Keep section numbers stable so this table stays accurate. If a section moves,
+update this table in the same PR.
+
 <!-- Named links -->
 
 [Crossplane contributing document]: https://github.com/crossplane/crossplane/tree/main/contributing
@@ -134,3 +163,5 @@ matches rather than whole rules, and rules rather than whole styles.
 [vale]: https://vale.sh
 [vale Markdown comments]: https://vale.sh/docs/formats/markdown#comments
 [crossplane/docs]: https://github.com/crossplane/docs
+[diff engine design]: design/design-doc-diff-engine.md
+[simulate one-pager]: design/one-pager-cli-simulate.md

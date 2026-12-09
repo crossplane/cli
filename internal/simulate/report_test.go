@@ -34,6 +34,7 @@ import (
 	tu "github.com/crossplane/cli/v2/internal/diff/testutils"
 	"github.com/crossplane/cli/v2/internal/health"
 	ht "github.com/crossplane/cli/v2/internal/health/healthtest"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/internal/plan"
 )
 
@@ -65,10 +66,10 @@ func rdiff(gvk schema.GroupVersionKind, name string, t dt.DiffType, current, des
 	return d
 }
 
-func diffs(ds ...*dt.ResourceDiff) map[string]*dt.ResourceDiff {
-	m := map[string]*dt.ResourceDiff{}
+func diffs(ds ...*dt.ResourceDiff) map[objref.Ref]*dt.ResourceDiff {
+	m := map[objref.Ref]*dt.ResourceDiff{}
 	for _, d := range ds {
-		m[d.GetDiffKey()] = d
+		m[d.Ref] = d
 	}
 	return m
 }
@@ -77,14 +78,14 @@ func notes() []string { return []string{noteProviderPlanNotRun} }
 
 // held returns plans as a run's ProviderPlans, each planned from the one of
 // ds with its key. nil plans stay nil: no provider plan ran.
-func held(plans map[string]*plan.ResourcePlan, ds ...*dt.ResourceDiff) *ProviderPlans {
+func held(plans map[objref.Ref]*plan.ResourcePlan, ds ...*dt.ResourceDiff) *ProviderPlans {
 	if plans == nil {
 		return nil
 	}
-	h := map[string]*dt.ResourceDiff{}
+	h := map[objref.Ref]*dt.ResourceDiff{}
 	for _, d := range ds {
-		if _, ok := plans[d.GetDiffKey()]; ok {
-			h[d.GetDiffKey()] = d
+		if _, ok := plans[d.Ref]; ok {
+			h[d.Ref] = d
 		}
 	}
 	return &ProviderPlans{Plans: plans, Held: h}
@@ -341,7 +342,7 @@ func TestProviderPlanMerge(t *testing.T) {
 	equal := rdiff(cmGVK, "cm", dt.DiffTypeEqual, nil, nil)
 	keptEqual := rdiff(cmGVK, "cm", dt.DiffTypeEqual, nil, nil)
 	keptEqual.Desired.Raw = obj(cmGVK, "cm", nil)
-	key := added.GetDiffKey()
+	key := added.Ref
 
 	policy := rdiff(cmGVK, "cm", dt.DiffTypeModified,
 		map[string]any{"spec": map[string]any{"deletionPolicy": "Orphan", "forProvider": map[string]any{"size": "1"}}},
@@ -358,7 +359,7 @@ func TestProviderPlanMerge(t *testing.T) {
 	cases := map[string]struct {
 		reason     string
 		diff       *dt.ResourceDiff
-		plans      map[string]*plan.ResourcePlan
+		plans      map[objref.Ref]*plan.ResourcePlan
 		keep       func(*unstructured.Unstructured) bool
 		wantPlans  []*plan.ResourcePlan
 		wantStatus CompositeStatus
@@ -366,21 +367,21 @@ func TestProviderPlanMerge(t *testing.T) {
 		"NoProviderEntry": {
 			reason:     "With no provider entry the engine plan stands, and an empty plans map drops the not-run note.",
 			diff:       modified,
-			plans:      map[string]*plan.ResourcePlan{},
+			plans:      map[objref.Ref]*plan.ResourcePlan{},
 			wantPlans:  []*plan.ResourcePlan{cm(plan.ResourcePlan{Action: plan.ActionUpdate, Changes: labelChange, DryRun: forbidden})},
 			wantStatus: CompositeChanged,
 		},
 		"ProviderError": {
 			reason:     "A provider error is an error plan keeping the engine's identity, composite and DryRun.",
 			diff:       modified,
-			plans:      map[string]*plan.ResourcePlan{key: {Kind: "Other", Name: "x", Error: "diff server cannot plan: boom"}},
+			plans:      map[objref.Ref]*plan.ResourcePlan{key: {Kind: "Other", Name: "x", Error: "diff server cannot plan: boom"}},
 			wantPlans:  []*plan.ResourcePlan{cm(plan.ResourcePlan{Error: "diff server cannot plan: boom", DryRun: forbidden})},
 			wantStatus: CompositeChanged,
 		},
 		"ProviderApproximate": {
 			reason: "A NotSupported fallback keeps the engine's diff, marked approximate with the provider's reason.",
 			diff:   modified,
-			plans: map[string]*plan.ResourcePlan{key: {
+			plans: map[objref.Ref]*plan.ResourcePlan{key: {
 				Action: plan.ActionUpdate, Changes: providerChange, Approximate: true, FallbackReason: "the provider cannot compute a diff",
 			}},
 			wantPlans: []*plan.ResourcePlan{cm(plan.ResourcePlan{
@@ -391,14 +392,14 @@ func TestProviderPlanMerge(t *testing.T) {
 		"AddedProviderCreate": {
 			reason:     "A provider create keeps the engine's changes it does not report.",
 			diff:       added,
-			plans:      map[string]*plan.ResourcePlan{key: {Action: plan.ActionCreate, Changes: providerChange}},
+			plans:      map[objref.Ref]*plan.ResourcePlan{key: {Action: plan.ActionCreate, Changes: providerChange}},
 			wantPlans:  []*plan.ResourcePlan{cm(plan.ResourcePlan{Action: plan.ActionCreate, Changes: append(slices.Clone(providerChange), plan.FieldChange{Path: "data.k", Planned: &plan.Value{Value: "v"}})})},
 			wantStatus: CompositeChanged,
 		},
 		"ModifiedProviderReplace": {
 			reason: "A provider replace takes the action and replace paths, adds the engine's other changes, keeping the engine's DryRun.",
 			diff:   modified,
-			plans: map[string]*plan.ResourcePlan{key: {
+			plans: map[objref.Ref]*plan.ResourcePlan{key: {
 				Action: plan.ActionReplace, Changes: providerChange, ReplacePaths: []string{"spec.forProvider.size"},
 			}},
 			wantPlans: []*plan.ResourcePlan{cm(plan.ResourcePlan{
@@ -409,34 +410,34 @@ func TestProviderPlanMerge(t *testing.T) {
 		"ModifiedProviderUpdateKeepsClusterChange": {
 			reason:     "A deletionPolicy change the provider does not report stays beside its update; the forProvider change it does report is listed once.",
 			diff:       policy,
-			plans:      map[string]*plan.ResourcePlan{key: {Action: plan.ActionUpdate, Changes: providerChange}},
+			plans:      map[objref.Ref]*plan.ResourcePlan{key: {Action: plan.ActionUpdate, Changes: providerChange}},
 			wantPlans:  []*plan.ResourcePlan{cm(plan.ResourcePlan{Action: plan.ActionUpdate, Changes: append(slices.Clone(providerChange), policyChange)})},
 			wantStatus: CompositeChanged,
 		},
 		"ModifiedProviderNoOp": {
 			reason:     "The cluster object still changes when the provider finds nothing, so the engine's update stands.",
 			diff:       modified,
-			plans:      map[string]*plan.ResourcePlan{key: {Action: plan.ActionNoOp}},
+			plans:      map[objref.Ref]*plan.ResourcePlan{key: {Action: plan.ActionNoOp}},
 			wantPlans:  []*plan.ResourcePlan{cm(plan.ResourcePlan{Action: plan.ActionUpdate, Changes: labelChange, DryRun: forbidden})},
 			wantStatus: CompositeChanged,
 		},
 		"EqualProviderUpdateUpgradesComposite": {
 			reason:     "Cloud drift on an MR the cluster finds equal is an update, and makes its unchanged composite changed.",
 			diff:       equal,
-			plans:      map[string]*plan.ResourcePlan{key: {Action: plan.ActionUpdate, Changes: providerChange}},
+			plans:      map[objref.Ref]*plan.ResourcePlan{key: {Action: plan.ActionUpdate, Changes: providerChange}},
 			wantPlans:  []*plan.ResourcePlan{cm(plan.ResourcePlan{Action: plan.ActionUpdate, Changes: providerChange})},
 			wantStatus: CompositeChanged,
 		},
 		"EqualProviderNoOpDropped": {
 			reason:     "A kept-equal MR the provider finds unchanged is dropped, and its composite stays unchanged.",
 			diff:       equal,
-			plans:      map[string]*plan.ResourcePlan{key: {Action: plan.ActionNoOp}},
+			plans:      map[objref.Ref]*plan.ResourcePlan{key: {Action: plan.ActionNoOp}},
 			wantStatus: CompositeUnchanged,
 		},
 		"KeptEqualWithoutPlanDropped": {
 			reason:     "A kept-equal MR no provider planned is dropped; the XR's own equal diff stays a no-op plan.",
 			diff:       keptEqual,
-			plans:      map[string]*plan.ResourcePlan{},
+			plans:      map[objref.Ref]*plan.ResourcePlan{},
 			keep:       func(u *unstructured.Unstructured) bool { return u.GetKind() == "ConfigMap" },
 			wantStatus: CompositeUnchanged,
 		},
@@ -475,7 +476,7 @@ func TestPlanObjects(t *testing.T) {
 	cases := map[string]struct {
 		reason     string
 		diff       *dt.ResourceDiff
-		plans      map[string]*plan.ResourcePlan
+		plans      map[objref.Ref]*plan.ResourcePlan
 		wantBefore *unstructured.Unstructured
 		wantAfter  *unstructured.Unstructured
 	}{
@@ -504,7 +505,7 @@ func TestPlanObjects(t *testing.T) {
 		"ProviderSensitive": {
 			reason: "A path the provider marks sensitive is redacted in before and after, as in the changes.",
 			diff:   rdiff(cmGVK, "cm", dt.DiffTypeModified, data("old"), data("new")),
-			plans: map[string]*plan.ResourcePlan{rdiff(cmGVK, "cm", dt.DiffTypeModified, nil, nil).GetDiffKey(): {
+			plans: map[objref.Ref]*plan.ResourcePlan{rdiff(cmGVK, "cm", dt.DiffTypeModified, nil, nil).Ref: {
 				Action: plan.ActionUpdate,
 				Changes: []plan.FieldChange{{
 					Path: "data.k", Actual: &plan.Value{Sensitive: true}, Planned: &plan.Value{Sensitive: true},
@@ -516,7 +517,7 @@ func TestPlanObjects(t *testing.T) {
 		"ProviderPlanned": {
 			reason: "A provider plan replaces the changes but keeps the engine's objects.",
 			diff:   rdiff(cmGVK, "cm", dt.DiffTypeModified, data("old"), data("new")),
-			plans: map[string]*plan.ResourcePlan{rdiff(cmGVK, "cm", dt.DiffTypeModified, nil, nil).GetDiffKey(): {
+			plans: map[objref.Ref]*plan.ResourcePlan{rdiff(cmGVK, "cm", dt.DiffTypeModified, nil, nil).Ref: {
 				Action: plan.ActionReplace, Before: cm("provider"), After: cm("provider"),
 			}},
 			wantBefore: cm("old"),
@@ -592,7 +593,7 @@ func TestProviderPlanOnlyForItsRendering(t *testing.T) {
 	qa := rdiff(cmGVK, "shared", dt.DiffTypeAdded, nil, data("other"))
 	qaRef := corev1.ObjectReference{APIVersion: "example.org/v1", Kind: "XNetwork", Name: "qa"}
 	provider := []plan.FieldChange{{Path: "spec.forProvider.size", Planned: &plan.Value{Value: "2"}}}
-	plans := held(map[string]*plan.ResourcePlan{prod.GetDiffKey(): {Action: plan.ActionCreate, Changes: provider}}, prod)
+	plans := held(map[objref.Ref]*plan.ResourcePlan{prod.Ref: {Action: plan.ActionCreate, Changes: provider}}, prod)
 
 	got := fromImpacts(plans, impact(xrRef, prod), impact(qaRef, qa))
 
@@ -663,12 +664,12 @@ func TestHealth(t *testing.T) {
 		{ObjectReference: xrRef, Status: dt.XRStatusUnchanged, Health: sharedComp.Compositions[0].ImpactAnalysis[0].Health},
 	}})
 	groupedXR := &dt.XRReport{Groups: []dt.XRDiffGroup{
-		{XR: xrRef, Diffs: map[string]*dt.ResourceDiff{}, Health: dt.CompositeHealth{XR: failing3, Composed: []dt.ResourceHealth{
+		{XR: xrRef, Diffs: map[objref.Ref]*dt.ResourceDiff{}, Health: dt.CompositeHealth{XR: failing3, Composed: []dt.ResourceHealth{
 			{ObjectReference: cmRef("a-cm"), Health: failing3},
 			{ObjectReference: child, Health: notReady3},
 			{ObjectReference: cmRef("b-cm"), Via: &child, Health: notReady3},
 		}}},
-		{XR: qaRef, Diffs: map[string]*dt.ResourceDiff{}, Health: dt.CompositeHealth{Composed: []dt.ResourceHealth{
+		{XR: qaRef, Diffs: map[objref.Ref]*dt.ResourceDiff{}, Health: dt.CompositeHealth{Composed: []dt.ResourceHealth{
 			{ObjectReference: cmRef("q-cm"), Health: notReady3},
 		}}},
 	}}

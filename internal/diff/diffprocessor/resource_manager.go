@@ -20,6 +20,7 @@ import (
 	xp "github.com/crossplane/cli/v2/internal/diff/client/crossplane"
 	k8 "github.com/crossplane/cli/v2/internal/diff/client/kubernetes"
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/pkg/resource"
 )
 
@@ -535,13 +536,13 @@ func (m *DefaultResourceManager) updateOwnerRefsForXR(xr *un.Unstructured, child
 	// keeping the first occurrence.
 	dedupedRefs := make([]metav1.OwnerReference, 0, len(updatedRefs))
 
-	seen := make(map[string]bool, len(updatedRefs))
+	seen := make(map[objref.Ref]bool, len(updatedRefs))
 	for _, ref := range updatedRefs {
 		// OwnerReferences are namespace-scoped to the owning object's namespace,
-		// so MakeDiffKey's apiVersion/kind/namespace/name shape is overkill here
+		// so objref.Ref's namespace is overkill here
 		// — but reusing it keeps key construction consistent with the rest of
 		// the diff layer. Empty namespace is fine: dedup is per (kind, name).
-		key := dt.MakeDiffKey(ref.APIVersion, ref.Kind, "", ref.Name)
+		key := objref.RefOf(ref.APIVersion, ref.Kind, "", ref.Name)
 		if seen[key] {
 			m.logger.Debug("Dropping duplicate owner reference",
 				"refKind", ref.Kind,

@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/internal/plan"
 )
 
@@ -34,8 +35,8 @@ import (
 // keeps none), which leaves out the XR's own diff the engine always stores. A
 // kind no diff server serves, or whose cluster CRD is not a managed resource,
 // is not planned either, so its engine plan stands and is never approximate.
-func PlanDiffs(ctx context.Context, p *Planner, keep func(*unstructured.Unstructured) bool, diffs map[string]*dt.ResourceDiff) map[string]*plan.ResourcePlan {
-	plans := map[string]*plan.ResourcePlan{}
+func PlanDiffs(ctx context.Context, p *Planner, keep func(*unstructured.Unstructured) bool, diffs map[objref.Ref]*dt.ResourceDiff) map[objref.Ref]*plan.ResourcePlan {
+	plans := map[objref.Ref]*plan.ResourcePlan{}
 
 	// Plans run sequentially, like resource simulate.
 	// TODO(jcogilvie): plan the compositions in parallel with an errgroup.

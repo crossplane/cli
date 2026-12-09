@@ -26,6 +26,7 @@ import (
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/internal/plural"
 )
 
@@ -191,8 +192,8 @@ func (r *DefaultCompDiffRenderer) renderCompositionChanges(comp *dt.CompositionD
 		return nil
 	}
 
-	diffs := map[string]*dt.ResourceDiff{
-		fmt.Sprintf("Composition/%s", comp.Name): comp.CompositionDiff,
+	diffs := map[objref.Ref]*dt.ResourceDiff{
+		comp.CompositionDiff.Ref: comp.CompositionDiff,
 	}
 
 	// Identity-less group: the human renderer renders it as a flat, header-less
@@ -437,7 +438,7 @@ func (r *DefaultCompDiffRenderer) renderImpactAnalysis(comp *dt.CompositionDiff,
 	}
 
 	// Collect all diffs from the impact analysis using stored ResourceDiffs.
-	allDiffs := make(map[string]*dt.ResourceDiff)
+	allDiffs := make(map[objref.Ref]*dt.ResourceDiff)
 
 	for _, impact := range comp.ImpactAnalysis {
 		if impact.Status == dt.XRStatusChanged && impact.Diffs != nil {

@@ -16,6 +16,7 @@ import (
 	k8 "github.com/crossplane/cli/v2/internal/diff/client/kubernetes"
 	"github.com/crossplane/cli/v2/internal/diff/compare"
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/internal/plan"
 )
 
@@ -173,7 +174,7 @@ type ProcessorConfig struct {
 	// AfterXRDiff, when set, runs after each composite resource's diff succeeds, under its XRTimeout
 	// deadline, with the composite's diffs. An error fails the composite as a failed render does: none
 	// of its diffs are reported. Nil, the default, runs nothing.
-	AfterXRDiff func(ctx context.Context, diffs map[string]*dt.ResourceDiff) error
+	AfterXRDiff func(ctx context.Context, diffs map[objref.Ref]*dt.ResourceDiff) error
 
 	// FunctionCredentials holds Secret credentials to pass to Functions during rendering
 	FunctionCredentials []corev1.Secret
@@ -350,7 +351,7 @@ func WithXRTimeout(d time.Duration) ProcessorOption {
 }
 
 // WithAfterXRDiff runs fn after each composite resource's diff (see ProcessorConfig.AfterXRDiff).
-func WithAfterXRDiff(fn func(ctx context.Context, diffs map[string]*dt.ResourceDiff) error) ProcessorOption {
+func WithAfterXRDiff(fn func(ctx context.Context, diffs map[objref.Ref]*dt.ResourceDiff) error) ProcessorOption {
 	return func(config *ProcessorConfig) {
 		config.AfterXRDiff = fn
 	}
@@ -578,7 +579,7 @@ func OutsideXRDeadline(ctx context.Context, fn func(run context.Context) error) 
 
 // afterXR finishes one composite resource's diff, which returned diffs and err under xrCtx, a child
 // of ctx: it runs AfterXRDiff on a success, and says so when the composite ran out of XRTimeout.
-func (c *ProcessorConfig) afterXR(ctx, xrCtx context.Context, diffs map[string]*dt.ResourceDiff, err error) error {
+func (c *ProcessorConfig) afterXR(ctx, xrCtx context.Context, diffs map[objref.Ref]*dt.ResourceDiff, err error) error {
 	if err == nil && c.AfterXRDiff != nil {
 		err = c.AfterXRDiff(xrCtx, diffs)
 	}

@@ -37,6 +37,7 @@ import (
 	tu "github.com/crossplane/cli/v2/internal/diff/testutils"
 	"github.com/crossplane/cli/v2/internal/diff/types"
 	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/internal/plan"
 	"github.com/crossplane/cli/v2/pkg/render"
 	"github.com/crossplane/cli/v2/pkg/resource"
@@ -545,8 +546,8 @@ func TestDefaultDiffProcessor_PerformDiff(t *testing.T) {
 				// Override the diff calculator factory to return actual diffs
 				WithDiffCalculatorFactory(func(k8.ApplyClient, k8.AccessChecker, xp.ResourceTreeClient, ResourceManager, logging.Logger, compare.Options, DryRunOn, Defaulter, func(*un.Unstructured) bool) DiffCalculator {
 					return &tu.MockDiffCalculator{
-						CalculateNonRemovalDiffsFn: func(context.Context, *cmp.Unstructured, render.CompositionOutputs, *plan.Applier) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
-							diffs := make(map[string]*dt.ResourceDiff)
+						CalculateNonRemovalDiffsFn: func(context.Context, *cmp.Unstructured, render.CompositionOutputs, *plan.Applier) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
+							diffs := make(map[objref.Ref]*dt.ResourceDiff)
 
 							var rendered types.RenderedResources
 
@@ -556,7 +557,7 @@ func TestDefaultDiffProcessor_PerformDiff(t *testing.T) {
 								{Type: diffmatchpatch.DiffInsert, Text: "  field: new-value"},
 							}
 
-							diffKey1 := "example.org/v1/XR1/test-xr"
+							diffKey1 := objref.RefOf("example.org/v1", "XR1", "", "test-xr")
 							diffs[diffKey1] = &dt.ResourceDiff{
 								Group: "example.org", Version: "v1", Kind: "XR1",
 								Name:      "test-xr",
@@ -568,7 +569,7 @@ func TestDefaultDiffProcessor_PerformDiff(t *testing.T) {
 							rendered.AddKey(diffKey1)
 
 							// Add a composed resource diff that's also modified
-							diffKey2 := "example.org/v1/ComposedResource/resource-a"
+							diffKey2 := objref.RefOf("example.org/v1", "ComposedResource", "", "resource-a")
 							diffs[diffKey2] = &dt.ResourceDiff{
 								Group: "example.org", Version: "v1", Kind: "ComposedResource",
 								Name:      "resource-a",
@@ -747,7 +748,7 @@ func TestDefaultDiffProcessor_PerformDiff_Groups(t *testing.T) {
 
 	// sharedKey is returned by the diff calculator for every input XR, so two
 	// inputs collide on it.
-	const sharedKey = "example.org/v1/Bucket/default/shared"
+	sharedKey := objref.RefOf("example.org/v1", "Bucket", "default", "shared")
 
 	// bucket is the shared resource as one input XR's render produces it, controlled by the XR named
 	// controller, with spec.value set to value. renderedBy only varies the controller reference's UID,
@@ -782,7 +783,7 @@ func TestDefaultDiffProcessor_PerformDiff_Groups(t *testing.T) {
 	// recorded is one RecordRender call.
 	type recorded struct {
 		I        int
-		Rendered map[string]bool
+		Rendered map[objref.Ref]bool
 		Err      string
 	}
 
@@ -833,7 +834,7 @@ func TestDefaultDiffProcessor_PerformDiff_Groups(t *testing.T) {
 		// slowRender names an input XR whose render runs until its context ends.
 		slowRender string
 		xrTimeout  time.Duration
-		afterXR    func(context.Context, map[string]*dt.ResourceDiff) error
+		afterXR    func(context.Context, map[objref.Ref]*dt.ResourceDiff) error
 		// equalRender names an input XR whose render leaves the shared resource unchanged: an equal diff,
 		// controlled by that XR, kept among the diffs when keepEqual is set (as provider plans do) and
 		// otherwise recorded only as an unchanged rendering (as with --skip-plan).
@@ -857,7 +858,7 @@ func TestDefaultDiffProcessor_PerformDiff_Groups(t *testing.T) {
 		// An AfterXRDiff error fails its XR with none of its diffs, as a failed render does.
 		"AfterXRDiffErrorFailsTheXR": {
 			resources: []*un.Unstructured{xr("my-xr-1")},
-			afterXR: func(_ context.Context, diffs map[string]*dt.ResourceDiff) error {
+			afterXR: func(_ context.Context, diffs map[objref.Ref]*dt.ResourceDiff) error {
 				if diffs[sharedKey] == nil {
 					return errors.New("hook got no diffs")
 				}
@@ -883,7 +884,7 @@ func TestDefaultDiffProcessor_PerformDiff_Groups(t *testing.T) {
 				GroupErrs:  map[string]string{"my-xr-2": "rejected"},
 				GlobalErrs: []string{"rejected"},
 				Err:        "unable to process resource XR1/my-xr-2: rejected",
-				Recorded:   []recorded{{I: 0, Rendered: map[string]bool{sharedKey: true}}},
+				Recorded:   []recorded{{I: 0, Rendered: map[objref.Ref]bool{sharedKey: true}}},
 			},
 		},
 		// A Verdicts error on a group that rendered fine replaces its diffs.
@@ -899,8 +900,8 @@ func TestDefaultDiffProcessor_PerformDiff_Groups(t *testing.T) {
 				GlobalErrs: []string{"verdict"},
 				Err:        "unable to process resource XR1/my-xr-2: verdict",
 				Recorded: []recorded{
-					{I: 0, Rendered: map[string]bool{sharedKey: true}},
-					{I: 1, Rendered: map[string]bool{sharedKey: true}},
+					{I: 0, Rendered: map[objref.Ref]bool{sharedKey: true}},
+					{I: 1, Rendered: map[objref.Ref]bool{sharedKey: true}},
 				},
 			},
 		},
@@ -914,7 +915,7 @@ func TestDefaultDiffProcessor_PerformDiff_Groups(t *testing.T) {
 				XRs:        []corev1.ObjectReference{ref("my-xr-1")},
 				GlobalErrs: []string{"overlap"},
 				Err:        "overlap",
-				Recorded:   []recorded{{I: 0, Rendered: map[string]bool{sharedKey: true}}},
+				Recorded:   []recorded{{I: 0, Rendered: map[objref.Ref]bool{sharedKey: true}}},
 			},
 		},
 		// Only what ToRender returns is rendered: a duplicate it dropped yields no group.
@@ -923,7 +924,7 @@ func TestDefaultDiffProcessor_PerformDiff_Groups(t *testing.T) {
 			validator: &validation{toRender: []types.ValidatedInput{{Resource: xr("my-xr-1")}}},
 			want: got{
 				XRs:      []corev1.ObjectReference{ref("my-xr-1")},
-				Recorded: []recorded{{I: 0, Rendered: map[string]bool{sharedKey: true}}},
+				Recorded: []recorded{{I: 0, Rendered: map[objref.Ref]bool{sharedKey: true}}},
 			},
 		},
 		// RecordRender sees each render's keys and its error; the error is reported only if Verdicts
@@ -935,7 +936,7 @@ func TestDefaultDiffProcessor_PerformDiff_Groups(t *testing.T) {
 			want: got{
 				XRs: []corev1.ObjectReference{ref("my-xr-1"), ref("my-xr-2")},
 				Recorded: []recorded{
-					{I: 0, Rendered: map[string]bool{sharedKey: true}},
+					{I: 0, Rendered: map[objref.Ref]bool{sharedKey: true}},
 					{I: 1, Err: renderFailedErr},
 				},
 			},
@@ -1012,7 +1013,7 @@ func TestDefaultDiffProcessor_PerformDiff_Groups(t *testing.T) {
 				}),
 				WithDiffCalculatorFactory(func(k8.ApplyClient, k8.AccessChecker, xp.ResourceTreeClient, ResourceManager, logging.Logger, compare.Options, DryRunOn, Defaulter, func(*un.Unstructured) bool) DiffCalculator {
 					return &tu.MockDiffCalculator{
-						CalculateNonRemovalDiffsFn: func(ctx context.Context, rendered *cmp.Unstructured, _ render.CompositionOutputs, _ *plan.Applier) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
+						CalculateNonRemovalDiffsFn: func(ctx context.Context, rendered *cmp.Unstructured, _ render.CompositionOutputs, _ *plan.Applier) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
 							if rendered.GetName() == tt.failRender {
 								return nil, types.RenderedResources{}, errors.New("render failed")
 							}
@@ -1029,12 +1030,12 @@ func TestDefaultDiffProcessor_PerformDiff_Groups(t *testing.T) {
 								diff.DiffType = dt.DiffTypeEqual
 
 								if tt.keepEqual {
-									return map[string]*dt.ResourceDiff{sharedKey: diff}, keys, nil
+									return map[objref.Ref]*dt.ResourceDiff{sharedKey: diff}, keys, nil
 								}
 
 								keys.AddUnchanged(sharedKey, diff)
 
-								return map[string]*dt.ResourceDiff{}, keys, nil
+								return map[objref.Ref]*dt.ResourceDiff{}, keys, nil
 							}
 
 							controller := "parent"
@@ -1042,7 +1043,7 @@ func TestDefaultDiffProcessor_PerformDiff_Groups(t *testing.T) {
 								controller = rendered.GetName()
 							}
 
-							return map[string]*dt.ResourceDiff{sharedKey: bucket(controller, "same", rendered.GetName())}, keys, nil
+							return map[objref.Ref]*dt.ResourceDiff{sharedKey: bucket(controller, "same", rendered.GetName())}, keys, nil
 						},
 					}
 				}),
@@ -1054,7 +1055,7 @@ func TestDefaultDiffProcessor_PerformDiff_Groups(t *testing.T) {
 				opts = append(opts, WithInputValidatorFactory(func(dt.Advisories, []*un.Unstructured) InputValidator {
 					return &tu.MockInputValidator{
 						ToRenderFn: func() []types.ValidatedInput { return v.toRender },
-						RecordRenderFn: func(i int, rendered map[string]bool, err error) {
+						RecordRenderFn: func(i int, rendered map[objref.Ref]bool, err error) {
 							gotRecorded = append(gotRecorded, recorded{I: i, Rendered: rendered, Err: errMessage(err)})
 						},
 						VerdictsFn: func(groups []dt.XRDiffGroup) []error {
@@ -1179,9 +1180,9 @@ func TestDefaultDiffProcessor_PerformDiff_Health(t *testing.T) {
 		},
 		"XChild": {*tu.NewResource(apiVersion, "Bucket", "bucket-b").WithCompositionResourceName("bucket-b").BuildUComposed()},
 	}
-	cluster := map[string]*un.Unstructured{}
+	cluster := map[objref.Ref]*un.Unstructured{}
 	for _, u := range []*un.Unstructured{parentCluster, childCluster, claimCluster} {
-		cluster[dt.MakeDiffKeyFromResource(u)] = u
+		cluster[objref.FromUnstructured(u)] = u
 	}
 
 	ref := func(kind, name string) corev1.ObjectReference {
@@ -1294,9 +1295,9 @@ func TestDefaultDiffProcessor_PerformDiff_Health(t *testing.T) {
 					return &tu.MockDiffCalculator{
 						// An unchanged diff of the composite against its cluster copy, which is what
 						// nested processing and removal detection read the cluster XR from.
-						CalculateNonRemovalDiffsFn: func(_ context.Context, xr *cmp.Unstructured, _ render.CompositionOutputs, _ *plan.Applier) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
-							key := dt.MakeDiffKeyFromResource(xr.GetUnstructured())
-							return map[string]*dt.ResourceDiff{key: {
+						CalculateNonRemovalDiffsFn: func(_ context.Context, xr *cmp.Unstructured, _ render.CompositionOutputs, _ *plan.Applier) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
+							key := objref.FromUnstructured(xr.GetUnstructured())
+							return map[objref.Ref]*dt.ResourceDiff{key: {
 								GroupVersionKind: xr.GroupVersionKind(),
 								Namespace:        xr.GetNamespace(),
 								Name:             xr.GetName(),
@@ -1312,7 +1313,7 @@ func TestDefaultDiffProcessor_PerformDiff_Health(t *testing.T) {
 				opts = append(opts, WithInputValidatorFactory(func(dt.Advisories, []*un.Unstructured) InputValidator {
 					return &tu.MockInputValidator{
 						ToRenderFn:       func() []types.ValidatedInput { return []types.ValidatedInput{{Resource: tc.args.input}} },
-						RecordRenderFn:   func(int, map[string]bool, error) {},
+						RecordRenderFn:   func(int, map[objref.Ref]bool, error) {},
 						VerdictsFn:       func([]dt.XRDiffGroup) []error { return []error{tc.args.verdict} },
 						RenderOverlapsFn: func([]dt.XRDiffGroup) []error { return nil },
 					}
@@ -3342,13 +3343,13 @@ func TestDefaultDiffProcessor_ProcessNestedXRs(t *testing.T) {
 				}),
 				WithDiffCalculatorFactory(func(k8.ApplyClient, k8.AccessChecker, xp.ResourceTreeClient, ResourceManager, logging.Logger, compare.Options, DryRunOn, Defaulter, func(*un.Unstructured) bool) DiffCalculator {
 					return &tu.MockDiffCalculator{
-						CalculateNonRemovalDiffsFn: func(_ context.Context, xr *cmp.Unstructured, _ render.CompositionOutputs, _ *plan.Applier) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
+						CalculateNonRemovalDiffsFn: func(_ context.Context, xr *cmp.Unstructured, _ render.CompositionOutputs, _ *plan.Applier) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
 							// Return a simple diff for the XR to make the test pass
-							diffs := make(map[string]*dt.ResourceDiff)
+							diffs := make(map[objref.Ref]*dt.ResourceDiff)
 
 							var rendered types.RenderedResources
 							gvk := xr.GroupVersionKind()
-							resourceID := gvk.Kind + "/" + xr.GetName()
+							resourceID := objref.FromUnstructured(xr.GetUnstructured())
 							diffs[resourceID] = &dt.ResourceDiff{
 								GroupVersionKind: gvk,
 								Name:             xr.GetName(),

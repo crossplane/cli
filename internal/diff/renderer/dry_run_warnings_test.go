@@ -9,6 +9,7 @@ import (
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	tu "github.com/crossplane/cli/v2/internal/diff/testutils"
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 const (
@@ -29,10 +30,10 @@ func unverifiedAddition(kind, name, namespace string, reason dt.DryRunSkipReason
 }
 
 // diffMap keys diffs the way the diff calculator does.
-func diffMap(diffs ...*dt.ResourceDiff) map[string]*dt.ResourceDiff {
-	out := make(map[string]*dt.ResourceDiff, len(diffs))
+func diffMap(diffs ...*dt.ResourceDiff) map[objref.Ref]*dt.ResourceDiff {
+	out := make(map[objref.Ref]*dt.ResourceDiff, len(diffs))
 	for _, d := range diffs {
-		out[d.GetDiffKey()] = d
+		out[d.Ref] = d
 	}
 
 	return out

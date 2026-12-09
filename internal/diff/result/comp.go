@@ -18,6 +18,8 @@ package result
 
 import (
 	corev1 "k8s.io/api/core/v1"
+
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 // XRStatus represents the processing status of an XR in composition diffs.
@@ -258,7 +260,7 @@ type XRImpact struct {
 	// Error is the structured processing error for an XRStatusError impact (nil otherwise), the same
 	// OutputError the command lists in its top-level errors.
 	Error *OutputError
-	Diffs map[string]*ResourceDiff // downstream diffs (nil if unchanged/error)
+	Diffs map[objref.Ref]*ResourceDiff // downstream diffs (nil if unchanged/error)
 	// Health is the live health of the composite and of what it composed, set for a changed or
 	// unchanged composite and zero for an errored or filtered one.
 	Health CompositeHealth

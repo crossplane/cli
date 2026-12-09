@@ -20,6 +20,7 @@ import (
 	"github.com/crossplane/cli/v2/internal/diff/compare"
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	dtypes "github.com/crossplane/cli/v2/internal/diff/types"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/internal/plan"
 	"github.com/crossplane/cli/v2/pkg/render"
 	"github.com/crossplane/cli/v2/pkg/resource"
@@ -33,12 +34,12 @@ type DiffCalculator interface {
 	// CalculateNonRemovalDiffs computes diffs for modified/added resources and returns
 	// what was rendered. This is used by nested XR processing.
 	// Returns: (diffs map, rendered resources, error)
-	CalculateNonRemovalDiffs(ctx context.Context, xr *cmp.Unstructured, desired render.CompositionOutputs, applier *plan.Applier) (map[string]*dt.ResourceDiff, dtypes.RenderedResources, error)
+	CalculateNonRemovalDiffs(ctx context.Context, xr *cmp.Unstructured, desired render.CompositionOutputs, applier *plan.Applier) (map[objref.Ref]*dt.ResourceDiff, dtypes.RenderedResources, error)
 
 	// CalculateRemovedResourceDiffs identifies the composed resources in the cluster that Crossplane
 	// would garbage collect, given what was rendered. This is called after nested XR processing is
 	// complete.
-	CalculateRemovedResourceDiffs(ctx context.Context, xr *un.Unstructured, rendered dtypes.RenderedResources) (map[string]*dt.ResourceDiff, error)
+	CalculateRemovedResourceDiffs(ctx context.Context, xr *un.Unstructured, rendered dtypes.RenderedResources) (map[objref.Ref]*dt.ResourceDiff, error)
 }
 
 // DefaultDiffCalculator implements the DiffCalculator interface.
@@ -330,13 +331,13 @@ func lastAppliedModified(obj *un.Unstructured) ([]byte, error) {
 // An equal composed diff left out of the diffs (see KeepEqualDiffs) is recorded as unchanged instead.
 //
 // Returns: (diffs map, rendered resources, error).
-func (c *DefaultDiffCalculator) CalculateNonRemovalDiffs(ctx context.Context, xr *cmp.Unstructured, desired render.CompositionOutputs, applier *plan.Applier) (map[string]*dt.ResourceDiff, dtypes.RenderedResources, error) {
+func (c *DefaultDiffCalculator) CalculateNonRemovalDiffs(ctx context.Context, xr *cmp.Unstructured, desired render.CompositionOutputs, applier *plan.Applier) (map[objref.Ref]*dt.ResourceDiff, dtypes.RenderedResources, error) {
 	xrName := xr.GetName()
 	c.logger.Debug("Calculating diffs",
 		"xr", xrName,
 		"composedCount", len(desired.ComposedResources))
 
-	diffs := make(map[string]*dt.ResourceDiff)
+	diffs := make(map[objref.Ref]*dt.ResourceDiff)
 
 	var (
 		errs     []error
@@ -358,7 +359,7 @@ func (c *DefaultDiffCalculator) CalculateNonRemovalDiffs(ctx context.Context, xr
 
 	// Always store the XR diff, even when DiffTypeEqual.
 	// We need xrDiff.Current.Raw for removal detection downstream, regardless of whether the XR itself changed.
-	key := xrDiff.GetDiffKey()
+	key := xrDiff.Ref
 	diffs[key] = xrDiff
 
 	// Then calculate diffs for all composed resources
@@ -437,7 +438,7 @@ func (c *DefaultDiffCalculator) CalculateNonRemovalDiffs(ctx context.Context, xr
 			continue
 		}
 
-		diffKey := diff.GetDiffKey()
+		diffKey := diff.Ref
 		if diff.DiffType != dt.DiffTypeEqual || (c.keepEqual != nil && c.keepEqual(un)) {
 			diffs[diffKey] = diff
 		} else {
@@ -448,7 +449,7 @@ func (c *DefaultDiffCalculator) CalculateNonRemovalDiffs(ctx context.Context, xr
 		rendered.AddKey(diffKey)
 		c.logger.Debug("Added resource to rendered resources",
 			"xr", xrName,
-			"diffKey", diffKey,
+			"diffKey", diffKey.DiffKey(),
 			"diffType", diff.DiffType)
 	}
 
@@ -480,13 +481,13 @@ func (c *DefaultDiffCalculator) CalculateNonRemovalDiffs(ctx context.Context, xr
 // The walk covers nested XRs' resources too, each matched against the composite it hangs from in the
 // tree, which is the one that composed it. A composite that was not rendered, such as a nested XR being
 // removed, desires nothing, so what it composed is removed with it.
-func (c *DefaultDiffCalculator) CalculateRemovedResourceDiffs(ctx context.Context, xr *un.Unstructured, rendered dtypes.RenderedResources) (map[string]*dt.ResourceDiff, error) {
+func (c *DefaultDiffCalculator) CalculateRemovedResourceDiffs(ctx context.Context, xr *un.Unstructured, rendered dtypes.RenderedResources) (map[objref.Ref]*dt.ResourceDiff, error) {
 	xrName := xr.GetName()
 	c.logger.Debug("Checking for resources to be removed",
 		"xr", xrName,
 		"renderedResourceCount", len(rendered.Keys()))
 
-	removedDiffs := make(map[string]*dt.ResourceDiff)
+	removedDiffs := make(map[objref.Ref]*dt.ResourceDiff)
 
 	// Try to get the resource tree
 	resourceTree, err := c.treeClient.GetResourceTree(ctx, xr)
@@ -499,7 +500,7 @@ func (c *DefaultDiffCalculator) CalculateRemovedResourceDiffs(ctx context.Contex
 	// is rendered again.
 	renderedIDs := make(map[string]bool, len(rendered.Keys()))
 	for key := range rendered.Keys() {
-		renderedIDs[diffKeyIdentity(key)] = true
+		renderedIDs[refIdentityOf(key)] = true
 	}
 
 	var errs []error
@@ -537,7 +538,7 @@ func (c *DefaultDiffCalculator) CalculateRemovedResourceDiffs(ctx context.Contex
 			}
 
 			if diff != nil {
-				diffKey := diff.GetDiffKey()
+				diffKey := diff.Ref
 				removedDiffs[diffKey] = diff
 			}
 		}

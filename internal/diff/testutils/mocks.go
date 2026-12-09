@@ -21,6 +21,7 @@ import (
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	"github.com/crossplane/cli/v2/internal/diff/types"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/internal/plan"
 	"github.com/crossplane/cli/v2/pkg/render"
 	"github.com/crossplane/cli/v2/pkg/resource"
@@ -259,7 +260,7 @@ type MockDiffProcessor struct {
 	// Function fields for mocking behavior
 	InitializeFn         func(ctx context.Context) error
 	PerformDiffFn        func(ctx context.Context, resources []*un.Unstructured, compositionProvider types.CompositionProvider) (*dt.XRReport, error)
-	DiffSingleResourceFn func(ctx context.Context, res *un.Unstructured, compositionProvider types.CompositionProvider) (map[string]*dt.ResourceDiff, types.RenderedResources, error)
+	DiffSingleResourceFn func(ctx context.Context, res *un.Unstructured, compositionProvider types.CompositionProvider) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error)
 	ResolveCompositeFn   func(ctx context.Context, res *un.Unstructured) (*un.Unstructured, error)
 	CleanupFn            func(ctx context.Context) error
 }
@@ -293,12 +294,12 @@ func (m *MockDiffProcessor) PerformDiff(ctx context.Context, resources []*un.Uns
 }
 
 // DiffSingleResource implements the DiffProcessor.DiffSingleResource method.
-func (m *MockDiffProcessor) DiffSingleResource(ctx context.Context, res *un.Unstructured, compositionProvider types.CompositionProvider) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
+func (m *MockDiffProcessor) DiffSingleResource(ctx context.Context, res *un.Unstructured, compositionProvider types.CompositionProvider) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
 	if m.DiffSingleResourceFn != nil {
 		return m.DiffSingleResourceFn(ctx, res, compositionProvider)
 	}
 
-	return make(map[string]*dt.ResourceDiff), types.RenderedResources{}, nil
+	return make(map[objref.Ref]*dt.ResourceDiff), types.RenderedResources{}, nil
 }
 
 // Cleanup implements the DiffProcessor.Cleanup method.
@@ -370,7 +371,7 @@ func (m *MockDefaulter) Default(ctx context.Context, obj *un.Unstructured) (*un.
 // MockInputValidator Mock input validator, for driving PerformDiff's wiring directly.
 type MockInputValidator struct {
 	ToRenderFn       func() []types.ValidatedInput
-	RecordRenderFn   func(i int, rendered map[string]bool, err error)
+	RecordRenderFn   func(i int, rendered map[objref.Ref]bool, err error)
 	VerdictsFn       func(groups []dt.XRDiffGroup) []error
 	RenderOverlapsFn func(groups []dt.XRDiffGroup) []error
 }
@@ -385,7 +386,7 @@ func (m *MockInputValidator) ToRender() []types.ValidatedInput {
 }
 
 // RecordRender records one render.
-func (m *MockInputValidator) RecordRender(i int, rendered map[string]bool, err error) {
+func (m *MockInputValidator) RecordRender(i int, rendered map[objref.Ref]bool, err error) {
 	if m.RecordRenderFn != nil {
 		m.RecordRenderFn(i, rendered, err)
 	}
@@ -826,8 +827,8 @@ func (m *MockCredentialClient) FetchCompositionCredentials(ctx context.Context, 
 // MockDiffCalculator is a mock implementation of DiffCalculator for testing.
 type MockDiffCalculator struct {
 	CalculateDiffFn                 func(context.Context, *un.Unstructured, *un.Unstructured, *plan.Applier) (*dt.ResourceDiff, error)
-	CalculateNonRemovalDiffsFn      func(context.Context, *cmp.Unstructured, render.CompositionOutputs, *plan.Applier) (map[string]*dt.ResourceDiff, types.RenderedResources, error)
-	CalculateRemovedResourceDiffsFn func(context.Context, *un.Unstructured, types.RenderedResources) (map[string]*dt.ResourceDiff, error)
+	CalculateNonRemovalDiffsFn      func(context.Context, *cmp.Unstructured, render.CompositionOutputs, *plan.Applier) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error)
+	CalculateRemovedResourceDiffsFn func(context.Context, *un.Unstructured, types.RenderedResources) (map[objref.Ref]*dt.ResourceDiff, error)
 }
 
 // CalculateDiff implements DiffCalculator.
@@ -840,7 +841,7 @@ func (m *MockDiffCalculator) CalculateDiff(ctx context.Context, composite *un.Un
 }
 
 // CalculateNonRemovalDiffs implements DiffCalculator.
-func (m *MockDiffCalculator) CalculateNonRemovalDiffs(ctx context.Context, xr *cmp.Unstructured, desired render.CompositionOutputs, applier *plan.Applier) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
+func (m *MockDiffCalculator) CalculateNonRemovalDiffs(ctx context.Context, xr *cmp.Unstructured, desired render.CompositionOutputs, applier *plan.Applier) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
 	if m.CalculateNonRemovalDiffsFn != nil {
 		return m.CalculateNonRemovalDiffsFn(ctx, xr, desired, applier)
 	}
@@ -849,7 +850,7 @@ func (m *MockDiffCalculator) CalculateNonRemovalDiffs(ctx context.Context, xr *c
 }
 
 // CalculateRemovedResourceDiffs implements DiffCalculator.
-func (m *MockDiffCalculator) CalculateRemovedResourceDiffs(ctx context.Context, xr *un.Unstructured, rendered types.RenderedResources) (map[string]*dt.ResourceDiff, error) {
+func (m *MockDiffCalculator) CalculateRemovedResourceDiffs(ctx context.Context, xr *un.Unstructured, rendered types.RenderedResources) (map[objref.Ref]*dt.ResourceDiff, error) {
 	if m.CalculateRemovedResourceDiffsFn != nil {
 		return m.CalculateRemovedResourceDiffsFn(ctx, xr, rendered)
 	}

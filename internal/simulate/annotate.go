@@ -30,6 +30,7 @@ import (
 
 	"github.com/crossplane/cli/v2/internal/diff/compare"
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/internal/plan"
 )
 
@@ -118,7 +119,7 @@ func ReplacedBy(plans *ProviderPlans) func(*dt.ResourceDiff) bool {
 // annotateDiffs returns a copy of diffs with each diff annotated with its
 // provider plan, and whether an equal diff became a change. Unannotated
 // diffs are shared, not copied. A nil map stays nil.
-func annotateDiffs(diffs map[string]*dt.ResourceDiff, plans *ProviderPlans) (map[string]*dt.ResourceDiff, bool) {
+func annotateDiffs(diffs map[objref.Ref]*dt.ResourceDiff, plans *ProviderPlans) (map[objref.Ref]*dt.ResourceDiff, bool) {
 	if diffs == nil {
 		return nil, false
 	}

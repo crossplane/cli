@@ -68,11 +68,11 @@ func TestDefaultDiffRenderer_RenderDiffs(t *testing.T) {
 		notExpected     []string
 	}{
 		"RenderAllDiffTypes": {
-			groups: identitylessGroups(map[string]*dt.ResourceDiff{
-				addedDiff.GetDiffKey():    addedDiff,
-				modifiedDiff.GetDiffKey(): modifiedDiff,
-				removedDiff.GetDiffKey():  removedDiff,
-				equalDiff.GetDiffKey():    equalDiff,
+			groups: identitylessGroups(map[objref.Ref]*dt.ResourceDiff{
+				addedDiff.Ref:    addedDiff,
+				modifiedDiff.Ref: modifiedDiff,
+				removedDiff.Ref:  removedDiff,
+				equalDiff.Ref:    equalDiff,
 			}),
 			options: DiffOptions{
 				UseColors:      false,
@@ -98,8 +98,8 @@ func TestDefaultDiffRenderer_RenderDiffs(t *testing.T) {
 			},
 		},
 		"CompactMode": {
-			groups: identitylessGroups(map[string]*dt.ResourceDiff{
-				modifiedDiff.GetDiffKey(): modifiedDiff,
+			groups: identitylessGroups(map[objref.Ref]*dt.ResourceDiff{
+				modifiedDiff.Ref: modifiedDiff,
 			}),
 			options: DiffOptions{
 				UseColors:      false,
@@ -123,7 +123,7 @@ func TestDefaultDiffRenderer_RenderDiffs(t *testing.T) {
 			},
 		},
 		"EmptyDiffs": {
-			groups: identitylessGroups(map[string]*dt.ResourceDiff{}),
+			groups: identitylessGroups(map[objref.Ref]*dt.ResourceDiff{}),
 			options: DiffOptions{
 				UseColors:      false,
 				AddPrefix:      "+ ",
@@ -136,8 +136,8 @@ func TestDefaultDiffRenderer_RenderDiffs(t *testing.T) {
 			expectedOutputs: []string{},
 		},
 		"OnlyEqualDiffs": {
-			groups: identitylessGroups(map[string]*dt.ResourceDiff{
-				equalDiff.GetDiffKey(): equalDiff,
+			groups: identitylessGroups(map[objref.Ref]*dt.ResourceDiff{
+				equalDiff.Ref: equalDiff,
 			}),
 			options: DiffOptions{
 				UseColors:      false,
@@ -152,10 +152,10 @@ func TestDefaultDiffRenderer_RenderDiffs(t *testing.T) {
 			notExpected:     []string{"TestResource/equal-resource"},
 		},
 		"SummaryOutput": {
-			groups: identitylessGroups(map[string]*dt.ResourceDiff{
-				addedDiff.GetDiffKey():    addedDiff,
-				modifiedDiff.GetDiffKey(): modifiedDiff,
-				removedDiff.GetDiffKey():  removedDiff,
+			groups: identitylessGroups(map[objref.Ref]*dt.ResourceDiff{
+				addedDiff.Ref:    addedDiff,
+				modifiedDiff.Ref: modifiedDiff,
+				removedDiff.Ref:  removedDiff,
 			}),
 			options: DiffOptions{
 				UseColors:      false,
@@ -178,8 +178,8 @@ func TestDefaultDiffRenderer_RenderDiffs(t *testing.T) {
 		// there is nothing to disambiguate.
 		"SingleChangedXRRendersFlat": {
 			groups: []dt.XRDiffGroup{
-				xrGroup("XNopResource", "my-xr", map[string]*dt.ResourceDiff{
-					changedBucket.GetDiffKey(): changedBucket,
+				xrGroup("XNopResource", "my-xr", map[objref.Ref]*dt.ResourceDiff{
+					changedBucket.Ref: changedBucket,
 				}),
 			},
 			options: noColor,
@@ -193,10 +193,10 @@ func TestDefaultDiffRenderer_RenderDiffs(t *testing.T) {
 		// unchanged group says "No changes.", and an aggregate footer tallies all.
 		"MultipleXRsWithUnchanged": {
 			groups: []dt.XRDiffGroup{
-				xrGroup("XNopResource", "first-xr", map[string]*dt.ResourceDiff{
-					changedBucket.GetDiffKey(): changedBucket,
+				xrGroup("XNopResource", "first-xr", map[objref.Ref]*dt.ResourceDiff{
+					changedBucket.Ref: changedBucket,
 				}),
-				xrGroup("XNopResource", "second-xr", map[string]*dt.ResourceDiff{}),
+				xrGroup("XNopResource", "second-xr", map[objref.Ref]*dt.ResourceDiff{}),
 			},
 			options: noColor,
 			expectedOutputs: []string{
@@ -210,8 +210,8 @@ func TestDefaultDiffRenderer_RenderDiffs(t *testing.T) {
 		// section on stdout and is tallied in the footer.
 		"MultipleXRsWithError": {
 			groups: []dt.XRDiffGroup{
-				xrGroup("XNopResource", "ok-xr", map[string]*dt.ResourceDiff{
-					changedBucket.GetDiffKey(): changedBucket,
+				xrGroup("XNopResource", "ok-xr", map[objref.Ref]*dt.ResourceDiff{
+					changedBucket.Ref: changedBucket,
 				}),
 				{
 					XR:  corev1.ObjectReference{APIVersion: "example.org/v1", Kind: "XNopResource", Name: "broken-xr"},
@@ -229,8 +229,8 @@ func TestDefaultDiffRenderer_RenderDiffs(t *testing.T) {
 		// An identity-less group (the composition renderer's reuse) renders flat:
 		// no section header, no aggregate footer.
 		"IdentityLessRendersFlat": {
-			groups: identitylessGroups(map[string]*dt.ResourceDiff{
-				changedBucket.GetDiffKey(): changedBucket,
+			groups: identitylessGroups(map[objref.Ref]*dt.ResourceDiff{
+				changedBucket.Ref: changedBucket,
 			}),
 			options: noColor,
 			expectedOutputs: []string{
@@ -243,10 +243,10 @@ func TestDefaultDiffRenderer_RenderDiffs(t *testing.T) {
 		// three qualifiers together (the design doc's illustrative example).
 		"AllThreeFooterQualifiers": {
 			groups: []dt.XRDiffGroup{
-				xrGroup("XNopResource", "changed-xr", map[string]*dt.ResourceDiff{
-					changedBucket.GetDiffKey(): changedBucket,
+				xrGroup("XNopResource", "changed-xr", map[objref.Ref]*dt.ResourceDiff{
+					changedBucket.Ref: changedBucket,
 				}),
-				xrGroup("XNopResource", "unchanged-xr", map[string]*dt.ResourceDiff{}),
+				xrGroup("XNopResource", "unchanged-xr", map[objref.Ref]*dt.ResourceDiff{}),
 				{
 					XR:  corev1.ObjectReference{APIVersion: "example.org/v1", Kind: "XNopResource", Name: "broken-xr"},
 					Err: &dt.OutputError{ResourceID: "XNopResource/broken-xr", Message: "boom"},
@@ -261,15 +261,15 @@ func TestDefaultDiffRenderer_RenderDiffs(t *testing.T) {
 		// unchanged in the footer.
 		"GroupedEqualOnlyIsUnchanged": {
 			groups: []dt.XRDiffGroup{
-				xrGroup("XNopResource", "equal-xr", map[string]*dt.ResourceDiff{
-					"equal": {
+				xrGroup("XNopResource", "equal-xr", map[objref.Ref]*dt.ResourceDiff{
+					objref.RefOf("example.org/v1", "Bucket", "", "bucket-eq"): {
 						GroupVersionKind: schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: "Bucket"},
 						Name:             "bucket-eq",
 						DiffType:         dt.DiffTypeEqual,
 					},
 				}),
-				xrGroup("XNopResource", "changed-xr", map[string]*dt.ResourceDiff{
-					changedBucket.GetDiffKey(): changedBucket,
+				xrGroup("XNopResource", "changed-xr", map[objref.Ref]*dt.ResourceDiff{
+					changedBucket.Ref: changedBucket,
 				}),
 			},
 			options: noColor,
@@ -284,11 +284,11 @@ func TestDefaultDiffRenderer_RenderDiffs(t *testing.T) {
 			groups: []dt.XRDiffGroup{
 				{
 					XR:    corev1.ObjectReference{Kind: "XNopResource", Name: "same", Namespace: "ns-a"},
-					Diffs: map[string]*dt.ResourceDiff{},
+					Diffs: map[objref.Ref]*dt.ResourceDiff{},
 				},
 				{
 					XR:    corev1.ObjectReference{Kind: "XNopResource", Name: "same", Namespace: "ns-b"},
-					Diffs: map[string]*dt.ResourceDiff{},
+					Diffs: map[objref.Ref]*dt.ResourceDiff{},
 				},
 			},
 			options: noColor,
@@ -303,14 +303,14 @@ func TestDefaultDiffRenderer_RenderDiffs(t *testing.T) {
 		// observable in the total.
 		"MixedIdentityLessFoldsInWithoutHeader": {
 			groups: []dt.XRDiffGroup{
-				xrGroup("XNopResource", "real-xr", map[string]*dt.ResourceDiff{
-					changedBucket.GetDiffKey(): changedBucket,
+				xrGroup("XNopResource", "real-xr", map[objref.Ref]*dt.ResourceDiff{
+					changedBucket.Ref: changedBucket,
 				}),
-				xrGroup("XNopResource", "real-xr-2", map[string]*dt.ResourceDiff{
-					"q": modifiedDiffFor("Queue", "real-queue"),
+				xrGroup("XNopResource", "real-xr-2", map[objref.Ref]*dt.ResourceDiff{
+					modifiedDiffFor("Queue", "real-queue").Ref: modifiedDiffFor("Queue", "real-queue"),
 				}),
-				{Diffs: map[string]*dt.ResourceDiff{
-					"extra": modifiedDiffFor("Topic", "loose-topic"),
+				{Diffs: map[objref.Ref]*dt.ResourceDiff{
+					modifiedDiffFor("Topic", "loose-topic").Ref: modifiedDiffFor("Topic", "loose-topic"),
 				}},
 			},
 			options: noColor,
@@ -329,9 +329,9 @@ func TestDefaultDiffRenderer_RenderDiffs(t *testing.T) {
 
 		// A replaced diff's header says so, and the summary counts it.
 		"ReplacedHeaderAndSummary": {
-			groups: identitylessGroups(map[string]*dt.ResourceDiff{
-				addedDiff.GetDiffKey():    addedDiff,
-				modifiedDiff.GetDiffKey(): modifiedDiff,
+			groups: identitylessGroups(map[objref.Ref]*dt.ResourceDiff{
+				addedDiff.Ref:    addedDiff,
+				modifiedDiff.Ref: modifiedDiff,
 			}),
 			options: replacing(noColor, "modified-resource"),
 			expectedOutputs: []string{
@@ -343,11 +343,11 @@ func TestDefaultDiffRenderer_RenderDiffs(t *testing.T) {
 		// The hook reaches every summary: each section's, and the footer's.
 		"ReplacedGroupedSummaries": {
 			groups: []dt.XRDiffGroup{
-				xrGroup("XNopResource", "first-xr", map[string]*dt.ResourceDiff{
-					changedBucket.GetDiffKey(): changedBucket,
+				xrGroup("XNopResource", "first-xr", map[objref.Ref]*dt.ResourceDiff{
+					changedBucket.Ref: changedBucket,
 				}),
-				xrGroup("XNopResource", "second-xr", map[string]*dt.ResourceDiff{
-					"q": modifiedDiffFor("Queue", "real-queue"),
+				xrGroup("XNopResource", "second-xr", map[objref.Ref]*dt.ResourceDiff{
+					modifiedDiffFor("Queue", "real-queue").Ref: modifiedDiffFor("Queue", "real-queue"),
 				}),
 			},
 			options: replacing(noColor, "my-xr-bucket"),
@@ -361,8 +361,8 @@ func TestDefaultDiffRenderer_RenderDiffs(t *testing.T) {
 		},
 		// An equal diff renders nothing, so it is never reported replaced.
 		"ReplacedEqualIsSkipped": {
-			groups: identitylessGroups(map[string]*dt.ResourceDiff{
-				equalDiff.GetDiffKey(): equalDiff,
+			groups: identitylessGroups(map[objref.Ref]*dt.ResourceDiff{
+				equalDiff.Ref: equalDiff,
 			}),
 			options:     replacing(noColor, "equal-resource"),
 			notExpected: []string{"requires replacement", "Summary:"},
@@ -445,7 +445,7 @@ func TestDefaultDiffRenderer_RenderDiffs_WithErrors(t *testing.T) {
 
 			renderer := NewDiffRenderer(logger, opts)
 
-			err := renderer.RenderDiffs(identitylessGroups(map[string]*dt.ResourceDiff{}), tt.errs, nil)
+			err := renderer.RenderDiffs(identitylessGroups(map[objref.Ref]*dt.ResourceDiff{}), tt.errs, nil)
 			if err != nil {
 				t.Fatalf("RenderDiffs() failed with error: %v", err)
 			}
@@ -471,13 +471,13 @@ func replacing(opts DiffOptions, names ...string) DiffOptions {
 func TestDefaultDiffRenderer_renderDiffList_SameKindNameDifferentNamespaces(t *testing.T) {
 	namespaces := []string{"ns-a", "ns-b", "ns-c", "ns-d", "ns-e", "ns-f", "ns-g", "ns-h"}
 
-	diffs := make(map[string]*dt.ResourceDiff, len(namespaces))
+	diffs := make(map[objref.Ref]*dt.ResourceDiff, len(namespaces))
 
 	for _, ns := range namespaces {
 		d := modifiedDiffFor("Bucket", "same")
 		d.Namespace = ns
 		d.LineDiffs = []diffmatchpatch.Diff{{Type: diffmatchpatch.DiffInsert, Text: "namespace: " + ns}}
-		diffs[d.GetDiffKey()] = d
+		diffs[d.Ref] = d
 	}
 
 	render := func() string {
@@ -506,8 +506,8 @@ func TestDefaultDiffRenderer_renderDiffList_SameKindNameDifferentNamespaces(t *t
 // nothing replaced renders exactly what no hook does.
 func TestDefaultDiffRenderer_NilReplacedIsUnchanged(t *testing.T) {
 	groups := []dt.XRDiffGroup{
-		xrGroup("XNopResource", "first-xr", map[string]*dt.ResourceDiff{"b": modifiedDiffFor("Bucket", "b")}),
-		xrGroup("XNopResource", "second-xr", map[string]*dt.ResourceDiff{"q": modifiedDiffFor("Queue", "q")}),
+		xrGroup("XNopResource", "first-xr", map[objref.Ref]*dt.ResourceDiff{modifiedDiffFor("Bucket", "b").Ref: modifiedDiffFor("Bucket", "b")}),
+		xrGroup("XNopResource", "second-xr", map[objref.Ref]*dt.ResourceDiff{modifiedDiffFor("Queue", "q").Ref: modifiedDiffFor("Queue", "q")}),
 	}
 
 	render := func(opts DiffOptions) string {
@@ -540,7 +540,7 @@ func modifiedDiffFor(kind, name string) *dt.ResourceDiff {
 }
 
 // xrGroup builds an identity-bearing XRDiffGroup for the given input XR kind/name.
-func xrGroup(kind, name string, diffs map[string]*dt.ResourceDiff) dt.XRDiffGroup {
+func xrGroup(kind, name string, diffs map[objref.Ref]*dt.ResourceDiff) dt.XRDiffGroup {
 	return dt.XRDiffGroup{
 		XR:    corev1.ObjectReference{APIVersion: "example.org/v1", Kind: kind, Name: name},
 		Diffs: diffs,

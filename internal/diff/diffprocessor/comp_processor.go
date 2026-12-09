@@ -43,18 +43,19 @@ import (
 	"github.com/crossplane/cli/v2/internal/diff/ref"
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	dtypes "github.com/crossplane/cli/v2/internal/diff/types"
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 // XRDiffResult captures the result of processing a single XR against a composition.
 type XRDiffResult struct {
 	// Diffs contains the downstream resource diffs for this XR (keyed by resource ID).
 	// Empty map means no changes detected.
-	Diffs map[string]*dt.ResourceDiff
+	Diffs map[objref.Ref]*dt.ResourceDiff
 	// Error contains any error that occurred while processing this XR.
 	// nil means processing was successful.
 	Error error
 	// unchanged holds the unchanged renderings Diffs leaves out, for the overlap check only.
-	unchanged map[string]*dt.ResourceDiff
+	unchanged map[objref.Ref]*dt.ResourceDiff
 	// health is the live health the render read, computed as the XR is diffed so that the live objects
 	// are not retained until impact analysis.
 	health dt.CompositeHealth
@@ -484,7 +485,7 @@ func (p *DefaultCompDiffProcessor) processSingleComposition(ctx context.Context,
 	// A claim not known to be pinned or not carries that error the same way, as its own result.
 	if len(unresolvedXRs) > 0 {
 		if pinnedXRs == nil {
-			pinnedXRs = make(map[string]pinnedResolution, len(unresolvedXRs))
+			pinnedXRs = make(map[objref.Ref]pinnedResolution, len(unresolvedXRs))
 		}
 
 		maps.Copy(pinnedXRs, unresolvedXRs)
@@ -513,8 +514,8 @@ func (p *DefaultCompDiffProcessor) processSingleComposition(ctx context.Context,
 	// pin apply to the claim's render, which is handed the backing XR (see collectXRDiffs): the claim's
 	// spec, policy included, is what Crossplane syncs into that XR, so only the claim's own pin, resolved
 	// for that synced XR, does.
-	maps.DeleteFunc(repointingXRs, func(key string, _ bool) bool { return !slices.ContainsFunc(keptXRs, isKey(key)) })
-	maps.DeleteFunc(pinnedXRs, func(key string, _ pinnedResolution) bool { return !slices.ContainsFunc(keptXRs, isKey(key)) })
+	maps.DeleteFunc(repointingXRs, func(key objref.Ref, _ bool) bool { return !slices.ContainsFunc(keptXRs, isKey(key)) })
+	maps.DeleteFunc(pinnedXRs, func(key objref.Ref, _ pinnedResolution) bool { return !slices.ContainsFunc(keptXRs, isKey(key)) })
 
 	if comparison.changed() {
 		result.RevisionImpact.RepointedComposites = len(repointingXRs)
@@ -614,9 +615,9 @@ func (p *DefaultCompDiffProcessor) processSingleComposition(ctx context.Context,
 
 	composites := make([]renderedComposite, 0, len(keptXRs))
 	for _, xr := range keptXRs {
-		if r := xrResults[dt.MakeDiffKeyFromResource(xr)]; r != nil && !r.HasError() {
+		if r := xrResults[objref.FromUnstructured(xr)]; r != nil && !r.HasError() {
 			group := dt.XRDiffGroup{XR: objectRef(xr), Diffs: r.Diffs}
-			composites = append(composites, renderedComposite{xr: xr, group: withUnchanged([]dt.XRDiffGroup{group}, []map[string]*dt.ResourceDiff{r.unchanged})[0]})
+			composites = append(composites, renderedComposite{xr: xr, group: withUnchanged([]dt.XRDiffGroup{group}, []map[objref.Ref]*dt.ResourceDiff{r.unchanged})[0]})
 		}
 	}
 
@@ -627,7 +628,7 @@ func (p *DefaultCompDiffProcessor) processSingleComposition(ctx context.Context,
 	// --include-pinned kept although its Manual policy pins it, or a claim whose pin could not be read,
 	// which is not marked Pinned because whether it is pinned is unknown.
 	for i, xr := range keptXRs {
-		key := dt.MakeDiffKeyFromResource(xr)
+		key := objref.FromUnstructured(xr)
 		_, unknown := unresolvedXRs[key]
 		keptImpacts[i].Pinned = !repointingXRs[key] && !unknown
 
@@ -652,9 +653,9 @@ type renderedComposite struct {
 	group dt.XRDiffGroup
 }
 
-// isKey returns a predicate matching the resource whose dt.MakeDiffKeyFromResource is key.
-func isKey(key string) func(*un.Unstructured) bool {
-	return func(res *un.Unstructured) bool { return dt.MakeDiffKeyFromResource(res) == key }
+// isKey returns a predicate matching the resource whose objref.FromUnstructured is key.
+func isKey(key objref.Ref) func(*un.Unstructured) bool {
+	return func(res *un.Unstructured) bool { return objref.FromUnstructured(res) == key }
 }
 
 // objectRef is res's object reference, as an impact or group names it.
@@ -727,13 +728,13 @@ func overlapGroups(composites []renderedComposite) []dt.XRDiffGroup {
 // or empty when that is not predictable; revisionLabels is the label set that revision would carry. See
 // cliCompositionRevision for which composites are rendered with that name.
 //
-// pinned, keyed by dt.MakeDiffKeyFromResource, holds the composites rendered against their own pinned
+// pinned, keyed by objref.FromUnstructured, holds the composites rendered against their own pinned
 // revision instead of cliComp, each with the key of the composite its render resolves the composition
 // for; see pinnedFunctionChangeXRs.
 //
 // run holds the run's Compositions by name; a nested XR of another type is rendered with its own from
 // there when the run has it (see runCompositionFor).
-func (p *DefaultCompDiffProcessor) collectXRDiffs(ctx context.Context, xrs []*un.Unstructured, cliComp *apiextensionsv1.Composition, revisionName string, revisionLabels map[string]string, pinned map[string]pinnedResolution, run map[string]runComposition) map[string]*XRDiffResult {
+func (p *DefaultCompDiffProcessor) collectXRDiffs(ctx context.Context, xrs []*un.Unstructured, cliComp *apiextensionsv1.Composition, revisionName string, revisionLabels map[string]string, pinned map[objref.Ref]pinnedResolution, run map[string]runComposition) map[objref.Ref]*XRDiffResult {
 	// Extract the target GVK from the CLI composition's compositeTypeRef
 	cliCompTargetAPIVersion := cliComp.Spec.CompositeTypeRef.APIVersion
 	cliCompTargetKind := cliComp.Spec.CompositeTypeRef.Kind
@@ -752,16 +753,16 @@ func (p *DefaultCompDiffProcessor) collectXRDiffs(ctx context.Context, xrs []*un
 	// (resolved by DiffComposition via either preflight or FindComposites default-discovery).
 	// These should always use the CLI composition. Namespace is included in the key to avoid
 	// collisions between resources with the same name in different namespaces.
-	rootResourceKeys := make(map[string]bool)
+	rootResourceKeys := make(map[objref.Ref]bool)
 
 	for _, xr := range xrs {
-		key := dt.MakeDiffKeyFromResource(xr)
+		key := objref.FromUnstructured(xr)
 		rootResourceKeys[key] = true
 	}
 
 	// The provider is handed the composite the pin was resolved for, which for a claim is its backing
 	// XR, so it looks pins up under that composite's key.
-	pinnedComposites := make(map[string]dtypes.ResolvedComposition, len(pinned))
+	pinnedComposites := make(map[objref.Ref]dtypes.ResolvedComposition, len(pinned))
 	for _, pin := range pinned {
 		if pin.err == nil {
 			pinnedComposites[pin.composite] = pin.resolved
@@ -785,7 +786,7 @@ func (p *DefaultCompDiffProcessor) collectXRDiffs(ctx context.Context, xrs []*un
 
 		// Check 1: Is this a root-level resource (XR or Claim supplied as affectedXRs to this composition)?
 		// Root-level resources always use the CLI composition, even claims whose GVK differs from the XR type.
-		key := dt.MakeDiffKeyFromResource(res)
+		key := objref.FromUnstructured(res)
 		if pin, ok := pinnedComposites[key]; ok {
 			p.config.Logger.Debug("Resource is pinned to a revision calling a changed function, using that revision",
 				"resource", resourceID,
@@ -824,18 +825,18 @@ func (p *DefaultCompDiffProcessor) collectXRDiffs(ctx context.Context, xrs []*un
 		return p.runCompositionFor(ctx, res, run)
 	}
 
-	results := make(map[string]*XRDiffResult)
+	results := make(map[objref.Ref]*XRDiffResult)
 
 	for i, xr := range xrs {
-		resourceID := dt.MakeDiffKeyFromResource(xr)
+		resourceID := objref.FromUnstructured(xr)
 		// The composition prefix tells apart composites of the same name when
 		// several compositions are simulated in one run.
-		p.config.Progress.Report(i, len(xrs), cliComp.GetName()+": "+resourceID)
+		p.config.Progress.Report(i, len(xrs), cliComp.GetName()+": "+resourceID.DiffKey())
 
 		if pin, ok := pinned[resourceID]; ok && pin.err != nil {
 			results[resourceID] = &XRDiffResult{
-				Diffs: make(map[string]*dt.ResourceDiff),
-				Error: errors.Wrapf(pin.err, "unable to process resource %s", resourceID),
+				Diffs: make(map[objref.Ref]*dt.ResourceDiff),
+				Error: errors.Wrapf(pin.err, "unable to process resource %s", resourceID.DiffKey()),
 			}
 
 			continue
@@ -846,12 +847,12 @@ func (p *DefaultCompDiffProcessor) collectXRDiffs(ctx context.Context, xrs []*un
 		err = p.config.afterXR(ctx, xrCtx, diffs, err)
 		cancel()
 		if err != nil {
-			p.config.Logger.Debug("Failed to process resource", "resource", resourceID, "error", err)
+			p.config.Logger.Debug("Failed to process resource", "resource", resourceID.DiffKey(), "error", err)
 
 			// Store the error in the result
 			results[resourceID] = &XRDiffResult{
-				Diffs: make(map[string]*dt.ResourceDiff),
-				Error: errors.Wrapf(err, "unable to process resource %s", resourceID),
+				Diffs: make(map[objref.Ref]*dt.ResourceDiff),
+				Error: errors.Wrapf(err, "unable to process resource %s", resourceID.DiffKey()),
 			}
 		} else {
 			// Store successful result with diffs
@@ -871,13 +872,13 @@ type pinnedResolution struct {
 	resolved dtypes.ResolvedComposition
 	err      error
 
-	// composite is the dt.MakeDiffKeyFromResource of the composite the render resolves the composition
+	// composite is the objref.Ref of the composite the render resolves the composition
 	// for: the XR itself or, for a claim, its backing XR (see DiffProcessor.ResolveComposite).
-	composite string
+	composite objref.Ref
 }
 
 // anyResolved reports whether any pinned lookup succeeded.
-func anyResolved(m map[string]pinnedResolution) bool {
+func anyResolved(m map[objref.Ref]pinnedResolution) bool {
 	for _, r := range m {
 		if r.err == nil {
 			return true
@@ -891,7 +892,7 @@ func anyResolved(m map[string]pinnedResolution) bool {
 // pipeline calls a changed function. Such an XR is not unaffected by applying the project: the revision
 // it runs is unchanged, but the function it calls is not, so it is kept and rendered against that
 // revision instead of the diffed composition. It returns those XRs' resolutions (keyed by
-// dt.MakeDiffKeyFromResource), kept with the moved XRs appended, and dropped without them.
+// objref.FromUnstructured), kept with the moved XRs appended, and dropped without them.
 //
 // The revision is looked up for the composite the render resolves the composition for: the XR itself
 // or, for a Manual claim, its backing XR with the claim synced in, whose pin is the claim's.
@@ -901,13 +902,13 @@ func anyResolved(m map[string]pinnedResolution) bool {
 // A failed lookup is that XR's own error (a kept XR whose result is the error), not the run's. So with
 // changed functions set, a failed revision lookup makes every Manual XR, claims included, a per-XR error
 // where upstream would filter it.
-func (p *DefaultCompDiffProcessor) pinnedFunctionChangeXRs(ctx context.Context, kept []*un.Unstructured, dropped []filteredXR) (map[string]pinnedResolution, []*un.Unstructured, []filteredXR) {
+func (p *DefaultCompDiffProcessor) pinnedFunctionChangeXRs(ctx context.Context, kept []*un.Unstructured, dropped []filteredXR) (map[objref.Ref]pinnedResolution, []*un.Unstructured, []filteredXR) {
 	if len(p.config.ChangedFunctions) == 0 || p.config.IncludeManual {
 		return nil, kept, dropped
 	}
 
 	var (
-		pinned    map[string]pinnedResolution
+		pinned    map[objref.Ref]pinnedResolution
 		remaining []filteredXR
 	)
 
@@ -930,15 +931,15 @@ func (p *DefaultCompDiffProcessor) pinnedFunctionChangeXRs(ctx context.Context, 
 		}
 
 		if pinned == nil {
-			pinned = make(map[string]pinnedResolution)
+			pinned = make(map[objref.Ref]pinnedResolution)
 		}
 
 		pin := pinnedResolution{resolved: resolved, err: errors.Wrapf(err, "cannot resolve the revision %s is pinned to", d.xr.GetName())}
 		if err == nil {
-			pin.composite = dt.MakeDiffKeyFromResource(composite)
+			pin.composite = objref.FromUnstructured(composite)
 		}
 
-		pinned[dt.MakeDiffKeyFromResource(d.xr)] = pin
+		pinned[objref.FromUnstructured(d.xr)] = pin
 		kept = append(kept, d.xr)
 	}
 
@@ -1478,20 +1479,20 @@ type filteredXR struct {
 // which also cover exclusions unrelated to update policy (e.g. XRs being deleted). A malformed
 // compositionRevisionSelector is a hard error (accuracy over guessing).
 //
-// `repointing` is the set of kept XRs (keyed by dt.MakeDiffKeyFromResource) that would genuinely
+// `repointing` is the set of kept XRs (keyed by objref.FromUnstructured) that would genuinely
 // re-point at the resulting revision, which is not the same as the kept set: --include-pinned keeps a Manual-policy XR for analysis even though it
 // stays pinned to whatever compositionRevisionRef already names. See classifyXR and issue #479.
 //
 // `unresolved`, keyed the same way, holds the kept Manual claims whose backing XR could not be resolved
 // to tell whether they are pinned (see xrDisposition.unresolved), each with its error: that claim's own
 // result, not the run's.
-func (p *DefaultCompDiffProcessor) partitionXRsByUpdatePolicy(ctx context.Context, xrs []*un.Unstructured, newComp *un.Unstructured, pred predictedRevision) (kept []*un.Unstructured, dropped []filteredXR, repointing map[string]bool, unresolved map[string]pinnedResolution, err error) {
+func (p *DefaultCompDiffProcessor) partitionXRsByUpdatePolicy(ctx context.Context, xrs []*un.Unstructured, newComp *un.Unstructured, pred predictedRevision) (kept []*un.Unstructured, dropped []filteredXR, repointing map[objref.Ref]bool, unresolved map[objref.Ref]pinnedResolution, err error) {
 	// The selector is matched against the label set the new revision would carry (composition labels
 	// plus the stamped crossplane.io/composition-name and crossplane.io/composition-hash), while
 	// mismatch messages display the user's own composition labels; see predictedRevisionLabels and
 	// xp.XRRevisionSelectorMatch.
 	targetLabels := predictedRevisionLabels(newComp, pred)
-	repointing = make(map[string]bool, len(xrs))
+	repointing = make(map[objref.Ref]bool, len(xrs))
 	compLabels := newComp.GetLabels()
 	xrKind, _, _ := un.NestedString(newComp.Object, "spec", "compositeTypeRef", "kind")
 
@@ -1507,12 +1508,12 @@ func (p *DefaultCompDiffProcessor) partitionXRsByUpdatePolicy(ctx context.Contex
 		}
 
 		kept = append(kept, xr)
-		key := dt.MakeDiffKeyFromResource(xr)
+		key := objref.FromUnstructured(xr)
 
 		switch {
 		case disposition.unresolved != nil:
 			if unresolved == nil {
-				unresolved = make(map[string]pinnedResolution)
+				unresolved = make(map[objref.Ref]pinnedResolution)
 			}
 
 			unresolved[key] = pinnedResolution{err: disposition.unresolved}
@@ -1696,13 +1697,13 @@ func (c filterCounts) applyTo(summary *dt.AffectedResourcesSummary) {
 
 // unresolvedImpacts builds the XRStatusError impacts, in xrs' order, of the composites in xrs that
 // unresolved holds (see partitionXRsByUpdatePolicy), without rendering anything.
-func (p *DefaultCompDiffProcessor) unresolvedImpacts(xrs []*un.Unstructured, unresolved map[string]pinnedResolution) ([]dt.XRImpact, dt.AffectedResourcesSummary) {
+func (p *DefaultCompDiffProcessor) unresolvedImpacts(xrs []*un.Unstructured, unresolved map[objref.Ref]pinnedResolution) ([]dt.XRImpact, dt.AffectedResourcesSummary) {
 	var errored []*un.Unstructured
 
-	results := make(map[string]*XRDiffResult, len(unresolved))
+	results := make(map[objref.Ref]*XRDiffResult, len(unresolved))
 
 	for _, xr := range xrs {
-		key := dt.MakeDiffKeyFromResource(xr)
+		key := objref.FromUnstructured(xr)
 		if u, ok := unresolved[key]; ok {
 			errored = append(errored, xr)
 			results[key] = &XRDiffResult{Error: u.err}
@@ -1713,7 +1714,7 @@ func (p *DefaultCompDiffProcessor) unresolvedImpacts(xrs []*un.Unstructured, unr
 }
 
 // buildImpactAnalysis builds the impact analysis and summary from XR results.
-func (p *DefaultCompDiffProcessor) buildImpactAnalysis(xrs []*un.Unstructured, results map[string]*XRDiffResult) ([]dt.XRImpact, dt.AffectedResourcesSummary) {
+func (p *DefaultCompDiffProcessor) buildImpactAnalysis(xrs []*un.Unstructured, results map[objref.Ref]*XRDiffResult) ([]dt.XRImpact, dt.AffectedResourcesSummary) {
 	impacts := make([]dt.XRImpact, 0, len(xrs))
 	summary := dt.AffectedResourcesSummary{
 		Total: len(xrs),
@@ -1728,7 +1729,7 @@ func (p *DefaultCompDiffProcessor) buildImpactAnalysis(xrs []*un.Unstructured, r
 	}
 
 	for _, xr := range xrs {
-		resourceID := dt.MakeDiffKeyFromResource(xr)
+		resourceID := objref.FromUnstructured(xr)
 		result := results[resourceID]
 
 		impact := dt.XRImpact{ObjectReference: objectRef(xr), ComposedBy: parentCompositeRef(xr, byIdentity)}

@@ -230,7 +230,7 @@ type assembler struct {
 	errors   []Error
 	// listed holds, per resource, the unredacted changes already planned,
 	// so a change two inputs reach identically is listed once.
-	listed map[string][]listedChange
+	listed map[objref.Ref][]listedChange
 }
 
 type listedChange struct {
@@ -243,7 +243,7 @@ type listedChange struct {
 }
 
 func newAssembler(provider *ProviderPlans, keep func(*unstructured.Unstructured) bool) *assembler {
-	return &assembler{provider: provider, keep: keep, plans: []*plan.ResourcePlan{}, listed: map[string][]listedChange{}}
+	return &assembler{provider: provider, keep: keep, plans: []*plan.ResourcePlan{}, listed: map[objref.Ref][]listedChange{}}
 }
 
 // addComposite adds c with the live health h the engine read for it.
@@ -295,7 +295,7 @@ func (a *assembler) run() health.Run {
 // addDiffs adds a plan per diff, in the structured renderer's canonical order.
 // It reports whether a provider plan changed any of them, which the engine's
 // verdict alone does not show.
-func (a *assembler) addDiffs(diffs map[string]*dt.ResourceDiff, composite *plan.ResourceRef) bool {
+func (a *assembler) addDiffs(diffs map[objref.Ref]*dt.ResourceDiff, composite *plan.ResourceRef) bool {
 	changed := false
 	for _, d := range slices.SortedFunc(maps.Values(diffs), diffOrder) {
 		changed = a.addDiff(d, composite) || changed
@@ -310,7 +310,7 @@ func (a *assembler) addDiffs(diffs map[string]*dt.ResourceDiff, composite *plan.
 // listed, as the structured renderer's flat view lists them. It reports
 // whether the merged plan is a change, listed or not.
 func (a *assembler) addDiff(d *dt.ResourceDiff, composite *plan.ResourceRef) bool {
-	key := d.GetDiffKey()
+	key := d.Ref
 	p := merge(d, resourcePlan(d), a.provider.For(d), a.keep)
 	if p == nil {
 		return false
@@ -506,7 +506,7 @@ func diffOrder(a, b *dt.ResourceDiff) int {
 	return cmp.Or(
 		cmp.Compare(a.Kind, b.Kind),
 		cmp.Compare(a.Name, b.Name),
-		cmp.Compare(a.GetDiffKey(), b.GetDiffKey()),
+		cmp.Compare(a.DiffKey(), b.DiffKey()),
 	)
 }
 

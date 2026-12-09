@@ -52,6 +52,7 @@ import (
 	difftypes "github.com/crossplane/cli/v2/internal/diff/types"
 	"github.com/crossplane/cli/v2/internal/exitcode"
 	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/internal/plan"
 	"github.com/crossplane/cli/v2/internal/terminal"
 	xprender "github.com/crossplane/cli/v2/pkg/render"
@@ -365,7 +366,7 @@ func TestSimulateRenderReports(t *testing.T) {
 		Desired:   dt.ResourceViews{Raw: cm, Clean: cm},
 		LineDiffs: []diffmatchpatch.Diff{{Type: diffmatchpatch.DiffInsert, Text: "data:\n  k: v\n"}},
 	}
-	xrReport := &dt.XRReport{Groups: []dt.XRDiffGroup{{XR: xr, Diffs: map[string]*dt.ResourceDiff{added.GetDiffKey(): added}}}}
+	xrReport := &dt.XRReport{Groups: []dt.XRDiffGroup{{XR: xr, Diffs: map[objref.Ref]*dt.ResourceDiff{added.Ref: added}}}}
 	compReport := &dt.CompDiffOutput{Compositions: []dt.CompositionDiff{{
 		Name:           "net",
 		RevisionImpact: dt.RevisionImpact{ChangeScope: "spec", CreatesRevision: true, RepointedComposites: 1},

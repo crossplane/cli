@@ -31,6 +31,7 @@ import (
 	k8 "github.com/crossplane/cli/v2/internal/diff/client/kubernetes"
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	"github.com/crossplane/cli/v2/internal/diff/types"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/pkg/render"
 )
 
@@ -55,7 +56,7 @@ type DiffProcessor interface {
 	// produced: the unchanged renderings its diffs leave out (see
 	// DefaultDiffCalculator.CalculateNonRemovalDiffs), which only the render-overlap check consumes,
 	// and the live objects health is read from.
-	DiffSingleResource(ctx context.Context, res *un.Unstructured, compositionProvider types.CompositionProvider) (map[string]*dt.ResourceDiff, types.RenderedResources, error)
+	DiffSingleResource(ctx context.Context, res *un.Unstructured, compositionProvider types.CompositionProvider) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error)
 
 	// ResolveComposite returns the composite DiffSingleResource hands its composition provider for res:
 	// the defaulted effective composite (see CompositeResolver), which for a claim is its backing XR.
@@ -248,11 +249,11 @@ func (p *DefaultDiffProcessor) PerformDiff(ctx context.Context, resources []*un.
 	toRender := validator.ToRender()
 
 	// unchanged holds, by group, the unchanged renderings its diffs leave out, for the overlap check.
-	unchanged := make([]map[string]*dt.ResourceDiff, len(toRender))
+	unchanged := make([]map[objref.Ref]*dt.ResourceDiff, len(toRender))
 
 	for i, in := range toRender {
 		res := in.Resource
-		p.config.Progress.Report(i, len(toRender), dt.MakeDiffKeyFromResource(res))
+		p.config.Progress.Report(i, len(toRender), objref.FromUnstructured(res).DiffKey())
 
 		// Attribute the group to the name the XR is rendered under. A synthesized one (generateName
 		// only) is shown the way the diff formatter shows it, "<generateName>(generated)", so the
@@ -369,7 +370,7 @@ func (p *DefaultDiffProcessor) PerformDiff(ctx context.Context, resources []*un.
 // DiffSingleResource handles one resource at a time and returns its diffs.
 // The compositionProvider function is called to obtain the composition to use for rendering.
 // This is the public method for top-level XR diffing, which enables removal detection.
-func (p *DefaultDiffProcessor) DiffSingleResource(ctx context.Context, res *un.Unstructured, compositionProvider types.CompositionProvider) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
+func (p *DefaultDiffProcessor) DiffSingleResource(ctx context.Context, res *un.Unstructured, compositionProvider types.CompositionProvider) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
 	return p.diffSingleResourceInternal(ctx, res, compositionProvider, nil, nil, true, 0, false)
 }
 
@@ -422,7 +423,7 @@ func (p *DefaultDiffProcessor) resolveComposite(ctx context.Context, authoredXR 
 // and so on. It must be threaded through the recursion for MaxNestedDepth to bound it at all.
 // userSupplied is true for the user's input (PerformDiff) and false for cluster-sourced and nested XRs;
 // see resolveApplier.
-func (p *DefaultDiffProcessor) diffSingleResourceInternal(ctx context.Context, res *un.Unstructured, compositionProvider types.CompositionProvider, parentXR *cmp.Unstructured, existing *un.Unstructured, detectRemovals bool, depth int, userSupplied bool) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
+func (p *DefaultDiffProcessor) diffSingleResourceInternal(ctx context.Context, res *un.Unstructured, compositionProvider types.CompositionProvider, parentXR *cmp.Unstructured, existing *un.Unstructured, detectRemovals bool, depth int, userSupplied bool) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
 	resourceID := fmt.Sprintf("%s/%s", res.GetKind(), res.GetName())
 	p.config.Logger.Debug("Processing resource", "resource", resourceID, "namespace", res.GetNamespace())
 
@@ -553,7 +554,7 @@ func (p *DefaultDiffProcessor) diffSingleResourceInternal(ctx context.Context, r
 	// which is only available on the existing cluster XR, not the modified XR from the input file.
 	var existingXR *cmp.Unstructured
 
-	xrDiffKey := dt.MakeDiffKeyFromResource(&authoredXR.Unstructured)
+	xrDiffKey := objref.FromUnstructured(&authoredXR.Unstructured)
 	if xrDiff, ok := diffs[xrDiffKey]; ok && xrDiff.Current.Raw != nil {
 		// Convert from unstructured.Unstructured to composite.Unstructured
 		existingXR = cmp.New()
@@ -732,14 +733,14 @@ func (p *DefaultDiffProcessor) ProcessNestedXRs(
 	parentXR *cmp.Unstructured,
 	observedResources []cpd.Unstructured,
 	depth int,
-) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
+) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
 	p.config.Logger.Debug("Processing nested XRs",
 		"parentResource", parentResourceID,
 		"composedResourceCount", len(composedResources),
 		"observedResourcesCount", len(observedResources),
 		"depth", depth)
 
-	allDiffs := make(map[string]*dt.ResourceDiff)
+	allDiffs := make(map[objref.Ref]*dt.ResourceDiff)
 
 	var allRendered types.RenderedResources
 
@@ -939,7 +940,7 @@ func (p *DefaultDiffProcessor) RenderToStableState(
 	}
 
 	// Track required resources with deduplication
-	requiredResources := make(map[string]un.Unstructured)
+	requiredResources := make(map[objref.Ref]un.Unstructured)
 
 	// Track observed resources (modified when synthesizeReady=true)
 	observed := observedResources

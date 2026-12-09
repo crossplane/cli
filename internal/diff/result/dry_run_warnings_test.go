@@ -20,6 +20,8 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 const (
@@ -53,10 +55,10 @@ func storedAt(d *ResourceDiff, version, storageVersion string) *ResourceDiff {
 }
 
 // diffMap keys diffs the way the diff calculator does.
-func diffMap(diffs ...*ResourceDiff) map[string]*ResourceDiff {
-	out := make(map[string]*ResourceDiff, len(diffs))
+func diffMap(diffs ...*ResourceDiff) map[objref.Ref]*ResourceDiff {
+	out := make(map[objref.Ref]*ResourceDiff, len(diffs))
 	for _, d := range diffs {
-		out[d.GetDiffKey()] = d
+		out[d.Ref] = d
 	}
 
 	return out
@@ -69,12 +71,12 @@ func diffMap(diffs ...*ResourceDiff) map[string]*ResourceDiff {
 func TestDryRunWarnings(t *testing.T) {
 	tests := map[string]struct {
 		reason   string
-		diffSets []map[string]*ResourceDiff
+		diffSets []map[objref.Ref]*ResourceDiff
 		want     []OutputWarning
 	}{
 		"ForbiddenCollapsesPerGVKAndNamespace": {
 			reason: "Four denied additions across three GVK+namespace groups raise three warnings, each counting its resources.",
-			diffSets: []map[string]*ResourceDiff{diffMap(
+			diffSets: []map[objref.Ref]*ResourceDiff{diffMap(
 				unverifiedAddition("TestResource", "a", "ns-a", DryRunSkipForbidden, "no create"),
 				unverifiedAddition("TestResource", "b", "ns-a", DryRunSkipForbidden, "no create"),
 				unverifiedAddition("TestResource", "c", "ns-b", DryRunSkipForbidden, "no create"),
@@ -88,7 +90,7 @@ func TestDryRunWarnings(t *testing.T) {
 		},
 		"DistinctCausesAreAllKept": {
 			reason: "Two different apiserver causes in one GVK+namespace group are two warnings. Grouping on reason alone would keep one and silently drop the other.",
-			diffSets: []map[string]*ResourceDiff{diffMap(
+			diffSets: []map[objref.Ref]*ResourceDiff{diffMap(
 				unverifiedAddition("TestResource", "a", "ns-a", DryRunSkipWebhookUnavailable, `failed calling webhook "policy.example.org"`),
 				unverifiedAddition("TestResource", "b", "ns-a", DryRunSkipWebhookUnavailable, `failed calling webhook "quota.example.org"`),
 				unverifiedAddition("TestResource", "c", "ns-a", DryRunSkipWebhookUnavailable, `failed calling webhook "policy.example.org"`),
@@ -100,7 +102,7 @@ func TestDryRunWarnings(t *testing.T) {
 		},
 		"MissingNamespaceAcrossInputsCountsEachResourceOnce": {
 			reason: "Additions from several inputs share one warning. A resource two overlapping inputs both render is one resource, so it is counted once.",
-			diffSets: []map[string]*ResourceDiff{
+			diffSets: []map[objref.Ref]*ResourceDiff{
 				diffMap(
 					unverifiedAddition("TestResource", "a", "ns-a", DryRunSkipNamespaceNotFound, `namespaces "ns-a" not found`),
 					unverifiedAddition("TestResource", "shared", "ns-a", DryRunSkipNamespaceNotFound, `namespaces "ns-a" not found`),
@@ -116,7 +118,7 @@ func TestDryRunWarnings(t *testing.T) {
 		},
 		"ClusterScopedResourceKeepsAnEmptyNamespace": {
 			reason: "A cluster-scoped addition still carries the namespace key, empty, so every summary has the same context keys.",
-			diffSets: []map[string]*ResourceDiff{diffMap(
+			diffSets: []map[objref.Ref]*ResourceDiff{diffMap(
 				unverifiedAddition("TestResource", "a", "", DryRunSkipForbidden, "no create"),
 			)},
 			want: []OutputWarning{
@@ -125,7 +127,7 @@ func TestDryRunWarnings(t *testing.T) {
 		},
 		"ReasonsAreOrderedDeterministically": {
 			reason: "Diffs arrive in map order, so the summary is sorted: by GVK, then namespace, then reason, then cause.",
-			diffSets: []map[string]*ResourceDiff{diffMap(
+			diffSets: []map[objref.Ref]*ResourceDiff{diffMap(
 				unverifiedAddition("TestResource", "a", "ns-a", DryRunSkipWebhookUnavailable, "timeout"),
 				unverifiedAddition("TestResource", "b", "ns-a", DryRunSkipForbidden, "no create"),
 				unverifiedAddition("TestResource", "c", "ns-a", DryRunSkipNamespaceNotFound, "gone"),
@@ -138,14 +140,14 @@ func TestDryRunWarnings(t *testing.T) {
 		},
 		"DisabledIsNotWarnedAbout": {
 			reason: "--dry-run-on=existing is the user's own choice, so the additions it leaves unverified are not news to them.",
-			diffSets: []map[string]*ResourceDiff{diffMap(
+			diffSets: []map[objref.Ref]*ResourceDiff{diffMap(
 				unverifiedAddition("TestResource", "a", "ns-a", DryRunSkipDisabled, ""),
 			)},
 			want: nil,
 		},
 		"StorageVersionIsNotedOnTheGroupsWarning": {
 			reason: "Additions requested at a version their CRD does not store say which version it stores, on the warning their group already raises, without splitting the group.",
-			diffSets: []map[string]*ResourceDiff{diffMap(
+			diffSets: []map[objref.Ref]*ResourceDiff{diffMap(
 				storedAt(unverifiedAddition("TestResource", "a", "ns-a", DryRunSkipForbidden, "no create"), "v1alpha1", "v1"),
 				storedAt(unverifiedAddition("TestResource", "b", "ns-a", DryRunSkipForbidden, "no create"), "v1alpha1", "v1"),
 			)},
@@ -157,7 +159,7 @@ func TestDryRunWarnings(t *testing.T) {
 		},
 		"StorageVersionNoteStaysWithItsOwnVersion": {
 			reason: "Additions of one kind at the storage version and at another version are already two GVKs, so only the one at the other version carries the note.",
-			diffSets: []map[string]*ResourceDiff{diffMap(
+			diffSets: []map[objref.Ref]*ResourceDiff{diffMap(
 				storedAt(unverifiedAddition("TestResource", "a", "ns-a", DryRunSkipNamespaceNotFound, "gone"), "v1alpha1", "v1"),
 				unverifiedAddition("TestResource", "b", "ns-a", DryRunSkipNamespaceNotFound, "gone"),
 			)},
@@ -170,7 +172,7 @@ func TestDryRunWarnings(t *testing.T) {
 		},
 		"DisabledIsWarnedAboutForAStorageVersion": {
 			reason: "--dry-run-on=existing is the user's choice, but that the cluster stores the additions at another version is not, so it is news worth a warning.",
-			diffSets: []map[string]*ResourceDiff{diffMap(
+			diffSets: []map[objref.Ref]*ResourceDiff{diffMap(
 				storedAt(unverifiedAddition("TestResource", "a", "ns-a", DryRunSkipDisabled, ""), "v1alpha1", "v1"),
 				unverifiedAddition("TestResource", "b", "ns-a", DryRunSkipDisabled, ""),
 			)},
@@ -182,7 +184,7 @@ func TestDryRunWarnings(t *testing.T) {
 		},
 		"VerifiedDiffsRaiseNothing": {
 			reason: "A diff without DryRunInfo was verified, and there is nothing to say about it.",
-			diffSets: []map[string]*ResourceDiff{diffMap(&ResourceDiff{
+			diffSets: []map[objref.Ref]*ResourceDiff{diffMap(&ResourceDiff{
 				Group: "example.org", Version: "v1", Kind: "TestResource",
 				Namespace: "ns-a",
 				Name:      "a",

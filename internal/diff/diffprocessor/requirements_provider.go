@@ -16,18 +16,18 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 
 	k8 "github.com/crossplane/cli/v2/internal/diff/client/kubernetes"
-	dt "github.com/crossplane/cli/v2/internal/diff/result"
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 // addUniqueResource adds a resource to the map if not already present.
 // Returns true if the resource was new. Used by RenderToStableState
 // to deduplicate required resources.
-func addUniqueResource(m map[string]un.Unstructured, res *un.Unstructured) bool {
+func addUniqueResource(m map[objref.Ref]un.Unstructured, res *un.Unstructured) bool {
 	if res == nil {
 		return false
 	}
 
-	key := dt.MakeDiffKeyFromResource(res)
+	key := objref.FromUnstructured(res)
 	if _, exists := m[key]; !exists {
 		m[key] = *res
 
@@ -43,9 +43,9 @@ type RequirementsProvider struct {
 	logger logging.Logger
 
 	// Resource cache by resource key (apiVersion+kind+namespace+name — see
-	// dt.MakeDiffKey). Namespace is required so same-named resources in
+	// objref.Ref). Namespace is required so same-named resources in
 	// different namespaces don't collide.
-	resourceCache map[string]*un.Unstructured
+	resourceCache map[objref.Ref]*un.Unstructured
 	cacheMutex    sync.RWMutex
 }
 
@@ -54,7 +54,7 @@ func NewRequirementsProvider(res k8.ResourceClient, logger logging.Logger) *Requ
 	return &RequirementsProvider{
 		client:        res,
 		logger:        logger,
-		resourceCache: make(map[string]*un.Unstructured),
+		resourceCache: make(map[objref.Ref]*un.Unstructured),
 	}
 }
 
@@ -73,7 +73,7 @@ func (p *RequirementsProvider) cacheResources(resources []*un.Unstructured) {
 	defer p.cacheMutex.Unlock()
 
 	for _, res := range resources {
-		key := dt.MakeDiffKeyFromResource(res)
+		key := objref.FromUnstructured(res)
 		p.resourceCache[key] = res
 	}
 }
@@ -83,7 +83,7 @@ func (p *RequirementsProvider) getCachedResource(apiVersion, kind, namespace, na
 	p.cacheMutex.RLock()
 	defer p.cacheMutex.RUnlock()
 
-	key := dt.MakeDiffKey(apiVersion, kind, namespace, name)
+	key := objref.RefOf(apiVersion, kind, namespace, name)
 
 	return p.resourceCache[key]
 }

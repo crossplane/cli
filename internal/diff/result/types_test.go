@@ -16,16 +16,20 @@ limitations under the License.
 
 package result
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/crossplane/cli/v2/internal/objref"
+)
 
 func TestXRDiffGroupHasChanges(t *testing.T) {
 	cases := map[string]struct {
-		diffs map[string]*ResourceDiff
+		diffs map[objref.Ref]*ResourceDiff
 		want  bool
 	}{
 		"Empty":     {want: false},
-		"EqualOnly": {diffs: map[string]*ResourceDiff{"a": {DiffType: DiffTypeEqual}}, want: false},
-		"Added":     {diffs: map[string]*ResourceDiff{"a": {DiffType: DiffTypeEqual}, "b": {DiffType: DiffTypeAdded}}, want: true},
+		"EqualOnly": {diffs: map[objref.Ref]*ResourceDiff{objref.RefOf("v1", "ConfigMap", "", "a"): {DiffType: DiffTypeEqual}}, want: false},
+		"Added":     {diffs: map[objref.Ref]*ResourceDiff{objref.RefOf("v1", "ConfigMap", "", "a"): {DiffType: DiffTypeEqual}, objref.RefOf("v1", "ConfigMap", "", "b"): {DiffType: DiffTypeAdded}}, want: true},
 	}
 
 	for name, tc := range cases {

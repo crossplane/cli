@@ -260,13 +260,13 @@ func (a *assembler) addComposite(c CompositeResult, h dt.CompositeHealth) {
 func (a *assembler) unhealthy(run health.Run) {
 	planned := map[objref.Key]bool{}
 	for _, p := range a.plans {
-		planned[objref.KeyOf(p.APIVersion, p.Kind, p.Namespace, p.Name)] = true
+		planned[p.ResourceRef().Ref().Key()] = true
 	}
 
 	for i, owned := range run.Owned {
 		for _, j := range owned {
 			r := a.composed[i][j]
-			if planned[objref.KeyOf(r.APIVersion, r.Kind, r.Namespace, r.Name)] {
+			if planned[objref.FromObjectReference(r.ObjectReference).Key()] {
 				continue
 			}
 			u := UnhealthyResource{Ref: resourceRef(r.ObjectReference), Health: r.Health}
@@ -284,9 +284,9 @@ func (a *assembler) unhealthy(run health.Run) {
 func (a *assembler) run() health.Run {
 	cs := make([]health.Composite, len(a.composites))
 	for i, c := range a.composites {
-		cs[i] = health.Composite{Key: healthKey(c.Ref), Health: c.Health}
+		cs[i] = health.Composite{Key: c.Ref.Ref().Key(), Health: c.Health}
 		for _, r := range a.composed[i] {
-			cs[i].Composed = append(cs[i].Composed, health.Item{ID: objref.KeyOf(r.APIVersion, r.Kind, r.Namespace, r.Name), Health: r.Health})
+			cs[i].Composed = append(cs[i].Composed, health.Item{ID: objref.FromObjectReference(r.ObjectReference).Key(), Health: r.Health})
 		}
 	}
 	return health.Build(cs, planItems(a.plans))
@@ -511,7 +511,7 @@ func diffOrder(a, b *dt.ResourceDiff) int {
 }
 
 func resourceRef(o corev1.ObjectReference) plan.ResourceRef {
-	return plan.ResourceRef{APIVersion: o.APIVersion, Kind: o.Kind, Name: o.Name, Namespace: o.Namespace}
+	return plan.ResourceRefOf(objref.FromObjectReference(o))
 }
 
 func verification(d *dt.DryRunInfo) *plan.Verification {

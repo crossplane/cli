@@ -42,6 +42,7 @@ import (
 
 	k8client "github.com/crossplane/cli/v2/internal/diff/client/kubernetes"
 	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/internal/plan"
 	clixpkg "github.com/crossplane/cli/v2/internal/xpkg"
 )
@@ -301,16 +302,11 @@ func (p *Planner) fetchLive(ctx context.Context, desired *unstructured.Unstructu
 // Missing objects are cached too: a reference the cluster cannot resolve is
 // not refetched for every resource that carries it.
 type objectStoreCache struct {
-	cache map[objectStoreKey][]*structpb.Struct
-}
-
-type objectStoreKey struct {
-	gvk schema.GroupVersionKind
-	key client.ObjectKey
+	cache map[objref.Ref][]*structpb.Struct
 }
 
 func newObjectStoreCache() *objectStoreCache {
-	return &objectStoreCache{cache: map[objectStoreKey][]*structpb.Struct{}}
+	return &objectStoreCache{cache: map[objref.Ref][]*structpb.Struct{}}
 }
 
 // gather returns the cluster objects the diff server needs to resolve
@@ -358,7 +354,7 @@ func (c *objectStoreCache) gather(ctx context.Context, kubeClient client.Client,
 		}
 	}
 
-	ck := objectStoreKey{gvk: mapping.GroupVersionKind, key: key}
+	ck := objref.Ref{GroupVersionKind: mapping.GroupVersionKind, NamespacedName: key}
 	if store, ok := c.cache[ck]; ok {
 		return store
 	}

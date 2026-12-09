@@ -227,9 +227,9 @@ func (r Result) healthRun() health.Run {
 	}
 	composites := make([]health.Composite, len(r.Composites))
 	for i, c := range r.Composites {
-		composites[i] = health.Composite{Key: healthKey(c.Ref), Health: c.Health}
+		composites[i] = health.Composite{Key: c.Ref.Ref().Key(), Health: c.Health}
 		for _, u := range c.Unhealthy {
-			composites[i].Composed = append(composites[i].Composed, health.Item{ID: healthKey(u.Ref), Health: u.Health})
+			composites[i].Composed = append(composites[i].Composed, health.Item{ID: u.Ref.Ref().Key(), Health: u.Health})
 		}
 	}
 	return health.Build(composites, planItems(r.Plans))
@@ -239,7 +239,7 @@ func (r Result) healthRun() health.Run {
 func planItems(plans []*plan.ResourcePlan) []health.Item {
 	items := make([]health.Item, len(plans))
 	for i, p := range plans {
-		items[i] = health.Item{ID: healthKey(p.ResourceRef()), Health: p.Health}
+		items[i] = health.Item{ID: p.ResourceRef().Ref().Key(), Health: p.Health}
 	}
 	return items
 }
@@ -255,11 +255,6 @@ func (r Result) Failing() bool {
 // once.
 func (r Result) HealthLine() string {
 	return health.SummaryLine(r.healthRun().Counts)
-}
-
-// healthKey identifies ref across API versions.
-func healthKey(ref plan.ResourceRef) objref.Key {
-	return objref.KeyOf(ref.APIVersion, ref.Kind, ref.Namespace, ref.Name)
 }
 
 // MarshalJSON writes the result with summary, composites and compositions
@@ -510,13 +505,13 @@ func unhealthyBlock(unhealthy []UnhealthyResource, plans []*plan.ResourcePlan, f
 	}
 	listed := map[objref.Key]string{}
 	for _, p := range plans {
-		listed[healthKey(p.ResourceRef())] = displayName(p.ResourceRef())
+		listed[p.ResourceRef().Ref().Key()] = displayName(p.ResourceRef())
 	}
 	items := make([]health.Item, 0, len(unhealthy))
 	for _, u := range unhealthy {
-		it := health.Item{ID: healthKey(u.Ref), Name: displayName(u.Ref), Health: u.Health}
+		it := health.Item{ID: u.Ref.Ref().Key(), Name: displayName(u.Ref), Health: u.Health}
 		if u.Via != nil {
-			it.Via, it.ViaName = healthKey(*u.Via), displayName(*u.Via)
+			it.Via, it.ViaName = u.Via.Ref().Key(), displayName(*u.Via)
 		}
 		items = append(items, it)
 	}
@@ -526,7 +521,7 @@ func unhealthyBlock(unhealthy []UnhealthyResource, plans []*plan.ResourcePlan, f
 // displayName returns e.g. "XNetwork.example.org prod/network", as a plan's
 // header names its resource.
 func displayName(ref plan.ResourceRef) string {
-	return objref.RefOf(ref.APIVersion, ref.Kind, ref.Namespace, ref.Name).KindGroupName()
+	return ref.Ref().KindGroupName()
 }
 
 // compositeHeader returns e.g. "XR: XNetwork.example.org prod-network".

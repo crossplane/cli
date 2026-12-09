@@ -133,7 +133,7 @@ func (r *DefaultDiffRenderer) renderDiffList(diffs map[objref.Ref]*dt.ResourceDi
 		// A resource the cluster has is marked when it is not healthy.
 		h := health.Of(diff.Current.Raw)
 		if desc := healthDescription(h, r.diffOpts.FullMessages); len(desc) > 0 {
-			if described != (objref.Key{}) && diffKey(diff) == described {
+			if described != (objref.Key{}) && diff.Key() == described {
 				desc = []string{health.Tier(h)}
 			}
 
@@ -303,7 +303,7 @@ func (r *DefaultDiffRenderer) renderFlat(groups, xrGroups []dt.XRDiffGroup) erro
 		if desc := healthDescription(g.Health.XR, full); len(desc) > 0 {
 			desc[0] = "XR: " + objref.FromObjectReference(g.XR).KindNamespacedName() + " " + desc[0]
 			head = joinLines(desc) + "\n"
-			described = refKey(g.XR)
+			described = objref.FromObjectReference(g.XR).Key()
 		}
 
 		block = joinLines(ownedBlock(g.Health, owned[i], g.Diffs, full))
@@ -433,7 +433,7 @@ func (r *DefaultDiffRenderer) renderSection(g dt.XRDiffGroup, owned []int) (diff
 			return diffCounts{}, err
 		}
 
-		described = refKey(g.XR)
+		described = objref.FromObjectReference(g.XR).Key()
 	}
 
 	if g.Err != nil {

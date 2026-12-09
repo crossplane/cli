@@ -38,6 +38,24 @@ downstream resources, and XRDs and CRDs for validation.
 
 There is one exception, however, which is that in order to avoid API throttling, we cache resources on first discovery.
 
+**Accuracy over convenience.** The engine never silently carries on past a failure, and never fills a gap with a guess
+that could make the diff wrong. Where it must predict what the cluster would do (a CRD default, a revision name), it
+says so: an addition the apiserver could not verify carries a `DryRunInfo` (§6.3.3), and a prediction it cannot make is
+a warning rather than a made-up value. A field hidden to keep output readable never decides whether a change exists
+(§6.8.2).
+
+**Errors fail the composite, not the run.** An error fails the diff of the XR, claim or Composition it belongs to, and
+that composite's result carries none of its diffs: `PerformDiff` attaches a composite's diff tree only when the whole
+tree rendered. Other inputs still report their results, so one broken XR does not hide the rest of the run, and the run
+exits non-zero for the failure. Errors are logged with the resource they belong to.
+
+**Errors are machine-readable.** The processors return their report together with any error, and the command renders
+whatever report it gets back, so under `-o json` or `-o yaml` a run whose every input failed still prints a valid
+document. Each error appears in that document's `errors`, as a `result.OutputError` (`internal/diff/result`) mapped to
+simulate's `Error`, and is printed once to stderr: `Runner.simulate` returns it and `main` prints it. The exit code
+ranks an interruption (130) over a tool error (1) over schema validation (2), and without any of them reports changes
+(3) and failing resources (4) as bits. §6.8.2 specifies the contract.
+
 ### 1.3 Crossplane v2 Support
 
 The engine supports both Crossplane v1 and v2 resource definitions. A key enhancement in Crossplane v2 is the introduction

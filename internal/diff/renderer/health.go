@@ -5,24 +5,12 @@ import (
 	"io"
 	"strings"
 
-	corev1 "k8s.io/api/core/v1"
-
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	"github.com/crossplane/cli/v2/internal/health"
 	"github.com/crossplane/cli/v2/internal/objref"
 )
-
-// refKey identifies ref across API versions.
-func refKey(ref corev1.ObjectReference) objref.Key {
-	return objref.KeyOf(ref.APIVersion, ref.Kind, ref.Namespace, ref.Name)
-}
-
-// diffKey identifies d's resource across API versions.
-func diffKey(d *dt.ResourceDiff) objref.Key {
-	return objref.KeyOf(d.GroupVersionKind.GroupVersion().String(), d.Kind, d.Namespace, d.Name)
-}
 
 // ownedBlock returns the lines listing the resources of h.Composed at the
 // indexes in owned, the unhealthy ones its entry lists in the run's health,
@@ -36,7 +24,7 @@ func ownedBlock(h dt.CompositeHealth, owned []int, diffs map[objref.Ref]*dt.Reso
 
 	for _, j := range owned {
 		r := h.Composed[j]
-		if listed[refKey(r.ObjectReference)] != "" {
+		if listed[objref.FromObjectReference(r.ObjectReference).Key()] != "" {
 			continue
 		}
 
@@ -53,7 +41,7 @@ func listedDiffs(diffs map[objref.Ref]*dt.ResourceDiff) map[objref.Key]string {
 
 	for _, d := range diffs {
 		if d.DiffType != dt.DiffTypeEqual {
-			listed[diffKey(d)] = d.KindName()
+			listed[d.Key()] = d.KindName()
 		}
 	}
 
@@ -62,9 +50,9 @@ func listedDiffs(diffs map[objref.Ref]*dt.ResourceDiff) map[objref.Key]string {
 
 // blockItem returns r as an item of an unhealthy block.
 func blockItem(r dt.ResourceHealth) health.Item {
-	it := health.Item{ID: refKey(r.ObjectReference), Name: objref.FromObjectReference(r.ObjectReference).KindName(), Health: r.Health}
+	it := health.Item{ID: objref.FromObjectReference(r.ObjectReference).Key(), Name: objref.FromObjectReference(r.ObjectReference).KindName(), Health: r.Health}
 	if r.Via != nil {
-		it.Via, it.ViaName = refKey(*r.Via), objref.FromObjectReference(*r.Via).KindName()
+		it.Via, it.ViaName = objref.FromObjectReference(*r.Via).Key(), objref.FromObjectReference(*r.Via).KindName()
 	}
 
 	return it

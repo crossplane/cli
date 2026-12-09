@@ -50,13 +50,13 @@ func groupsHealth(groups []dt.XRDiffGroup) *health.Run {
 			continue
 		}
 
-		composites[i] = health.Composite{Key: refKey(g.XR), Health: g.Health.XR}
+		composites[i] = health.Composite{Key: objref.FromObjectReference(g.XR).Key(), Health: g.Health.XR}
 		for _, r := range g.Health.Composed {
-			composites[i].Composed = append(composites[i].Composed, health.Item{ID: refKey(r.ObjectReference), Health: r.Health})
+			composites[i].Composed = append(composites[i].Composed, health.Item{ID: objref.FromObjectReference(r.ObjectReference).Key(), Health: r.Health})
 		}
 
 		for _, d := range g.Diffs {
-			shown = append(shown, health.Item{ID: diffKey(d), Health: health.Of(d.Current.Raw)})
+			shown = append(shown, health.Item{ID: d.Key(), Health: health.Of(d.Current.Raw)})
 		}
 	}
 
@@ -75,15 +75,15 @@ func compHealth(comps []dt.CompositionDiff) *health.Run {
 
 	for _, comp := range comps {
 		for _, impact := range comp.ImpactAnalysis {
-			c := health.Composite{Key: refKey(impact.ObjectReference), Health: impact.Health.XR}
+			c := health.Composite{Key: objref.FromObjectReference(impact.ObjectReference).Key(), Health: impact.Health.XR}
 			for _, r := range impact.Health.Composed {
-				c.Composed = append(c.Composed, health.Item{ID: refKey(r.ObjectReference), Health: r.Health})
+				c.Composed = append(c.Composed, health.Item{ID: objref.FromObjectReference(r.ObjectReference).Key(), Health: r.Health})
 			}
 
 			composites = append(composites, c)
 
 			for _, d := range impact.Diffs {
-				shown = append(shown, health.Item{ID: diffKey(d), Health: health.Of(d.Current.Raw)})
+				shown = append(shown, health.Item{ID: d.Key(), Health: health.Of(d.Current.Raw)})
 			}
 		}
 	}

@@ -519,7 +519,7 @@ func controllerOf(d *dt.ResourceDiff) (string, string) {
 		return "", ""
 	}
 
-	return identity(ref.APIVersion, ref.Kind, "", ref.Name), fmt.Sprintf("%s/%s", ref.Kind, ref.Name)
+	return identity(ref.APIVersion, ref.Kind, "", ref.Name), objref.FromOwnerReference(*ref, "").KindName()
 }
 
 // SameRendering reports whether two diffs describe the same change: the same diff type, and the same

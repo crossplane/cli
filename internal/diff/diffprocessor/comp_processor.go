@@ -660,12 +660,7 @@ func isKey(key objref.Ref) func(*un.Unstructured) bool {
 
 // objectRef is res's object reference, as an impact or group names it.
 func objectRef(res *un.Unstructured) corev1.ObjectReference {
-	return corev1.ObjectReference{
-		APIVersion: res.GetAPIVersion(),
-		Kind:       res.GetKind(),
-		Name:       res.GetName(),
-		Namespace:  res.GetNamespace(),
-	}
+	return objref.FromUnstructured(res).ObjectReference()
 }
 
 // withoutClaimedXRs returns kept and dropped without each XR (of kind xrKind) bound to a claim (of
@@ -1723,9 +1718,9 @@ func (p *DefaultCompDiffProcessor) buildImpactAnalysis(xrs []*un.Unstructured, r
 	// Parents referenced by nested XRs are usually in the batch; index them
 	// so ComposedBy can report the parent's own namespace rather than
 	// assuming the child's (a cluster-scoped parent has none).
-	byIdentity := make(map[string]*un.Unstructured, len(xrs))
+	byIdentity := make(map[objref.Ref]*un.Unstructured, len(xrs))
 	for _, xr := range xrs {
-		byIdentity[xrIdentity(xr.GetAPIVersion(), xr.GetKind(), xr.GetName())] = xr
+		byIdentity[objref.RefOf(xr.GetAPIVersion(), xr.GetKind(), "", xr.GetName())] = xr
 	}
 
 	for _, xr := range xrs {
@@ -1771,11 +1766,11 @@ func (p *DefaultCompDiffProcessor) buildImpactAnalysis(xrs []*un.Unstructured, r
 //
 // An owner reference is either in the owner's namespace (which, for owner
 // references, is the child's) or cluster-scoped, and carries no namespace of
-// its own. When the parent is in byIdentity its own namespace is
+// its own, so byIdentity keys XRs by apiVersion, kind and name only. When the parent is in byIdentity its own namespace is
 // authoritative; otherwise the child's namespace is used, which is correct
 // for a namespaced parent and spurious only for a cluster-scoped parent
 // outside the processed set.
-func parentCompositeRef(xr *un.Unstructured, byIdentity map[string]*un.Unstructured) *corev1.ObjectReference {
+func parentCompositeRef(xr *un.Unstructured, byIdentity map[objref.Ref]*un.Unstructured) *corev1.ObjectReference {
 	if _, ok := xr.GetLabels()[LabelComposite]; !ok {
 		return nil
 	}
@@ -1784,20 +1779,11 @@ func parentCompositeRef(xr *un.Unstructured, byIdentity map[string]*un.Unstructu
 			continue
 		}
 		namespace := xr.GetNamespace()
-		if parent, ok := byIdentity[xrIdentity(ref.APIVersion, ref.Kind, ref.Name)]; ok {
+		if parent, ok := byIdentity[objref.FromOwnerReference(ref, "")]; ok {
 			namespace = parent.GetNamespace()
 		}
-		return &corev1.ObjectReference{
-			APIVersion: ref.APIVersion,
-			Kind:       ref.Kind,
-			Name:       ref.Name,
-			Namespace:  namespace,
-		}
+		parentRef := objref.FromOwnerReference(ref, namespace).ObjectReference()
+		return &parentRef
 	}
 	return nil
-}
-
-// xrIdentity keys an XR by apiVersion, kind, and name.
-func xrIdentity(apiVersion, kind, name string) string {
-	return apiVersion + "|" + kind + "|" + name
 }

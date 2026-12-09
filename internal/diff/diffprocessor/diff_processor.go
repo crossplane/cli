@@ -264,12 +264,7 @@ func (p *DefaultDiffProcessor) PerformDiff(ctx context.Context, resources []*un.
 		}
 
 		group := dt.XRDiffGroup{
-			XR: corev1.ObjectReference{
-				APIVersion: res.GetAPIVersion(),
-				Kind:       res.GetKind(),
-				Name:       name,
-				Namespace:  res.GetNamespace(),
-			},
+			XR:            objref.RefOf(res.GetAPIVersion(), res.GetKind(), res.GetNamespace(), name).ObjectReference(),
 			NameGenerated: generated,
 		}
 

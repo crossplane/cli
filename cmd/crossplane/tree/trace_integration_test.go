@@ -41,6 +41,7 @@ import (
 
 	pkgv1 "github.com/crossplane/crossplane/apis/v2/pkg/v1"
 
+	"github.com/crossplane/cli/v2/internal/config"
 	"github.com/crossplane/cli/v2/internal/testutils/integration"
 )
 
@@ -148,6 +149,17 @@ NopClaim/test-claim (test-namespace)                 -        -
 └─ XNop/test-claim-xr                                -        -
    ├─ NopResource/test-claim-xr-failing   failing    False    -       ReconcileError: cannot observe external resource
    └─ NopResource/test-claim-xr-ready     ready      True     True    Available
+`},
+		},
+		"CustomColumns": {
+			reason: "The custom-columns printer should evaluate each column's JSONPath against every resource in the tree.",
+			args:   []string{"nopclaim", "test-claim", "--namespace=test-namespace", "-o", `custom-columns=KIND:.kind,SYNCED:.status.conditions[?(@.type=="Synced")].status`},
+			want: want{stdout: `
+NAME                                      KIND          SYNCED
+NopClaim/test-claim (test-namespace)      NopClaim      <none>
+└─ XNop/test-claim-xr                     XNop          <none>
+   ├─ NopResource/test-claim-xr-failing   NopResource   False
+   └─ NopResource/test-claim-xr-ready     NopResource   True
 `},
 		},
 		"Dot": {
@@ -303,7 +315,7 @@ func runTrace(t *testing.T, args []string) (string, error) {
 	var stdout bytes.Buffer
 	kongCtx.Stdout = &stdout
 
-	err = c.Run(t.Context(), kongCtx, logging.NewNopLogger())
+	err = c.Run(t.Context(), kongCtx, logging.NewNopLogger(), &config.Config{})
 
 	return stdout.String(), err
 }
@@ -642,7 +654,7 @@ func TestTraceWatchIntegration(t *testing.T) {
 
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan error, 1)
-			go func() { done <- c.Run(ctx, kongCtx, logging.NewNopLogger()) }()
+			go func() { done <- c.Run(ctx, kongCtx, logging.NewNopLogger(), &config.Config{}) }()
 
 			// Cancelling must end the watch on its own, so cleanup waits for that before deleting the XR, which
 			// would end it too. Deleting the XR also keeps it from showing up in another case.

@@ -19,6 +19,15 @@ Enable alpha commands:
 crossplane config set features.enableAlpha true
 ```
 
+Set the default output format for `crossplane resource trace`, for example
+user-defined columns in the style of kubectl's `custom-columns` output, so
+you don't have to pass `--output` every time. The `--output` flag always wins
+over the configured default:
+
+```shell
+crossplane config set trace.output 'custom-columns=SYNCED:.status.conditions[?(@.type=="Synced")].status,AGE:age(.metadata.creationTimestamp)'
+```
+
 Generate GetX/SetX accessor methods on generated Go models (off by default), so
 you can reach generated resources through interfaces and generics:
 

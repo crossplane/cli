@@ -51,17 +51,17 @@ type Flags struct {
 	Name     string `arg:"" help:"Name of the Crossplane resource, if not passed as part of the resource."              optional:""              predictor:"k8s_resource_name"`
 
 	// TODO(phisco): add support for all the usual kubectl flags; configFlags := genericclioptions.NewConfigFlags(true).AddFlags(...)
-	Context                   string `default:""                                    help:"Kubernetes context."                                                          name:"context"                                                                 predictor:"context"              short:"c"`
-	Namespace                 string `default:""                                    help:"Namespace of the resource."                                                   name:"namespace"                                                               predictor:"namespace"            short:"n"`
-	Output                    string `default:"default"                             enum:"default,wide,json,dot,yaml"                                                   help:"Output format. One of: default, wide, json, dot, yaml."                  name:"output"                    short:"o"`
-	ShowAncestors             bool   `default:"false"                               help:"Show the resource's ancestors too, re-rooting the tree at its topmost owner." name:"show-ancestors"`
-	ShowConnectionSecrets     bool   `help:"Show connection secrets in the output." name:"show-connection-secrets"                                                      short:"s"`
-	ShowOperations            string `default:"none"                                enum:"none,triggered,all"                                                           help:"Show operations related to each resource. One of: none, triggered, all." name:"show-operations"`
-	ShowPackageDependencies   string `default:"unique"                              enum:"unique,all,none"                                                              help:"Show package dependencies in the output. One of: unique, all, none."     name:"show-package-dependencies"`
-	ShowPackageRevisions      string `default:"active"                              enum:"active,all,none"                                                              help:"Show package revisions in the output. One of: active, all, none."        name:"show-package-revisions"`
-	ShowPackageRuntimeConfigs bool   `default:"false"                               help:"Show package runtime configs in the output."                                  name:"show-package-runtime-configs"`
-	Concurrency               int    `default:"5"                                   help:"load concurrency"                                                             name:"concurrency"`
-	Watch                     bool   `default:"false"                               help:"Watch for changes until resource deletion."                                   name:"watch"                                                                   short:"w"`
+	Context                   string `default:""                                    help:"Kubernetes context."                                                                                                                       name:"context"                                                                 predictor:"context"              short:"c"`
+	Namespace                 string `default:""                                    help:"Namespace of the resource."                                                                                                                name:"namespace"                                                               predictor:"namespace"            short:"n"`
+	Output                    string `default:""                                    help:"Output format. One of: default, wide, json, dot, yaml, custom-columns=<spec>, as kubectl. Defaults to the trace.output config file value." name:"output"                                                                  short:"o"`
+	ShowAncestors             bool   `default:"false"                               help:"Show the resource's ancestors too, re-rooting the tree at its topmost owner."                                                              name:"show-ancestors"`
+	ShowConnectionSecrets     bool   `help:"Show connection secrets in the output." name:"show-connection-secrets"                                                                                                                   short:"s"`
+	ShowOperations            string `default:"none"                                enum:"none,triggered,all"                                                                                                                        help:"Show operations related to each resource. One of: none, triggered, all." name:"show-operations"`
+	ShowPackageDependencies   string `default:"unique"                              enum:"unique,all,none"                                                                                                                           help:"Show package dependencies in the output. One of: unique, all, none."     name:"show-package-dependencies"`
+	ShowPackageRevisions      string `default:"active"                              enum:"active,all,none"                                                                                                                           help:"Show package revisions in the output. One of: active, all, none."        name:"show-package-revisions"`
+	ShowPackageRuntimeConfigs bool   `default:"false"                               help:"Show package runtime configs in the output."                                                                                               name:"show-package-runtime-configs"`
+	Concurrency               int    `default:"5"                                   help:"load concurrency"                                                                                                                          name:"concurrency"`
+	Watch                     bool   `default:"false"                               help:"Watch for changes until resource deletion."                                                                                                name:"watch"                                                                   short:"w"`
 
 	Impersonation kube.ImpersonationFlags `embed:""`
 
@@ -97,12 +97,20 @@ type target struct {
 // getTarget resolves the requested resource and fetches it, or every resource
 // of its kind if no name was supplied. It does not build the resource trees.
 func (c *Flags) getTarget(ctx context.Context, logger logging.Logger) (*target, error) {
-	p, err := printer.New(c.Output)
+	// The flag has no static default so trace can fall back to the
+	// trace.output value from the CLI configuration file; an output left
+	// empty means the default format.
+	output := c.Output
+	if output == "" {
+		output = string(printer.TypeDefault)
+	}
+
+	p, err := printer.New(output)
 	if err != nil {
 		return nil, errors.Wrap(err, errInitPrinter)
 	}
 
-	logger.Debug("Built printer", "output", c.Output)
+	logger.Debug("Built printer", "output", output)
 
 	clientconfig, client, rmapper, err := c.setupKubeClient(logger)
 	if err != nil {

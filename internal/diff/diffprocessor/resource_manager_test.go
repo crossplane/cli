@@ -885,34 +885,34 @@ func TestDefaultResourceManager_createResourceID(t *testing.T) {
 			gvk:       gvk,
 			namespace: "default",
 			name:      "my-resource",
-			want:      "example.org/v1, Kind=TestResource/default/my-resource",
+			want:      "example.org/v1/TestResource default/my-resource",
 		},
 		"NamedResourceWithoutNamespace": {
 			gvk:  gvk,
 			name: "my-resource",
-			want: "example.org/v1, Kind=TestResource/my-resource",
+			want: "example.org/v1/TestResource my-resource",
 		},
 		"GenerateNameWithNamespace": {
 			gvk:          gvk,
 			namespace:    "default",
 			generateName: "my-resource-",
-			want:         "example.org/v1, Kind=TestResource/default/my-resource-*",
+			want:         "example.org/v1/TestResource default/my-resource-*",
 		},
 		"GenerateNameWithoutNamespace": {
 			gvk:          gvk,
 			generateName: "my-resource-",
-			want:         "example.org/v1, Kind=TestResource/my-resource-*",
+			want:         "example.org/v1/TestResource my-resource-*",
 		},
 		"NoNameOrGenerateName": {
 			gvk:  gvk,
-			want: "example.org/v1, Kind=TestResource/<no-name>",
+			want: "example.org/v1/TestResource",
 		},
 		"BothNameAndGenerateName_NameTakesPrecedence": {
 			gvk:          gvk,
 			namespace:    "default",
 			name:         "my-resource",
 			generateName: "my-resource-",
-			want:         "example.org/v1, Kind=TestResource/default/my-resource",
+			want:         "example.org/v1/TestResource default/my-resource",
 		},
 	}
 
@@ -1213,7 +1213,8 @@ func TestDefaultResourceManager_FetchObservedResources(t *testing.T) {
 		wantCount       int
 		wantResourceIDs []string // Names of resources we expect to find
 		wantWarnings    []dt.OutputWarning
-		wantErr         error // matched with errors.Is, so a wrapped cause matches
+		wantErr         error  // matched with errors.Is, so a wrapped cause matches
+		wantErrMsg      string // full error text, pinned where it reaches users
 	}{
 		"SuccessfullyFetchesFlatComposedResources": {
 			setupTreeClient: func() *tu.MockResourceTreeClient {
@@ -1431,8 +1432,9 @@ func TestDefaultResourceManager_FetchObservedResources(t *testing.T) {
 					).Build()).
 					Build()
 			},
-			xr:      testXR,
-			wantErr: errChildForbidden,
+			xr:         testXR,
+			wantErr:    errChildForbidden,
+			wantErrMsg: "cannot fetch composed resource example.org/v1, Kind=ManagedResource/ns/resource-denied from the cluster: " + errChildForbidden.Error(),
 		},
 		"FailsOnGrandchildTransportError": {
 			// Any error other than NotFound is fatal, at any depth.
@@ -1461,8 +1463,9 @@ func TestDefaultResourceManager_FetchObservedResources(t *testing.T) {
 						Build()).
 					Build()
 			},
-			xr:      testXR,
-			wantErr: errRootNotFound,
+			xr:         testXR,
+			wantErr:    errRootNotFound,
+			wantErrMsg: "cannot load XR example.org/v1, Kind=XR/test-xr into its resource tree: " + errRootNotFound.Error(),
 		},
 	}
 
@@ -1484,6 +1487,12 @@ func TestDefaultResourceManager_FetchObservedResources(t *testing.T) {
 
 			if diff := gcmp.Diff(tt.wantErr, err, cmpopts.EquateErrors()); diff != "" {
 				t.Errorf("FetchObservedResources() error mismatch (-want +got):\n%s", diff)
+			}
+
+			if tt.wantErrMsg != "" && err != nil {
+				if diff := gcmp.Diff(tt.wantErrMsg, err.Error()); diff != "" {
+					t.Errorf("FetchObservedResources() error text mismatch (-want +got):\n%s", diff)
+				}
 			}
 
 			if err != nil {

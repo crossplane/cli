@@ -489,7 +489,7 @@ func (r *DefaultCompDiffRenderer) renderUnhealthyBlocks(comp *dt.CompositionDiff
 			sb.WriteString("\n")
 		}
 
-		sb.WriteString("XR: " + impactTitle(impact) + "\n")
+		sb.WriteString("XR: " + objref.FromObjectReference(impact.ObjectReference).KindNamespacedName() + "\n")
 
 		for _, l := range block {
 			sb.WriteString("  " + l + "\n")
@@ -497,16 +497,6 @@ func (r *DefaultCompDiffRenderer) renderUnhealthyBlocks(comp *dt.CompositionDiff
 	}
 
 	return write(r.opts.Stdout, sb.String())
-}
-
-// impactTitle names an affected composite, e.g. "XNetwork/prod/net", as the
-// xr diff names its sections.
-func impactTitle(impact dt.XRImpact) string {
-	if impact.Namespace != "" {
-		return impact.Kind + "/" + impact.Namespace + "/" + impact.Name
-	}
-
-	return impact.Kind + "/" + impact.Name
 }
 
 // totalFiltered sums the per-reason filter counters. Kept in one place so adding a reason cannot

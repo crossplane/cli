@@ -782,7 +782,7 @@ func (p *DefaultCompDiffProcessor) collectXRDiffs(ctx context.Context, xrs []*un
 		resGVK := res.GroupVersionKind()
 		resAPIVersion := resGVK.GroupVersion().String()
 		resKind := resGVK.Kind
-		resourceID := fmt.Sprintf("%s/%s", res.GetKind(), res.GetName())
+		resourceID := objref.FromUnstructured(res).KindName()
 
 		// Check 1: Is this a root-level resource (XR or Claim supplied as affectedXRs to this composition)?
 		// Root-level resources always use the CLI composition, even claims whose GVK differs from the XR type.
@@ -1095,7 +1095,7 @@ func (p *DefaultCompDiffProcessor) runCompositionFor(ctx context.Context, res *u
 	}
 
 	p.config.Logger.Debug("Nested XR's composition is in the run, using it",
-		"resource", fmt.Sprintf("%s/%s", res.GetKind(), res.GetName()),
+		"resource", objref.FromUnstructured(res).KindName(),
 		"composition", rc.comp.GetName())
 
 	// classifyXR kept res, so it adopts the revision, as cliCompositionRevision would find.
@@ -1739,7 +1739,7 @@ func (p *DefaultCompDiffProcessor) buildImpactAnalysis(xrs []*un.Unstructured, r
 			impact.Status = dt.XRStatusError
 			// NewOutputError surfaces typed validation failures via OutputError.ValidationFailures
 			// when result.Error wraps a SchemaValidationError carrying a structured Result.
-			impact.Error = new(NewOutputError(fmt.Sprintf("%s/%s", impact.Kind, impact.Name), result.Error))
+			impact.Error = new(NewOutputError(objref.FromObjectReference(impact.ObjectReference).KindName(), result.Error))
 			summary.WithErrors++
 		case result != nil && result.HasChanges():
 			impact.Status = dt.XRStatusChanged

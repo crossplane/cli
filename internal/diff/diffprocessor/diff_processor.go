@@ -304,7 +304,7 @@ func (p *DefaultDiffProcessor) PerformDiff(ctx context.Context, resources []*un.
 		groups[i].Health = dt.CompositeHealth{}
 
 		res := toRender[i].Resource
-		resourceID := fmt.Sprintf("%s/%s", groups[i].XR.Kind, groups[i].XR.Name)
+		resourceID := objref.FromObjectReference(groups[i].XR).KindName()
 
 		// Debug, not Info: this failure is already surfaced in the returned error and as an
 		// OutputError in the output. Raising it as a warning too would double-report it.
@@ -376,7 +376,7 @@ func (p *DefaultDiffProcessor) DiffSingleResource(ctx context.Context, res *un.U
 
 // ResolveComposite returns the defaulted effective composite of res; see DiffProcessor.
 func (p *DefaultDiffProcessor) ResolveComposite(ctx context.Context, res *un.Unstructured) (*un.Unstructured, error) {
-	resourceID := fmt.Sprintf("%s/%s", res.GetKind(), res.GetName())
+	resourceID := objref.FromUnstructured(res).KindName()
 
 	authoredXR, _, err := p.SanitizeXR(res, resourceID)
 	if err != nil {
@@ -424,7 +424,7 @@ func (p *DefaultDiffProcessor) resolveComposite(ctx context.Context, authoredXR 
 // userSupplied is true for the user's input (PerformDiff) and false for cluster-sourced and nested XRs;
 // see resolveApplier.
 func (p *DefaultDiffProcessor) diffSingleResourceInternal(ctx context.Context, res *un.Unstructured, compositionProvider types.CompositionProvider, parentXR *cmp.Unstructured, existing *un.Unstructured, detectRemovals bool, depth int, userSupplied bool) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
-	resourceID := fmt.Sprintf("%s/%s", res.GetKind(), res.GetName())
+	resourceID := objref.FromUnstructured(res).KindName()
 	p.config.Logger.Debug("Processing resource", "resource", resourceID, "namespace", res.GetNamespace())
 
 	// authoredXR is the input as written, plus a synthesized name for a generateName-only XR and, for
@@ -1345,7 +1345,7 @@ func (p *DefaultDiffProcessor) removeNamespacesFromClusterScopedResources(ctx co
 			continue
 		}
 
-		resourceID := fmt.Sprintf("%s/%s", resource.GetKind(), resource.GetName())
+		resourceID := objref.FromUnstructured(resource).KindName()
 		if resource.GetName() == "" && resource.GetGenerateName() != "" {
 			resourceID = fmt.Sprintf("%s/%s*", resource.GetKind(), resource.GetGenerateName())
 		}
@@ -1381,14 +1381,14 @@ func (p *DefaultDiffProcessor) getCompositeResourceXRD(ctx context.Context, reso
 	gvk := resource.GroupVersionKind()
 
 	p.config.Logger.Debug("Checking if resource is a composite resource",
-		"resource", fmt.Sprintf("%s/%s", resource.GetKind(), resource.GetName()),
+		"resource", objref.FromUnstructured(resource).KindName(),
 		"gvk", gvk.String())
 
 	// Check if there's an XRD that defines this GVK as an XR
 	xrd, err := p.defClient.GetXRDForXR(ctx, gvk)
 	if err == nil && xrd != nil {
 		p.config.Logger.Debug("Resource is a composite resource (XR)",
-			"resource", fmt.Sprintf("%s/%s", resource.GetKind(), resource.GetName()),
+			"resource", objref.FromUnstructured(resource).KindName(),
 			"xrd", xrd.GetName())
 
 		return true, xrd
@@ -1398,7 +1398,7 @@ func (p *DefaultDiffProcessor) getCompositeResourceXRD(ctx context.Context, reso
 	xrd, err = p.defClient.GetXRDForClaim(ctx, gvk)
 	if err == nil && xrd != nil {
 		p.config.Logger.Debug("Resource is a composite resource (Claim)",
-			"resource", fmt.Sprintf("%s/%s", resource.GetKind(), resource.GetName()),
+			"resource", objref.FromUnstructured(resource).KindName(),
 			"xrd", xrd.GetName())
 
 		return true, xrd
@@ -1406,7 +1406,7 @@ func (p *DefaultDiffProcessor) getCompositeResourceXRD(ctx context.Context, reso
 
 	// Not a composite resource
 	p.config.Logger.Debug("Resource is not a composite resource",
-		"resource", fmt.Sprintf("%s/%s", resource.GetKind(), resource.GetName()))
+		"resource", objref.FromUnstructured(resource).KindName())
 
 	return false, nil
 }

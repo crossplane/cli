@@ -151,7 +151,7 @@ func checkInputs(advisories dt.Advisories, resources []*un.Unstructured) []input
 			advisories.Raise(dt.OutputWarning{
 				Message: "Ignoring a duplicate input: it is identical to an earlier one",
 				Context: map[string]string{
-					warningContextResource: fmt.Sprintf("%s/%s", res.GetKind(), res.GetName()),
+					warningContextResource: objref.FromUnstructured(res).KindName(),
 					"input":                strconv.Itoa(i + 1),
 					"duplicateOf":          strconv.Itoa(j + 1),
 				},
@@ -217,15 +217,15 @@ func rejectManagedInputs(groups []dt.XRDiffGroup, inputs []inputCheck, rendered 
 			switch {
 			case renderedIDs[a][identityOf(managed)]:
 				rejected[b] = errors.Errorf("%s is composed by input %s, whose composition writes it; supplying it "+
-					"as an input too gives it a second writer — pass %s only", kindName(managed), kindName(manager), kindName(manager))
+					"as an input too gives it a second writer — pass %s only", objref.FromUnstructured(managed).KindName(), objref.FromUnstructured(manager).KindName(), objref.FromUnstructured(manager).KindName())
 			case relation == composedBy:
 				// The manager's render no longer produces it, but the manager still controls it in the
 				// cluster, so diffing it on its own predicts nothing applying the manager would do.
 				rejected[b] = errors.Errorf("%s is controlled by input %s; supplying it as an input too "+
-					"gives it a second writer — pass %s only", kindName(managed), kindName(manager), kindName(manager))
+					"gives it a second writer — pass %s only", objref.FromUnstructured(managed).KindName(), objref.FromUnstructured(manager).KindName(), objref.FromUnstructured(manager).KindName())
 			case relation == claimedBy:
 				rejected[b] = errors.Errorf("%s is the XR bound to claim %s, which Crossplane's claim controller writes; "+
-					"supplying it as an input too gives it a second writer — pass the claim, not its XR", kindName(managed), kindName(manager))
+					"supplying it as an input too gives it a second writer — pass the claim, not its XR", objref.FromUnstructured(managed).KindName(), objref.FromUnstructured(manager).KindName())
 			}
 
 			if rejected[b] != nil {
@@ -441,7 +441,7 @@ func renderOverlapError(groups []dt.XRDiffGroup, producers []overlapProducer) er
 		// is neither a second input nor a second placeholder.
 		if !seenGroup[p.group] {
 			seenGroup[p.group] = true
-			inputs = append(inputs, fmt.Sprintf("%s/%s", g.XR.Kind, g.XR.Name))
+			inputs = append(inputs, objref.FromObjectReference(g.XR).KindName())
 
 			if g.NameGenerated {
 				sharedPlaceholder = sharedPlaceholder || placeholders[g.XR.Name]
@@ -575,8 +575,4 @@ func refIdentity(obj *un.Unstructured, path ...string) string {
 	}
 
 	return identity(ref["apiVersion"], ref["kind"], ref["namespace"], ref["name"])
-}
-
-func kindName(res *un.Unstructured) string {
-	return fmt.Sprintf("%s/%s", res.GetKind(), res.GetName())
 }

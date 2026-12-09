@@ -17,6 +17,7 @@ import (
 
 	xp "github.com/crossplane/cli/v2/internal/diff/client/crossplane"
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
+	"github.com/crossplane/cli/v2/internal/objref"
 	clixrgen "github.com/crossplane/cli/v2/pkg/xr"
 )
 
@@ -177,7 +178,7 @@ func (r *CompositeResolver) backingXR(ctx context.Context, claim *cmp.Unstructur
 		r.advisories.Raise(dt.OutputWarning{
 			Message: "The claim's backing XR does not exist in the cluster; diffing as though Crossplane will create it",
 			Context: map[string]string{
-				"claim":      fmt.Sprintf("%s/%s", claim.GetKind(), claim.GetName()),
+				"claim":      objref.FromUnstructured(&claim.Unstructured).KindName(),
 				ctxNamespace: claim.GetNamespace(),
 				"backingXR":  fmt.Sprintf("%s/%s", ref.kind, ref.name),
 			},

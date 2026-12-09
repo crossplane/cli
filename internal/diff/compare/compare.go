@@ -33,6 +33,7 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 
 	t "github.com/crossplane/cli/v2/internal/diff/result"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/internal/plan"
 )
 
@@ -76,16 +77,16 @@ func GetLineDiff(oldText, newText string) []diffmatchpatch.Diff {
 	return patch.DiffCharsToLines(diff, lines)
 }
 
-// logIdentity returns the kind/name and namespace to log for a diff, preferring
-// the desired object over the current one.
-func logIdentity(current, desired *un.Unstructured) (string, string) {
+// logIdentity returns the identity to log for a diff, preferring the desired
+// object over the current one.
+func logIdentity(current, desired *un.Unstructured) string {
 	switch {
 	case desired != nil:
-		return fmt.Sprintf("%s/%s", desired.GetKind(), desired.GetName()), desired.GetNamespace()
+		return objref.FromUnstructured(desired).APIVersionKindName()
 	case current != nil:
-		return fmt.Sprintf("%s/%s", current.GetKind(), current.GetName()), current.GetNamespace()
+		return objref.FromUnstructured(current).APIVersionKindName()
 	default:
-		return "unknown/unknown", ""
+		return "unknown/unknown"
 	}
 }
 
@@ -93,24 +94,24 @@ func logIdentity(current, desired *un.Unstructured) (string, string) {
 func GenerateDiff(_ context.Context, current, desired *un.Unstructured, logger logging.Logger, options Options) (*t.ResourceDiff, error) {
 	var diffType t.DiffType
 
-	resourceKey, resourceNamespace := logIdentity(current, desired)
+	resourceKey := logIdentity(current, desired)
 
-	logger.Debug("Generating diff", "resource", resourceKey, "namespace", resourceNamespace)
+	logger.Debug("Generating diff", "resource", resourceKey)
 
 	// Determine diff type
 	switch {
 	case current == nil && desired != nil:
 		diffType = t.DiffTypeAdded
 
-		logger.Debug("Diff type: Resource is being added", "resource", resourceKey, "namespace", resourceNamespace)
+		logger.Debug("Diff type: Resource is being added", "resource", resourceKey)
 	case current != nil && desired == nil:
 		diffType = t.DiffTypeRemoved
 
-		logger.Debug("Diff type: Resource is being removed", "resource", resourceKey, "namespace", resourceNamespace)
+		logger.Debug("Diff type: Resource is being removed", "resource", resourceKey)
 	case current != nil: // && desired != nil:
 		diffType = t.DiffTypeModified
 
-		logger.Debug("Diff type: Resource is being modified", "resource", resourceKey, "namespace", resourceNamespace)
+		logger.Debug("Diff type: Resource is being modified", "resource", resourceKey)
 	default:
 		logger.Debug("Error: both current and desired are nil")
 		return nil, errors.New("both current and desired cannot be nil")
@@ -119,7 +120,7 @@ func GenerateDiff(_ context.Context, current, desired *un.Unstructured, logger l
 	// Fast path for modifications: if the raw objects are already deeply equal
 	// there is nothing to clean or diff.
 	if diffType == t.DiffTypeModified && equality.Semantic.DeepEqual(current, desired) {
-		logger.Debug("Resources are semantically equal", "resource", resourceKey, "namespace", resourceNamespace)
+		logger.Debug("Resources are semantically equal", "resource", resourceKey)
 		return equalDiff(current, desired), nil
 	}
 
@@ -140,7 +141,7 @@ func GenerateDiff(_ context.Context, current, desired *un.Unstructured, logger l
 	// For modifications, if the cleaned objects are equal the only differences
 	// were in ignored / server-side fields.
 	if diffType == t.DiffTypeModified && equality.Semantic.DeepEqual(currentClean.Object, desiredClean.Object) {
-		logger.Debug("Resources are equal after cleanup (only metadata differences)", "resource", resourceKey, "namespace", resourceNamespace)
+		logger.Debug("Resources are equal after cleanup (only metadata differences)", "resource", resourceKey)
 		return equalDiff(current, desired), nil
 	}
 
@@ -172,21 +173,21 @@ func GenerateDiff(_ context.Context, current, desired *un.Unstructured, logger l
 
 	// Return nil if content is identical
 	if desiredStr == currentStr {
-		logger.Debug("Resources have identical YAML representation", "resource", resourceKey, "namespace", resourceNamespace)
+		logger.Debug("Resources have identical YAML representation", "resource", resourceKey)
 		return equalDiff(current, desired), nil
 	}
 
 	// Get the line by line diff
-	logger.Debug("Computing line-by-line diff", "resource", resourceKey, "namespace", resourceNamespace)
+	logger.Debug("Computing line-by-line diff", "resource", resourceKey)
 
 	lineDiffs := GetLineDiff(currentStr, desiredStr)
 
 	if len(lineDiffs) == 0 {
-		logger.Debug("No differences found in line-by-line comparison", "resource", resourceKey, "namespace", resourceNamespace)
+		logger.Debug("No differences found in line-by-line comparison", "resource", resourceKey)
 		return equalDiff(current, desired), nil
 	}
 
-	logger.Debug("Diff calculation complete", "resource", resourceKey, "namespace", resourceNamespace, "diff_chunks", len(lineDiffs))
+	logger.Debug("Diff calculation complete", "resource", resourceKey, "diff_chunks", len(lineDiffs))
 
 	// Extract resource kind, namespace, and name
 	var (
@@ -350,9 +351,7 @@ func removeNestedPath(obj map[string]any, path string) bool {
 // set the display-only paths are left in the object, because the caller is asking whether the objects
 // differ rather than rendering them; see Options.ForVerdict.
 func cleanupForDiff(obj *un.Unstructured, logger logging.Logger, options Options) *un.Unstructured {
-	resKind := obj.GetKind()
-	resName := obj.GetName()
-	resKey := fmt.Sprintf("%s/%s", resKind, resName)
+	resKey := objref.FromUnstructured(obj).APIVersionKindName()
 
 	// Track all modifications for a single consolidated log message
 	var modifications []string

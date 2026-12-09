@@ -16,6 +16,7 @@ import (
 
 	xp "github.com/crossplane/cli/v2/internal/diff/client/crossplane"
 	k8 "github.com/crossplane/cli/v2/internal/diff/client/kubernetes"
+	"github.com/crossplane/cli/v2/internal/objref"
 	pkgvalidate "github.com/crossplane/cli/v2/pkg/validate"
 )
 
@@ -53,7 +54,7 @@ func NewSchemaValidator(sClient k8.SchemaClient, rClient k8.ResourceClient, dCli
 // ValidateResources validates resources using schema validation.
 func (v *DefaultSchemaValidator) ValidateResources(ctx context.Context, xr *un.Unstructured, composed []cpd.Unstructured) error {
 	v.logger.Debug("Validating resources",
-		"xr", fmt.Sprintf("%s/%s", xr.GetKind(), xr.GetName()),
+		"xr", objref.FromUnstructured(xr).KindName(),
 		"namespace", xr.GetNamespace(),
 		"composedCount", len(composed))
 
@@ -128,7 +129,7 @@ func (v *DefaultSchemaValidator) ValidateResources(ctx context.Context, xr *un.U
 	for _, resource := range resources {
 		err := v.ValidateScopeConstraints(ctx, resource, expectedNamespace, isClaimRoot)
 		if err != nil {
-			resourceID := fmt.Sprintf("%s/%s", resource.GetKind(), resource.GetName())
+			resourceID := objref.FromUnstructured(resource).KindName()
 			return NewSchemaValidationError(resourceID, "resource scope validation failed", err)
 		}
 	}
@@ -226,7 +227,7 @@ func resolveResourceScope(ctx context.Context, rc k8.ResourceClient, sc k8.Schem
 // and that namespaced resources match the expected namespace (no cross-namespace refs).
 func (v *DefaultSchemaValidator) ValidateScopeConstraints(ctx context.Context, resource *un.Unstructured, expectedNamespace string, isClaimRoot bool) error {
 	gvk := resource.GroupVersionKind()
-	resourceID := fmt.Sprintf("%s/%s", gvk.Kind, resource.GetName())
+	resourceID := objref.FromUnstructured(resource).KindName()
 
 	scope, err := resolveResourceScope(ctx, v.resourceClient, v.schemaClient, v.logger, gvk)
 	if err != nil {

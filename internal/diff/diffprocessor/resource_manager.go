@@ -136,26 +136,11 @@ func (m *DefaultResourceManager) FetchCurrentObject(ctx context.Context, composi
 
 // createResourceID generates a resource ID string for logging purposes.
 func (m *DefaultResourceManager) createResourceID(gvk schema.GroupVersionKind, namespace, name, generateName string) string {
-	// Handle case with a proper name
-	if name != "" {
-		if namespace != "" {
-			return fmt.Sprintf("%s/%s/%s", gvk.String(), namespace, name)
-		}
-
-		return fmt.Sprintf("%s/%s", gvk.String(), name)
+	if name == "" && generateName != "" {
+		name = generateName + "*"
 	}
 
-	// Handle case with generateName
-	if generateName != "" {
-		if namespace != "" {
-			return fmt.Sprintf("%s/%s/%s*", gvk.String(), namespace, generateName)
-		}
-
-		return fmt.Sprintf("%s/%s*", gvk.String(), generateName)
-	}
-
-	// Fallback case when neither name nor generateName is provided
-	return fmt.Sprintf("%s/<no-name>", gvk.String())
+	return objref.RefOf(gvk.GroupVersion().String(), gvk.Kind, namespace, name).APIVersionKindName()
 }
 
 // checkCompositeOwnership logs a warning if the resource is owned by a different composite.
@@ -187,7 +172,7 @@ func (m *DefaultResourceManager) checkCompositeOwnership(ctx context.Context, cu
 		// TODO:  should we fail by default here?  maybe require a --force flag to proceed?
 		Message: "Resource already belongs to another composite.  Applying this diff will assume ownership!",
 		Context: map[string]string{
-			warningContextResource: fmt.Sprintf("%s/%s", current.GetKind(), current.GetName()),
+			warningContextResource: objref.FromUnstructured(current).KindName(),
 			ctxNamespace:           current.GetNamespace(),
 			"currentOwner":         owner,
 			"newOwner":             newOwner,
@@ -718,7 +703,7 @@ func (m *DefaultResourceManager) extractComposedResourcesFromTree(tree *resource
 			m.advisories.Raise(dt.OutputWarning{
 				Message: treeNodeNotFoundWarning,
 				Context: map[string]string{
-					warningContextResource: fmt.Sprintf("%s/%s", node.Unstructured.GetKind(), node.Unstructured.GetName()),
+					warningContextResource: objref.FromUnstructured(&node.Unstructured).KindName(),
 					ctxNamespace:           node.Unstructured.GetNamespace(),
 				},
 			})
@@ -763,7 +748,17 @@ func (m *DefaultResourceManager) extractComposedResourcesFromTree(tree *resource
 
 // treeNodeID identifies a resource-tree node in an error. Upstream keeps the GVK, name and namespace
 // on a node even when fetching it failed, so this is meaningful for exactly the nodes that need it.
+// It keeps its own format, not createResourceID's, because it reaches returned error text.
 func (m *DefaultResourceManager) treeNodeID(node *resource.Resource) string {
 	u := &node.Unstructured
-	return m.createResourceID(u.GroupVersionKind(), u.GetNamespace(), u.GetName(), "")
+	gvk := u.GroupVersionKind()
+
+	switch {
+	case u.GetName() == "":
+		return fmt.Sprintf("%s/<no-name>", gvk.String())
+	case u.GetNamespace() != "":
+		return fmt.Sprintf("%s/%s/%s", gvk.String(), u.GetNamespace(), u.GetName())
+	default:
+		return fmt.Sprintf("%s/%s", gvk.String(), u.GetName())
+	}
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 
 	"github.com/crossplane/cli/v2/internal/diff/client/core"
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 const (
@@ -90,7 +91,7 @@ func NewApplyClient(clients *core.Clients, converter TypeConverter, logger loggi
 // DryRunApply performs a dry-run server-side apply.
 // If fieldOwner is empty, uses the default field owner.
 func (c *DefaultApplyClient) DryRunApply(ctx context.Context, obj *un.Unstructured, fieldOwner string) (*un.Unstructured, error) {
-	resourceID := fmt.Sprintf("%s/%s", obj.GetKind(), obj.GetName())
+	resourceID := objref.FromUnstructured(obj).KindName()
 
 	// Use default field owner if not specified
 	if fieldOwner == "" {
@@ -166,7 +167,7 @@ func (c *DefaultApplyClient) DryRunCreate(ctx context.Context, obj *un.Unstructu
 
 	switch {
 	case obj.GetName() != "":
-		resourceID = fmt.Sprintf("%s/%s", obj.GetKind(), obj.GetName())
+		resourceID = objref.FromUnstructured(obj).KindName()
 	case obj.GetGenerateName() != "":
 		resourceID = fmt.Sprintf("%s (generateName %s)", obj.GetKind(), obj.GetGenerateName())
 	}
@@ -218,7 +219,7 @@ func (c *DefaultApplyClient) DryRunCreate(ctx context.Context, obj *un.Unstructu
 // Errors are wrapped as DryRunCreate's are, and for the same reason: callers classify them with the
 // apierrors predicates, so the chain must stay unwrappable.
 func (c *DefaultApplyClient) DryRunPatch(ctx context.Context, obj *un.Unstructured, patch []byte) (*un.Unstructured, error) {
-	resourceID := fmt.Sprintf("%s/%s", obj.GetKind(), obj.GetName())
+	resourceID := objref.FromUnstructured(obj).KindName()
 
 	c.logger.Debug("Performing dry-run patch", "resource", resourceID, "namespace", obj.GetNamespace(), "fieldOwner", FieldOwnerDefault)
 

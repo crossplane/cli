@@ -23,7 +23,6 @@ import (
 	"slices"
 	"strings"
 
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/yaml"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
@@ -457,12 +456,7 @@ func (pr planRenderer) renderComposite(w io.Writer, c CompositeResult, ref plan.
 		_, _ = fmt.Fprintf(w, "    %s\n", l)
 	}
 	if c.ComposedBy != nil {
-		gvk := schema.FromAPIVersionAndKind(c.ComposedBy.APIVersion, c.ComposedBy.Kind)
-		name := c.ComposedBy.Name
-		if c.ComposedBy.Namespace != "" {
-			name = c.ComposedBy.Namespace + "/" + name
-		}
-		_, _ = fmt.Fprintf(w, "    ↳ composed by %s.%s %s\n", gvk.Kind, gvk.Group, name)
+		_, _ = fmt.Fprintf(w, "    ↳ composed by %s\n", displayName(*c.ComposedBy))
 	}
 	switch c.Status {
 	case CompositeDeferred:
@@ -532,12 +526,7 @@ func unhealthyBlock(unhealthy []UnhealthyResource, plans []*plan.ResourcePlan, f
 // displayName returns e.g. "XNetwork.example.org prod/network", as a plan's
 // header names its resource.
 func displayName(ref plan.ResourceRef) string {
-	gvk := schema.FromAPIVersionAndKind(ref.APIVersion, ref.Kind)
-	name := ref.Name
-	if ref.Namespace != "" {
-		name = ref.Namespace + "/" + name
-	}
-	return gvk.Kind + "." + gvk.Group + " " + name
+	return objref.RefOf(ref.APIVersion, ref.Kind, ref.Namespace, ref.Name).KindGroupName()
 }
 
 // compositeHeader returns e.g. "XR: XNetwork.example.org prod-network".

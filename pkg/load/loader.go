@@ -223,26 +223,51 @@ func streamToUnstructured(stream [][]byte, skipPipelineInputs bool) ([]*unstruct
 	return manifests, nil
 }
 
-// DecodeDocuments turns documents into manifests the way the other loaders do:
-// empty documents are dropped and, unless skipPipelineInputs is set, each
-// Composition pipeline step input is also returned as a manifest of its own.
-// Unlike them, it keeps the file of each manifest, which is the file of the
-// document it was made from. A pipeline input has the file of its Composition.
-func DecodeDocuments(docs []Document, skipPipelineInputs bool) ([]sourced.Resource, error) {
-	resources := make([]sourced.Resource, 0, len(docs))
+// DecodeDocument turns a document into manifests the way the other loaders do:
+// each manifest keeps the file of the document, and unless skipPipelineInputs is
+// set, each Composition pipeline step input is also returned as a manifest of its
+// own, with the file of its Composition. It does not fail on a document that the
+// loaders cannot decode, or that is not a manifest: it returns no manifests, and
+// a Skipped that says why.
+func DecodeDocument(d Document, skipPipelineInputs bool) ([]sourced.Resource, *Skipped) {
+	manifests, err := streamToUnstructured([][]byte{d.Raw}, skipPipelineInputs)
+	if err != nil {
+		return nil, newSkipped(d, err)
+	}
 
-	for _, d := range docs {
-		manifests, err := streamToUnstructured([][]byte{d.Raw}, skipPipelineInputs)
-		if err != nil {
-			return nil, err
-		}
+	// The decoder skips a document with no content.
+	if len(manifests) == 0 {
+		return nil, &Skipped{Document: d, Reason: SkipEmpty}
+	}
 
-		for _, m := range manifests {
-			resources = append(resources, sourced.Resource{Unstructured: m, Source: d.Source})
-		}
+	resources := make([]sourced.Resource, 0, len(manifests))
+	for _, m := range manifests {
+		resources = append(resources, sourced.Resource{Unstructured: m, Source: d.Source})
 	}
 
 	return resources, nil
+}
+
+// DecodeDocuments is DecodeDocument for each of the documents. It returns all the
+// manifests, and all the skipped documents, each in the order of the documents.
+// The order between the two is not kept: a caller that needs it can call
+// DecodeDocument for each of the documents.
+func DecodeDocuments(docs []Document, skipPipelineInputs bool) ([]sourced.Resource, []Skipped) {
+	var (
+		resources []sourced.Resource
+		skipped   []Skipped
+	)
+
+	for _, d := range docs {
+		manifests, s := DecodeDocument(d, skipPipelineInputs)
+		resources = append(resources, manifests...)
+
+		if s != nil {
+			skipped = append(skipped, *s)
+		}
+	}
+
+	return resources, skipped
 }
 
 // CompositeLoader acts as a composition of multiple loaders

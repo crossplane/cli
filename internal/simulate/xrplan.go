@@ -29,6 +29,7 @@ import (
 
 	"github.com/crossplane/cli/v2/internal/diff/diffprocessor"
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/internal/plan"
 )
 
@@ -55,9 +56,9 @@ type XRPlanner struct {
 	keep    func(*unstructured.Unstructured) bool
 	ensure  EnsureFunc
 
-	plans map[string]*plan.ResourcePlan
+	plans map[objref.Ref]*plan.ResourcePlan
 	// held holds the diff each plan was planned from.
-	held   map[string]*dt.ResourceDiff
+	held   map[objref.Ref]*dt.ResourceDiff
 	routed int
 	// considered counts the resources AfterXRDiff was asked to route.
 	considered int
@@ -65,14 +66,14 @@ type XRPlanner struct {
 
 // NewXRPlanner returns an XRPlanner that plans with p. keep and ensure may be nil.
 func NewXRPlanner(p *Planner, keep func(*unstructured.Unstructured) bool, ensure EnsureFunc) *XRPlanner {
-	return &XRPlanner{planner: p, keep: keep, ensure: ensure, plans: map[string]*plan.ResourcePlan{}, held: map[string]*dt.ResourceDiff{}}
+	return &XRPlanner{planner: p, keep: keep, ensure: ensure, plans: map[objref.Ref]*plan.ResourcePlan{}, held: map[objref.Ref]*dt.ResourceDiff{}}
 }
 
 // AfterXRDiff is a diffprocessor.WithAfterXRDiff hook. It fails the XR if any
 // of its resources' plans errors, and merges none of its plans then. A
 // resource an earlier XR's plan is held for is not planned again.
-func (x *XRPlanner) AfterXRDiff(ctx context.Context, diffs map[string]*dt.ResourceDiff) error {
-	fresh := map[string]*dt.ResourceDiff{}
+func (x *XRPlanner) AfterXRDiff(ctx context.Context, diffs map[objref.Ref]*dt.ResourceDiff) error {
+	fresh := map[objref.Ref]*dt.ResourceDiff{}
 	for key, d := range diffs {
 		if d.DiffType == dt.DiffTypeRemoved || d.Desired.Raw == nil {
 			continue
@@ -138,9 +139,9 @@ func (x *XRPlanner) Considered() int {
 // ProviderPlans are a run's provider plans by diff key, each with the diff it
 // was planned from. A nil *ProviderPlans means no provider plan ran.
 type ProviderPlans struct {
-	Plans map[string]*plan.ResourcePlan
+	Plans map[objref.Ref]*plan.ResourcePlan
 	// Held holds the diff each plan was planned from, by the same keys.
-	Held map[string]*dt.ResourceDiff
+	Held map[objref.Ref]*dt.ResourceDiff
 }
 
 // For returns d's provider plan: the plan for its diff key when d renders the
@@ -152,7 +153,7 @@ func (p *ProviderPlans) For(d *dt.ResourceDiff) *plan.ResourcePlan {
 	if p == nil {
 		return nil
 	}
-	key := d.GetDiffKey()
+	key := d.Ref
 	if !diffprocessor.SameRendering(p.Held[key], d) {
 		return nil
 	}

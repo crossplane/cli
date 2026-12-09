@@ -47,7 +47,7 @@ type XRDiffGroup struct {
 	// Two such XRs sharing a generateName are distinct in the cluster but indistinguishable here; see
 	// the diff processor's render-overlap check.
 	NameGenerated bool
-	Diffs         map[string]*ResourceDiff
+	Diffs         map[objref.Ref]*ResourceDiff
 	Err           *OutputError
 	// Health is the live health of the XR and of what it composed, set alongside Diffs.
 	Health CompositeHealth
@@ -384,20 +384,9 @@ const (
 	ColorReset = "\x1b[0m"
 )
 
-// GetDiffKey returns a key that can be used to identify this object for use in a map.
-func (d *ResourceDiff) GetDiffKey() string {
-	return d.DiffKey()
-}
-
-// MakeDiffKey creates a unique key for a resource diff.
-// Format: apiVersion/kind/namespace/name (namespace may be empty for cluster-scoped resources).
-func MakeDiffKey(apiVersion, kind, namespace, name string) string {
-	return fmt.Sprintf("%s/%s/%s/%s", apiVersion, kind, namespace, name)
-}
-
 // CompositeKey identifies a composite by group, kind, namespace and name. It omits the version on
 // purpose: a composite supplied at one version is the same object as the live one at another, and
-// replaces it. Unlike MakeDiffKey, it does not tell versions apart.
+// replaces it. Unlike objref.Ref, it does not tell versions apart.
 type CompositeKey struct {
 	schema.GroupKind
 	k8stypes.NamespacedName
@@ -407,12 +396,6 @@ type CompositeKey struct {
 func CompositeKeyOf(u *un.Unstructured) CompositeKey {
 	gvk := u.GroupVersionKind()
 	return CompositeKey{Group: gvk.Group, Kind: gvk.Kind, Namespace: u.GetNamespace(), Name: u.GetName()}
-}
-
-// MakeDiffKeyFromResource creates a unique key for a resource diff from an Unstructured resource.
-// This is a convenience wrapper around MakeDiffKey that extracts all fields from the resource.
-func MakeDiffKeyFromResource(res *un.Unstructured) string {
-	return MakeDiffKey(res.GetAPIVersion(), res.GetKind(), res.GetNamespace(), res.GetName())
 }
 
 // OutputError represents an error in structured output.

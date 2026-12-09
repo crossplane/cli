@@ -32,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/internal/plan"
 )
 
@@ -93,60 +94,60 @@ func TestPlanDiffs(t *testing.T) {
 		rsp       *diffv1alpha1.PlanResponse
 		err       error
 		keep      func(*unstructured.Unstructured) bool
-		diffs     map[string]*dt.ResourceDiff
-		want      map[string]plan.Action
+		diffs     map[objref.Ref]*dt.ResourceDiff
+		want      map[objref.Ref]plan.Action
 		wantCalls int
-		check     func(t *testing.T, got map[string]*plan.ResourcePlan)
+		check     func(t *testing.T, got map[objref.Ref]*plan.ResourcePlan)
 	}{
 		"Routed": {
 			reason:    "A routed modified diff is planned by its diff server.",
 			rsp:       update,
 			diffs:     diffs(vpcDiff(dt.DiffTypeModified, "a")),
-			want:      map[string]plan.Action{vpcDiff(dt.DiffTypeModified, "a").GetDiffKey(): plan.ActionUpdate},
+			want:      map[objref.Ref]plan.Action{vpcDiff(dt.DiffTypeModified, "a").Ref: plan.ActionUpdate},
 			wantCalls: 1,
 		},
 		"Unrouted": {
 			reason: "A kind no diff server serves gets no entry, kept equal or not, so its engine plan stands.",
 			keep:   keepAll,
 			diffs:  diffs(cm, cmEqual),
-			want:   map[string]plan.Action{},
+			want:   map[objref.Ref]plan.Action{},
 		},
 		"RoutedNonManagedCRD": {
 			reason: "A routed kind whose cluster CRD is not a managed resource gets no entry, so its engine plan stands and is never approximate.",
 			crds:   []runtime.Object{providerConfigLikeCRD()},
 			rsp:    update,
 			diffs:  diffs(vpcDiff(dt.DiffTypeModified, "a")),
-			want:   map[string]plan.Action{},
+			want:   map[objref.Ref]plan.Action{},
 		},
 		"Removed": {
 			reason: "A removal is not planned: providers plan no deletes.",
 			rsp:    update,
 			diffs:  diffs(vpcDiff(dt.DiffTypeRemoved, "a")),
-			want:   map[string]plan.Action{},
+			want:   map[objref.Ref]plan.Action{},
 		},
 		"EqualNotKept": {
 			reason: "An equal diff keep declines, such as the XR's own, is not planned.",
 			rsp:    update,
 			diffs:  diffs(vpcDiff(dt.DiffTypeEqual, "a")),
-			want:   map[string]plan.Action{},
+			want:   map[objref.Ref]plan.Action{},
 		},
 		"KeptEqualNoOp": {
 			reason:    "A kept equal diff is planned; the provider's no-op is returned for the merge to drop.",
 			rsp:       &diffv1alpha1.PlanResponse{Action: diffv1alpha1.Action_ACTION_NO_OP},
 			keep:      keepAll,
 			diffs:     diffs(vpcDiff(dt.DiffTypeEqual, "a")),
-			want:      map[string]plan.Action{vpcDiff(dt.DiffTypeEqual, "a").GetDiffKey(): plan.ActionNoOp},
+			want:      map[objref.Ref]plan.Action{vpcDiff(dt.DiffTypeEqual, "a").Ref: plan.ActionNoOp},
 			wantCalls: 1,
 		},
 		"NotSupported": {
 			reason:    "DIFF_COMPUTATION_NOT_SUPPORTED is an approximate plan, not an error.",
 			err:       notSupportedErr(t),
 			diffs:     diffs(vpcDiff(dt.DiffTypeModified, "a")),
-			want:      map[string]plan.Action{vpcDiff(dt.DiffTypeModified, "a").GetDiffKey(): plan.ActionUpdate},
+			want:      map[objref.Ref]plan.Action{vpcDiff(dt.DiffTypeModified, "a").Ref: plan.ActionUpdate},
 			wantCalls: 1,
-			check: func(t *testing.T, got map[string]*plan.ResourcePlan) {
+			check: func(t *testing.T, got map[objref.Ref]*plan.ResourcePlan) {
 				t.Helper()
-				if p := got[vpcDiff(dt.DiffTypeModified, "a").GetDiffKey()]; !p.Approximate || p.Error != "" {
+				if p := got[vpcDiff(dt.DiffTypeModified, "a").Ref]; !p.Approximate || p.Error != "" {
 					t.Errorf("PlanDiffs(...): want an approximate plan, got %+v", p)
 				}
 			},
@@ -155,11 +156,11 @@ func TestPlanDiffs(t *testing.T) {
 			reason:    "A diff server error is a per-resource error plan.",
 			err:       status.Error(codes.Internal, "boom"),
 			diffs:     diffs(vpcDiff(dt.DiffTypeAdded, "a")),
-			want:      map[string]plan.Action{vpcDiff(dt.DiffTypeAdded, "a").GetDiffKey(): ""},
+			want:      map[objref.Ref]plan.Action{vpcDiff(dt.DiffTypeAdded, "a").Ref: ""},
 			wantCalls: 1,
-			check: func(t *testing.T, got map[string]*plan.ResourcePlan) {
+			check: func(t *testing.T, got map[objref.Ref]*plan.ResourcePlan) {
 				t.Helper()
-				if p := got[vpcDiff(dt.DiffTypeAdded, "a").GetDiffKey()]; p.Error == "" {
+				if p := got[vpcDiff(dt.DiffTypeAdded, "a").Ref]; p.Error == "" {
 					t.Errorf("PlanDiffs(...): want an error plan, got %+v", p)
 				}
 			},
@@ -168,9 +169,9 @@ func TestPlanDiffs(t *testing.T) {
 			reason: "Each routed diff in the map is planned once; an unrouted one alongside gets no entry.",
 			rsp:    update,
 			diffs:  diffs(vpcDiff(dt.DiffTypeModified, "a"), vpcDiff(dt.DiffTypeModified, "b"), cm),
-			want: map[string]plan.Action{
-				vpcDiff(dt.DiffTypeModified, "a").GetDiffKey(): plan.ActionUpdate,
-				vpcDiff(dt.DiffTypeModified, "b").GetDiffKey(): plan.ActionUpdate,
+			want: map[objref.Ref]plan.Action{
+				vpcDiff(dt.DiffTypeModified, "a").Ref: plan.ActionUpdate,
+				vpcDiff(dt.DiffTypeModified, "b").Ref: plan.ActionUpdate,
 			},
 			wantCalls: 2,
 		},
@@ -185,7 +186,7 @@ func TestPlanDiffs(t *testing.T) {
 
 			got := PlanDiffs(ctx, p, tc.keep, tc.diffs)
 
-			actions := map[string]plan.Action{}
+			actions := map[objref.Ref]plan.Action{}
 			for k, rp := range got {
 				actions[k] = rp.Action
 			}

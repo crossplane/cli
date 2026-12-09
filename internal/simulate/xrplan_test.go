@@ -38,6 +38,7 @@ import (
 
 	"github.com/crossplane/cli/v2/internal/diff/diffprocessor"
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/internal/plan"
 )
 
@@ -63,6 +64,11 @@ func added(r *unstructured.Unstructured) *dt.ResourceDiff {
 	return d
 }
 
+// vpcKey is the diff key of the VPC named name.
+func vpcKey(name string) objref.Ref {
+	return objref.RefOf(vpcGVK.GroupVersion().String(), vpcGVK.Kind, "", name)
+}
+
 func TestXRPlanner(t *testing.T) {
 	s := runtime.NewScheme()
 	s.AddKnownTypeWithName(vpcGVK, &unstructured.Unstructured{})
@@ -81,35 +87,35 @@ func TestXRPlanner(t *testing.T) {
 	nilDesired := &dt.ResourceDiff{GroupVersionKind: vpcGVK, DiffType: dt.DiffTypeAdded}
 
 	cases := map[string]struct {
-		diffs       map[string]*dt.ResourceDiff
+		diffs       map[objref.Ref]*dt.ResourceDiff
 		ensureErr   error
 		wantErr     string
 		wantPlans   []string
 		wantEnsured []string
 	}{
 		"AllOK": {
-			diffs:       map[string]*dt.ResourceDiff{"a": added(vpc("a", "10.0.0.0/16")), "b": added(vpc("b", "10.0.0.0/16"))},
+			diffs:       map[objref.Ref]*dt.ResourceDiff{vpcKey("a"): added(vpc("a", "10.0.0.0/16")), vpcKey("b"): added(vpc("b", "10.0.0.0/16"))},
 			wantPlans:   []string{"a", "b"},
 			wantEnsured: []string{"a", "b"},
 		},
 		"OnePlanErrors": {
-			diffs:       map[string]*dt.ResourceDiff{"a": added(vpc("a", "10.0.0.0/16")), "bad-a": added(vpc("bad-a", "10.0.0.0/16"))},
+			diffs:       map[objref.Ref]*dt.ResourceDiff{vpcKey("a"): added(vpc("a", "10.0.0.0/16")), vpcKey("bad-a"): added(vpc("bad-a", "10.0.0.0/16"))},
 			wantErr:     "cannot plan 1 resources with their diff servers: VPC/bad-a: ",
 			wantEnsured: []string{"a", "bad-a"},
 		},
 		"ErrorsAreSorted": {
-			diffs:       map[string]*dt.ResourceDiff{"bad-b": added(vpc("bad-b", "10.0.0.0/16")), "bad-a": added(vpc("bad-a", "10.0.0.0/16"))},
+			diffs:       map[objref.Ref]*dt.ResourceDiff{vpcKey("bad-b"): added(vpc("bad-b", "10.0.0.0/16")), vpcKey("bad-a"): added(vpc("bad-a", "10.0.0.0/16"))},
 			wantErr:     "cannot plan 2 resources",
 			wantEnsured: []string{"bad-a", "bad-b"},
 		},
 		"EnsureError": {
-			diffs:       map[string]*dt.ResourceDiff{"a": added(vpc("a", "10.0.0.0/16"))},
+			diffs:       map[objref.Ref]*dt.ResourceDiff{vpcKey("a"): added(vpc("a", "10.0.0.0/16"))},
 			ensureErr:   errors.New("pull failed"),
 			wantErr:     "pull failed",
 			wantEnsured: []string{"a"},
 		},
 		"SkipsRemovedAndNilDesired": {
-			diffs:       map[string]*dt.ResourceDiff{"r": removed, "n": nilDesired, "a": added(vpc("a", "10.0.0.0/16"))},
+			diffs:       map[objref.Ref]*dt.ResourceDiff{vpcKey("gone"): removed, vpcKey(""): nilDesired, vpcKey("a"): added(vpc("a", "10.0.0.0/16"))},
 			wantPlans:   []string{"a"},
 			wantEnsured: []string{"a"},
 		},
@@ -128,7 +134,7 @@ func TestXRPlanner(t *testing.T) {
 			}
 			// An earlier XR's plans stay whatever this XR does.
 			x := NewXRPlanner(planner, nil, ensure)
-			x.plans["earlier"] = &plan.ResourcePlan{Name: "earlier"}
+			x.plans[vpcKey("earlier")] = &plan.ResourcePlan{Name: "earlier"}
 
 			err := x.AfterXRDiff(context.Background(), tc.diffs)
 
@@ -152,11 +158,11 @@ func TestXRPlanner(t *testing.T) {
 				t.Errorf("ensure ctx missing or ended: %v", ensureCtxs)
 			}
 			got := x.ProviderPlans().Plans
-			if len(got) != len(tc.wantPlans)+1 || got["earlier"] == nil {
+			if len(got) != len(tc.wantPlans)+1 || got[vpcKey("earlier")] == nil {
 				t.Errorf("Plans() has %d entries, want %v plus the earlier XR's", len(got), tc.wantPlans)
 			}
 			for _, k := range tc.wantPlans {
-				if got[k] == nil {
+				if got[vpcKey(k)] == nil {
 					t.Errorf("Plans()[%q] missing", k)
 				}
 			}
@@ -173,7 +179,7 @@ func TestXRPlanner(t *testing.T) {
 		defer cancel()
 
 		x := NewXRPlanner(planner, nil, ensure)
-		err := x.AfterXRDiff(xrCtx, map[string]*dt.ResourceDiff{"a": added(vpc("a", "10.0.0.0/16"))})
+		err := x.AfterXRDiff(xrCtx, map[objref.Ref]*dt.ResourceDiff{vpcKey("a"): added(vpc("a", "10.0.0.0/16"))})
 		if err != nil {
 			t.Errorf("AfterXRDiff(...) = %v, want nil", err)
 		}
@@ -190,7 +196,7 @@ func TestXRPlanner(t *testing.T) {
 
 	t.Run("FailedPlanStillRouted", func(t *testing.T) {
 		x := NewXRPlanner(planner, nil, nil)
-		err := x.AfterXRDiff(context.Background(), map[string]*dt.ResourceDiff{"bad-a": added(vpc("bad-a", "10.0.0.0/16"))})
+		err := x.AfterXRDiff(context.Background(), map[objref.Ref]*dt.ResourceDiff{vpcKey("bad-a"): added(vpc("bad-a", "10.0.0.0/16"))})
 		if err == nil {
 			t.Fatal("AfterXRDiff(...) = nil, want the plan error")
 		}
@@ -246,12 +252,12 @@ func TestXRPlannerRepeatedKey(t *testing.T) {
 
 	t.Run("IdenticalRepeatSkipped", func(t *testing.T) {
 		x, pc := newPlanner(false)
-		if err := x.AfterXRDiff(context.Background(), map[string]*dt.ResourceDiff{"k": owned("a", "10.0.0.0/16")}); err != nil {
+		if err := x.AfterXRDiff(context.Background(), map[objref.Ref]*dt.ResourceDiff{vpcKey("shared"): owned("a", "10.0.0.0/16")}); err != nil {
 			t.Fatalf("AfterXRDiff(a): %v", err)
 		}
 		// Rendered by another XR, but identically once cleaned.
 		b := owned("b", "10.0.0.0/16")
-		if err := x.AfterXRDiff(context.Background(), map[string]*dt.ResourceDiff{"k": b}); err != nil {
+		if err := x.AfterXRDiff(context.Background(), map[objref.Ref]*dt.ResourceDiff{vpcKey("shared"): b}); err != nil {
 			t.Fatalf("AfterXRDiff(b): %v", err)
 		}
 		if pc.calls != 1 || x.Routed() != 1 || len(x.ProviderPlans().Plans) != 1 {
@@ -262,13 +268,13 @@ func TestXRPlannerRepeatedKey(t *testing.T) {
 	t.Run("DifferentRenderingNotPlanned", func(t *testing.T) {
 		x, pc := newPlanner(false)
 		a, b := owned("a", "10.0.0.0/16"), owned("b", "10.1.0.0/16")
-		k := a.GetDiffKey()
-		if err := x.AfterXRDiff(context.Background(), map[string]*dt.ResourceDiff{k: a}); err != nil {
+		k := a.Ref
+		if err := x.AfterXRDiff(context.Background(), map[objref.Ref]*dt.ResourceDiff{k: a}); err != nil {
 			t.Fatalf("AfterXRDiff(a): %v", err)
 		}
 		// The engine's overlap check fails the run for b; the planner only
 		// keeps a's plan from being shown with b's rendering.
-		if err := x.AfterXRDiff(context.Background(), map[string]*dt.ResourceDiff{k: b}); err != nil {
+		if err := x.AfterXRDiff(context.Background(), map[objref.Ref]*dt.ResourceDiff{k: b}); err != nil {
 			t.Fatalf("AfterXRDiff(b) = %v, want nil", err)
 		}
 		if pc.calls != 1 || x.Routed() != 1 {
@@ -288,12 +294,12 @@ func TestXRPlannerRepeatedKey(t *testing.T) {
 
 	t.Run("RepeatNotReplanned", func(t *testing.T) {
 		x, pc := newPlanner(false)
-		if err := x.AfterXRDiff(context.Background(), map[string]*dt.ResourceDiff{"k": owned("a", "10.0.0.0/16")}); err != nil {
+		if err := x.AfterXRDiff(context.Background(), map[objref.Ref]*dt.ResourceDiff{vpcKey("shared"): owned("a", "10.0.0.0/16")}); err != nil {
 			t.Fatalf("AfterXRDiff(a): %v", err)
 		}
 		// A plan of "shared" now fails, but the held key is not planned again.
 		pc.fail = map[string]bool{"shared": true}
-		if err := x.AfterXRDiff(context.Background(), map[string]*dt.ResourceDiff{"k": owned("a", "10.0.0.0/16")}); err != nil {
+		if err := x.AfterXRDiff(context.Background(), map[objref.Ref]*dt.ResourceDiff{vpcKey("shared"): owned("a", "10.0.0.0/16")}); err != nil {
 			t.Errorf("AfterXRDiff(repeat) = %v, want nil", err)
 		}
 		if pc.calls != 1 {
@@ -303,11 +309,11 @@ func TestXRPlannerRepeatedKey(t *testing.T) {
 
 	t.Run("FailedPlanNotHeld", func(t *testing.T) {
 		x, pc := newPlanner(true)
-		if err := x.AfterXRDiff(context.Background(), map[string]*dt.ResourceDiff{"k": owned("a", "10.0.0.0/16")}); err == nil {
+		if err := x.AfterXRDiff(context.Background(), map[objref.Ref]*dt.ResourceDiff{vpcKey("shared"): owned("a", "10.0.0.0/16")}); err == nil {
 			t.Fatal("AfterXRDiff(a) = nil, want the plan error")
 		}
 		pc.fail = nil
-		if err := x.AfterXRDiff(context.Background(), map[string]*dt.ResourceDiff{"k": owned("b", "10.1.0.0/16")}); err != nil {
+		if err := x.AfterXRDiff(context.Background(), map[objref.Ref]*dt.ResourceDiff{vpcKey("shared"): owned("b", "10.1.0.0/16")}); err != nil {
 			t.Errorf("AfterXRDiff(b) = %v, want b planned since a merged nothing", err)
 		}
 	})

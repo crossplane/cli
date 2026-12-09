@@ -18,6 +18,7 @@ limitations under the License.
 package types
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -30,6 +31,7 @@ import (
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 // Verb is a Kubernetes API verb, as it appears in a SelfSubjectAccessReview's
@@ -151,11 +153,11 @@ type CredentialFetchResult struct {
 // by diff key that of every composed resource observed beneath it, with the nested composite that
 // directly composes each.
 type RenderedResources struct {
-	keys      map[string]bool
+	keys      map[objref.Ref]bool
 	desired   map[string]map[string]bool // composite identity -> composition resource names it desired
-	unchanged map[string]*dt.ResourceDiff
+	unchanged map[objref.Ref]*dt.ResourceDiff
 	composite *dt.ResourceHealth
-	composed  map[string]dt.ResourceHealth
+	composed  map[objref.Ref]dt.ResourceHealth
 }
 
 // SetComposite records the cluster object of the composite rendered: the XR itself or, for a claim, its
@@ -176,13 +178,13 @@ func (r *RenderedResources) AddObserved(res *un.Unstructured) {
 }
 
 func (r *RenderedResources) addComposed(h dt.ResourceHealth) {
-	key := dt.MakeDiffKey(h.APIVersion, h.Kind, h.Namespace, h.Name)
+	key := objref.RefOf(h.APIVersion, h.Kind, h.Namespace, h.Name)
 	if _, ok := r.composed[key]; ok {
 		return
 	}
 
 	if r.composed == nil {
-		r.composed = make(map[string]dt.ResourceHealth)
+		r.composed = make(map[objref.Ref]dt.ResourceHealth)
 	}
 
 	r.composed[key] = h
@@ -195,7 +197,7 @@ func (r *RenderedResources) Health() dt.CompositeHealth {
 		h.XR = r.composite.Health
 	}
 
-	for _, key := range slices.Sorted(maps.Keys(r.composed)) {
+	for _, key := range slices.SortedFunc(maps.Keys(r.composed), func(a, b objref.Ref) int { return cmp.Compare(a.DiffKey(), b.DiffKey()) }) {
 		h.Composed = append(h.Composed, r.composed[key])
 	}
 
@@ -213,23 +215,23 @@ func resourceHealth(u *un.Unstructured) dt.ResourceHealth {
 }
 
 // AddUnchanged records the diff of an unchanged rendering that is not among the returned diffs.
-func (r *RenderedResources) AddUnchanged(key string, d *dt.ResourceDiff) {
+func (r *RenderedResources) AddUnchanged(key objref.Ref, d *dt.ResourceDiff) {
 	if r.unchanged == nil {
-		r.unchanged = make(map[string]*dt.ResourceDiff)
+		r.unchanged = make(map[objref.Ref]*dt.ResourceDiff)
 	}
 
 	r.unchanged[key] = d
 }
 
 // Unchanged returns, by diff key, the diffs AddUnchanged recorded. The caller must not modify it.
-func (r *RenderedResources) Unchanged() map[string]*dt.ResourceDiff {
+func (r *RenderedResources) Unchanged() map[objref.Ref]*dt.ResourceDiff {
 	return r.unchanged
 }
 
 // AddKey records the diff key of a rendered composed resource, changed or not.
-func (r *RenderedResources) AddKey(key string) {
+func (r *RenderedResources) AddKey(key objref.Ref) {
 	if r.keys == nil {
-		r.keys = make(map[string]bool)
+		r.keys = make(map[objref.Ref]bool)
 	}
 
 	r.keys[key] = true
@@ -284,7 +286,7 @@ func (r *RenderedResources) Merge(other RenderedResources) {
 }
 
 // Keys returns the diff keys of every rendered composed resource. The caller must not modify it.
-func (r *RenderedResources) Keys() map[string]bool {
+func (r *RenderedResources) Keys() map[objref.Ref]bool {
 	return r.keys
 }
 

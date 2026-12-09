@@ -11,6 +11,7 @@ import (
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	tu "github.com/crossplane/cli/v2/internal/diff/testutils"
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 func TestDefaultCompDiffRenderer_RenderCompDiff(t *testing.T) {
@@ -814,8 +815,8 @@ func TestRenderCompDiff_SkippedWithSupplied(t *testing.T) {
 		AffectedResources:     dt.AffectedResourcesSummary{Total: 2, WithChanges: 1, FilteredByPolicy: 1},
 		ImpactAnalysis: []dt.XRImpact{
 			{Kind: "XBucket", Name: "pinned", Status: dt.XRStatusFiltered, FilterReason: dt.FilterReasonManualPolicy},
-			{Kind: "XBucket", Name: "new-xr", Status: dt.XRStatusChanged, Supplied: true, Diffs: map[string]*dt.ResourceDiff{
-				"example.org/v1/Bucket/composed": {
+			{Kind: "XBucket", Name: "new-xr", Status: dt.XRStatusChanged, Supplied: true, Diffs: map[objref.Ref]*dt.ResourceDiff{
+				objref.RefOf("example.org/v1", "Bucket", "", "composed"): {
 					GroupVersionKind: schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: "Bucket"},
 					Name:             "composed",
 					DiffType:         dt.DiffTypeAdded,

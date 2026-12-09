@@ -20,8 +20,8 @@ import (
 // with an identity (see RenderDiffs), and for the composition renderer's
 // identity-less reuse, so no two inputs' diffs are merged here.
 // A nil group.Diffs is a safe no-op under maps.Copy.
-func flattenGroups(groups []dt.XRDiffGroup) map[string]*dt.ResourceDiff {
-	out := make(map[string]*dt.ResourceDiff)
+func flattenGroups(groups []dt.XRDiffGroup) map[objref.Ref]*dt.ResourceDiff {
+	out := make(map[objref.Ref]*dt.ResourceDiff)
 	for _, g := range groups {
 		maps.Copy(out, g.Diffs)
 	}
@@ -87,16 +87,16 @@ type diffCounts struct {
 // aggregate summary from the returned counts. Equal diffs are skipped. The
 // diff whose diffKey is described, an XR whose health line was already
 // printed, is marked with its tier alone.
-func (r *DefaultDiffRenderer) renderDiffList(diffs map[string]*dt.ResourceDiff, described objref.Key) (diffCounts, error) {
+func (r *DefaultDiffRenderer) renderDiffList(diffs map[objref.Ref]*dt.ResourceDiff, described objref.Key) (diffCounts, error) {
 	stdout := r.diffOpts.Stdout
 
 	// Sort by GetKindName, which is how it's displayed to the user. The same kind and name in two
-	// namespaces display alike, so GetDiffKey breaks the tie: map order must not reach the output.
+	// namespaces display alike, so DiffKey breaks the tie: map order must not reach the output.
 	d := slices.AppendSeq(make([]*dt.ResourceDiff, 0, len(diffs)), maps.Values(diffs))
 	slices.SortFunc(d, func(a, b *dt.ResourceDiff) int {
 		return cmp.Or(
 			cmp.Compare(getKindName(a), getKindName(b)),
-			cmp.Compare(a.GetDiffKey(), b.GetDiffKey()),
+			cmp.Compare(a.DiffKey(), b.DiffKey()),
 		)
 	})
 
@@ -229,7 +229,7 @@ func hasIdentity(g dt.XRDiffGroup) bool {
 // identity, the shape callers use when there is no single owning XR (the
 // composition renderer's downstream diffs). RenderDiffs renders an
 // identity-less group as a flat, header-less block. See hasIdentity.
-func identitylessGroups(diffs map[string]*dt.ResourceDiff) []dt.XRDiffGroup {
+func identitylessGroups(diffs map[objref.Ref]*dt.ResourceDiff) []dt.XRDiffGroup {
 	return []dt.XRDiffGroup{{Diffs: diffs}}
 }
 

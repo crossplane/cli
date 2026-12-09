@@ -12,6 +12,7 @@ import (
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	tu "github.com/crossplane/cli/v2/internal/diff/testutils"
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 // errMessage is err's message, or "" for none, so verdicts compare as plain values.
@@ -139,7 +140,7 @@ func TestRejectManagedInputs(t *testing.T) {
 		// cluster is the cluster copy carried by the input's own diff, if any.
 		cluster *un.Unstructured
 		// rendered is every resource key the input's render produced.
-		rendered []string
+		rendered []objref.Ref
 		// failedRender marks the input's own render as failed; rejected marks it failed before rendering.
 		failedRender, rejected bool
 	}
@@ -156,7 +157,7 @@ func TestRejectManagedInputs(t *testing.T) {
 		"ChildComposedByAParentInputIsRejected": {
 			reason: "A child in the parent's rendered keys has a second writer if it is also an input.",
 			inputs: []input{
-				{res: xr("parent").Build(), rendered: []string{dt.MakeDiffKey("example.org/v1", "XR", "", "child")}},
+				{res: xr("parent").Build(), rendered: []objref.Ref{objref.RefOf("example.org/v1", "XR", "", "child")}},
 				{res: xr("child").Build()},
 			},
 			want: map[int]string{1: composedErr},
@@ -179,7 +180,7 @@ func TestRejectManagedInputs(t *testing.T) {
 		"ChildRenderedAtAnotherAPIVersionIsStillRejected": {
 			reason: "The parent may render the child at another version; it is the same object.",
 			inputs: []input{
-				{res: xr("parent").Build(), rendered: []string{dt.MakeDiffKey("example.org/v2", "XR", "", "child")}},
+				{res: xr("parent").Build(), rendered: []objref.Ref{objref.RefOf("example.org/v2", "XR", "", "child")}},
 				{res: xr("child").Build()},
 			},
 			want: map[int]string{1: composedErr},
@@ -187,7 +188,7 @@ func TestRejectManagedInputs(t *testing.T) {
 		"ManagedInputIsJudgedDespiteItsOwnRenderFailure": {
 			reason: "The verdict supersedes the managed input's own render failure, which is moot.",
 			inputs: []input{
-				{res: xr("parent").Build(), rendered: []string{dt.MakeDiffKey("example.org/v1", "XR", "", "child")}},
+				{res: xr("parent").Build(), rendered: []objref.Ref{objref.RefOf("example.org/v1", "XR", "", "child")}},
 				{res: xr("child").Build(), failedRender: true},
 			},
 			want: map[int]string{1: composedErr},
@@ -195,21 +196,21 @@ func TestRejectManagedInputs(t *testing.T) {
 		"AFailedManagerManagesNothing": {
 			reason: "What a manager manages is read from its render, so one that failed to render cannot reject.",
 			inputs: []input{
-				{res: xr("parent").Build(), rendered: []string{dt.MakeDiffKey("example.org/v1", "XR", "", "child")}, failedRender: true},
+				{res: xr("parent").Build(), rendered: []objref.Ref{objref.RefOf("example.org/v1", "XR", "", "child")}, failedRender: true},
 				{res: xr("child").Build()},
 			},
 		},
 		"InputRejectedBeforeRenderingIsNotJudged": {
 			reason: "An input already rejected by checkInputs keeps that error.",
 			inputs: []input{
-				{res: xr("parent").Build(), rendered: []string{dt.MakeDiffKey("example.org/v1", "XR", "", "child")}},
+				{res: xr("parent").Build(), rendered: []objref.Ref{objref.RefOf("example.org/v1", "XR", "", "child")}},
 				{res: xr("child").Build(), rejected: true},
 			},
 		},
 		"GenerateNameOnlyInputIsNotJudged": {
 			reason: "An input with no name yet has no identity to be managed by.",
 			inputs: []input{
-				{res: xr("parent").Build(), rendered: []string{dt.MakeDiffKey("example.org/v1", "XR", "", "")}},
+				{res: xr("parent").Build(), rendered: []objref.Ref{objref.RefOf("example.org/v1", "XR", "", "")}},
 				{res: xr("").WithGenerateName("child-").Build()},
 			},
 		},
@@ -263,7 +264,7 @@ func TestRejectManagedInputs(t *testing.T) {
 			var (
 				groups   = make([]dt.XRDiffGroup, len(tt.inputs))
 				checks   = make([]inputCheck, len(tt.inputs))
-				rendered = make([]map[string]bool, len(tt.inputs))
+				rendered = make([]map[objref.Ref]bool, len(tt.inputs))
 				failed   = make([]error, len(tt.inputs))
 			)
 
@@ -278,12 +279,12 @@ func TestRejectManagedInputs(t *testing.T) {
 				}
 
 				if in.cluster != nil {
-					groups[i].Diffs = map[string]*dt.ResourceDiff{
-						dt.MakeDiffKeyFromResource(in.res): {Current: dt.ResourceViews{Raw: in.cluster}},
+					groups[i].Diffs = map[objref.Ref]*dt.ResourceDiff{
+						objref.FromUnstructured(in.res): {Current: dt.ResourceViews{Raw: in.cluster}},
 					}
 				}
 
-				rendered[i] = map[string]bool{}
+				rendered[i] = map[objref.Ref]bool{}
 				for _, key := range in.rendered {
 					rendered[i][key] = true
 				}
@@ -321,7 +322,7 @@ func TestManagedByManagerWithNoName(t *testing.T) {
 // managed-input verdict over that input's own render failure.
 func TestBundleInputValidatorVerdicts(t *testing.T) {
 	xr := func(name string) *un.Unstructured { return tu.NewResource("example.org/v1", "XR", name).Build() }
-	childKey := dt.MakeDiffKey("example.org/v1", "XR", "", "child")
+	childKey := objref.RefOf("example.org/v1", "XR", "", "child")
 
 	const composedErr = "XR/child is composed by input XR/parent, whose composition writes it; supplying it as an " +
 		"input too gives it a second writer — pass XR/parent only"
@@ -331,7 +332,7 @@ func TestBundleInputValidatorVerdicts(t *testing.T) {
 
 	// render is one input's recorded render: its rendered keys and its own failure.
 	type render struct {
-		keys []string
+		keys []objref.Ref
 		err  string
 	}
 
@@ -350,7 +351,7 @@ func TestBundleInputValidatorVerdicts(t *testing.T) {
 			reason: "A managed input whose own render failed reports why it should not have been passed, not the render failure.",
 			inputs: []*un.Unstructured{xr("parent"), xr("child")},
 			renders: map[int]render{
-				0: {keys: []string{childKey}},
+				0: {keys: []objref.Ref{childKey}},
 				1: {err: "render failed"},
 			},
 			want: want{ToRender: []string{"parent", "child"}, Verdicts: []string{"", composedErr}},
@@ -397,7 +398,7 @@ func TestBundleInputValidatorVerdicts(t *testing.T) {
 					continue
 				}
 
-				keys := map[string]bool{}
+				keys := map[objref.Ref]bool{}
 				for _, k := range r.keys {
 					keys[k] = true
 				}
@@ -422,7 +423,7 @@ func TestBundleInputValidatorVerdicts(t *testing.T) {
 }
 
 func TestRenderOverlapErrors(t *testing.T) {
-	const key = "example.org/v1/Bucket/default/shared"
+	key := objref.RefOf("example.org/v1", "Bucket", "default", "shared")
 
 	// bucket is the shared resource as one render produces it: diffed as diffType, with spec.value set
 	// to value, controlled by the XR named controller ("" for none) under uid. Clean mirrors
@@ -447,7 +448,7 @@ func TestRenderOverlapErrors(t *testing.T) {
 	}
 
 	// atV1beta1 re-expresses a bucket diff at example.org/v1beta1, the same object at another served version.
-	const betaKey = "example.org/v1beta1/Bucket/default/shared"
+	betaKey := objref.RefOf("example.org/v1beta1", "Bucket", "default", "shared")
 
 	atV1beta1 := func(d *dt.ResourceDiff) *dt.ResourceDiff {
 		d.Version = "v1beta1"
@@ -457,7 +458,7 @@ func TestRenderOverlapErrors(t *testing.T) {
 		return d
 	}
 
-	group := func(name string, diffs map[string]*dt.ResourceDiff) dt.XRDiffGroup {
+	group := func(name string, diffs map[objref.Ref]*dt.ResourceDiff) dt.XRDiffGroup {
 		return dt.XRDiffGroup{XR: corev1.ObjectReference{APIVersion: "example.org/v1", Kind: "XR", Name: name}, Diffs: diffs}
 	}
 
@@ -465,7 +466,7 @@ func TestRenderOverlapErrors(t *testing.T) {
 		return func(diff func(i int) *dt.ResourceDiff) []dt.XRDiffGroup {
 			groups := make([]dt.XRDiffGroup, len(names))
 			for i, n := range names {
-				groups[i] = group(n, map[string]*dt.ResourceDiff{key: diff(i)})
+				groups[i] = group(n, map[objref.Ref]*dt.ResourceDiff{key: diff(i)})
 			}
 
 			return groups
@@ -490,8 +491,8 @@ func TestRenderOverlapErrors(t *testing.T) {
 		"KeysProducedOnceAreFine": {
 			reason: "Only a key produced by more than one render can overlap.",
 			groups: []dt.XRDiffGroup{
-				group("a", map[string]*dt.ResourceDiff{key: bucket(dt.DiffTypeModified, "a", "1", "v")}),
-				group("b", map[string]*dt.ResourceDiff{"example.org/v1/Bucket/default/other": bucket(dt.DiffTypeModified, "b", "2", "v")}),
+				group("a", map[objref.Ref]*dt.ResourceDiff{key: bucket(dt.DiffTypeModified, "a", "1", "v")}),
+				group("b", map[objref.Ref]*dt.ResourceDiff{objref.RefOf("example.org/v1", "Bucket", "default", "other"): bucket(dt.DiffTypeModified, "b", "2", "v")}),
 			},
 		},
 		"DifferentControllersContendEvenWhenIdentical": {
@@ -538,8 +539,8 @@ func TestRenderOverlapErrors(t *testing.T) {
 		"OneObjectAtTwoVersionsContends": {
 			reason: "Served versions are views of one stored object, so different diff keys do not make different objects.",
 			groups: []dt.XRDiffGroup{
-				group("a", map[string]*dt.ResourceDiff{key: bucket(dt.DiffTypeModified, "a", "u", "v")}),
-				group("b", map[string]*dt.ResourceDiff{betaKey: atV1beta1(bucket(dt.DiffTypeModified, "b", "u", "v"))}),
+				group("a", map[objref.Ref]*dt.ResourceDiff{key: bucket(dt.DiffTypeModified, "a", "u", "v")}),
+				group("b", map[objref.Ref]*dt.ResourceDiff{betaKey: atV1beta1(bucket(dt.DiffTypeModified, "b", "u", "v"))}),
 			},
 			want: []string{`cannot combine diffs: resource "example.org/v1/Bucket/default/shared" (also rendered as ` +
 				`"example.org/v1beta1/Bucket/default/shared") would be controlled by more than one XR (XR/a, XR/b); ` +
@@ -549,8 +550,8 @@ func TestRenderOverlapErrors(t *testing.T) {
 		"OneObjectAtTwoVersionsDisagrees": {
 			reason: "Renderings at different versions differ in shape, so even one controller cannot merge them.",
 			groups: []dt.XRDiffGroup{
-				group("a", map[string]*dt.ResourceDiff{key: bucket(dt.DiffTypeModified, "parent", "u", "v")}),
-				group("b", map[string]*dt.ResourceDiff{betaKey: atV1beta1(bucket(dt.DiffTypeModified, "parent", "u", "v"))}),
+				group("a", map[objref.Ref]*dt.ResourceDiff{key: bucket(dt.DiffTypeModified, "parent", "u", "v")}),
+				group("b", map[objref.Ref]*dt.ResourceDiff{betaKey: atV1beta1(bucket(dt.DiffTypeModified, "parent", "u", "v"))}),
 			},
 			want: []string{`cannot combine diffs: inputs XR/a, XR/b both produce resource ` +
 				`"example.org/v1/Bucket/default/shared" (also rendered as "example.org/v1beta1/Bucket/default/shared"), ` +
@@ -559,13 +560,13 @@ func TestRenderOverlapErrors(t *testing.T) {
 		"OverlapsAreReportedInKeyOrder": {
 			reason: "Map iteration is unordered; the reported errors must not be.",
 			groups: []dt.XRDiffGroup{
-				group("a", map[string]*dt.ResourceDiff{
-					"example.org/v1/Bucket/default/z": bucket(dt.DiffTypeModified, "", "", "1"),
-					key:                               bucket(dt.DiffTypeModified, "", "", "1"),
+				group("a", map[objref.Ref]*dt.ResourceDiff{
+					objref.RefOf("example.org/v1", "Bucket", "default", "z"): bucket(dt.DiffTypeModified, "", "", "1"),
+					key: bucket(dt.DiffTypeModified, "", "", "1"),
 				}),
-				group("b", map[string]*dt.ResourceDiff{
-					"example.org/v1/Bucket/default/z": bucket(dt.DiffTypeModified, "", "", "2"),
-					key:                               bucket(dt.DiffTypeModified, "", "", "2"),
+				group("b", map[objref.Ref]*dt.ResourceDiff{
+					objref.RefOf("example.org/v1", "Bucket", "default", "z"): bucket(dt.DiffTypeModified, "", "", "2"),
+					key: bucket(dt.DiffTypeModified, "", "", "2"),
 				}),
 			},
 			want: []string{
@@ -592,22 +593,23 @@ func TestRenderOverlapErrors(t *testing.T) {
 	}
 }
 
-func TestDiffKeyIdentity(t *testing.T) {
+func TestRefIdentityOf(t *testing.T) {
 	tests := map[string]struct {
-		key  string
+		ref  objref.Ref
 		want string
 	}{
-		"GroupedAPIVersion":           {key: "example.org/v1/Bucket/default/b", want: "example.org/Bucket/default/b"},
-		"CoreAPIVersion":              {key: "v1/ConfigMap/default/cm", want: "/ConfigMap/default/cm"},
-		"ClusterScoped":               {key: "example.org/v1/Bucket//b", want: "example.org/Bucket//b"},
-		"VersionDoesNotAffectIt":      {key: "example.org/v2/Bucket/default/b", want: "example.org/Bucket/default/b"},
-		"TooFewSegmentsHasNoIdentity": {key: "Bucket/b", want: ""},
+		"GroupedAPIVersion":      {ref: objref.RefOf("example.org/v1", "Bucket", "default", "b"), want: "example.org/Bucket/default/b"},
+		"CoreAPIVersion":         {ref: objref.RefOf("v1", "ConfigMap", "default", "cm"), want: "/ConfigMap/default/cm"},
+		"ClusterScoped":          {ref: objref.RefOf("example.org/v1", "Bucket", "", "b"), want: "example.org/Bucket//b"},
+		"VersionDoesNotAffectIt": {ref: objref.RefOf("example.org/v2", "Bucket", "default", "b"), want: "example.org/Bucket/default/b"},
+		"NoNameHasNoIdentity":    {ref: objref.RefOf("example.org/v1", "Bucket", "default", ""), want: ""},
+		"NoKindHasNoIdentity":    {ref: objref.RefOf("example.org/v1", "", "default", "b"), want: ""},
 	}
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			if got := diffKeyIdentity(tt.key); got != tt.want {
-				t.Errorf("diffKeyIdentity(%q) = %q, want %q", tt.key, got, tt.want)
+			if got := refIdentityOf(tt.ref); got != tt.want {
+				t.Errorf("refIdentityOf(%v) = %q, want %q", tt.ref, got, tt.want)
 			}
 		})
 	}

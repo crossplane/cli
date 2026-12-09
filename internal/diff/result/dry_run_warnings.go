@@ -22,6 +22,8 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 // dryRunSkipSummary is how one DryRunSkipReason is summarised for a human: the warning's message,
@@ -111,8 +113,8 @@ type dryRunGroup struct {
 //
 // The per-resource dryRun field in structured output stays the machine-readable record: a warning has
 // no resource anchor, so it cannot tell a pipeline WHICH additions were degraded.
-func DryRunWarnings(diffSets ...map[string]*ResourceDiff) []OutputWarning {
-	resources := make(map[dryRunGroup]map[string]struct{})
+func DryRunWarnings(diffSets ...map[objref.Ref]*ResourceDiff) []OutputWarning {
+	resources := make(map[dryRunGroup]map[objref.Ref]struct{})
 
 	for _, diffs := range diffSets {
 		for _, d := range diffs {
@@ -134,10 +136,10 @@ func DryRunWarnings(diffSets ...map[string]*ResourceDiff) []OutputWarning {
 			}
 
 			if resources[g] == nil {
-				resources[g] = make(map[string]struct{})
+				resources[g] = make(map[objref.Ref]struct{})
 			}
 
-			resources[g][d.GetDiffKey()] = struct{}{}
+			resources[g][d.Ref] = struct{}{}
 		}
 	}
 
@@ -184,7 +186,7 @@ func DryRunWarnings(diffSets ...map[string]*ResourceDiff) []OutputWarning {
 // A failed input's diffs are withheld, so nothing is summarised for it: the summary says how far to
 // trust the diffs that are shown, and a failed input shows none. Its error is reported instead.
 func XRDryRunWarnings(groups []XRDiffGroup) []OutputWarning {
-	sets := make([]map[string]*ResourceDiff, 0, len(groups))
+	sets := make([]map[objref.Ref]*ResourceDiff, 0, len(groups))
 	for _, g := range groups {
 		sets = append(sets, g.Diffs)
 	}
@@ -196,7 +198,7 @@ func XRDryRunWarnings(groups []XRDiffGroup) []OutputWarning {
 // composition: one run-wide summary rather than one per composition, matching where warnings[] lives.
 // As for xr, a failed XR's diffs are withheld and so are not summarised.
 func CompDryRunWarnings(output *CompDiffOutput) []OutputWarning {
-	var sets []map[string]*ResourceDiff
+	var sets []map[objref.Ref]*ResourceDiff
 
 	for _, comp := range output.Compositions {
 		for _, impact := range comp.ImpactAnalysis {

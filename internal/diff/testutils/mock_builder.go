@@ -26,8 +26,8 @@ import (
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	pkgv1 "github.com/crossplane/crossplane/apis/v2/pkg/v1"
 
-	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	dtypes "github.com/crossplane/cli/v2/internal/diff/types"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/pkg/resource"
 )
 
@@ -105,19 +105,19 @@ func (b *MockResourceClientBuilder) WithGetResource(fn func(context.Context, sch
 }
 
 // WithResourcesExist sets up GetResource to return resources from a map.
-// Resources are keyed using MakeDiffKey (apiVersion/kind/namespace/name) to correctly handle
+// Resources are keyed by objref.Ref (apiVersion, kind, namespace and name) to correctly handle
 // same-named resources in different namespaces.
 func (b *MockResourceClientBuilder) WithResourcesExist(resources ...*un.Unstructured) *MockResourceClientBuilder {
-	resourceMap := make(map[string]*un.Unstructured)
+	resourceMap := make(map[objref.Ref]*un.Unstructured)
 
-	// Build a map for fast lookup using the same key format as diff keys
+	// Build a map for fast lookup keyed the same way as diffs
 	for _, res := range resources {
-		key := dt.MakeDiffKeyFromResource(res)
+		key := objref.FromUnstructured(res)
 		resourceMap[key] = res
 	}
 
 	return b.WithGetResource(func(_ context.Context, gvk schema.GroupVersionKind, namespace, name string) (*un.Unstructured, error) {
-		key := dt.MakeDiffKey(gvk.GroupVersion().String(), gvk.Kind, namespace, name)
+		key := objref.RefOf(gvk.GroupVersion().String(), gvk.Kind, namespace, name)
 		if res, found := resourceMap[key]; found {
 			return res, nil
 		}

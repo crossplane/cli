@@ -1,8 +1,10 @@
 package diffprocessor
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +18,7 @@ import (
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	"github.com/crossplane/cli/v2/internal/diff/types"
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 // This file validates the xr command's input set. PerformDiff drives an InputValidator through three
@@ -37,7 +40,7 @@ type InputValidator interface {
 	ToRender() []types.ValidatedInput
 	// RecordRender records the render of ToRender()[i]: every resource key it produced
 	// (including unchanged ones) and its error, if any.
-	RecordRender(i int, rendered map[string]bool, err error)
+	RecordRender(i int, rendered map[objref.Ref]bool, err error)
 	// Verdicts returns the final error for each group (indexed like ToRender()), or nil.
 	// It applies stage 2 and the precedence rule: a managed-input verdict replaces that
 	// group's own render failure.
@@ -59,7 +62,7 @@ type bundleInputValidator struct {
 	toRender []types.ValidatedInput
 	// rendered and failed are, by index, each render's resource keys and each input's own failure
 	// (its pre-render rejection, or else its render error).
-	rendered []map[string]bool
+	rendered []map[objref.Ref]bool
 	failed   []error
 }
 
@@ -78,7 +81,7 @@ func NewBundleInputValidator(advisories dt.Advisories, inputs []*un.Unstructured
 		v.failed = append(v.failed, in.err)
 	}
 
-	v.rendered = make([]map[string]bool, len(v.checks))
+	v.rendered = make([]map[objref.Ref]bool, len(v.checks))
 
 	return v
 }
@@ -89,7 +92,7 @@ func (v *bundleInputValidator) ToRender() []types.ValidatedInput {
 }
 
 // RecordRender records the render of ToRender()[i]; see InputValidator.
-func (v *bundleInputValidator) RecordRender(i int, rendered map[string]bool, err error) {
+func (v *bundleInputValidator) RecordRender(i int, rendered map[objref.Ref]bool, err error) {
 	v.rendered[i] = rendered
 	v.failed[i] = err
 }
@@ -183,13 +186,13 @@ func conflictingInputError(position, other int, res *un.Unstructured) error {
 // is judged even if its own render failed, because the verdict supersedes that failure: it is moot, and
 // often a symptom of the same mistake (an XR's cluster copy is rarely a valid standalone input). A
 // manager must have rendered, since what it manages is read from its render.
-func rejectManagedInputs(groups []dt.XRDiffGroup, inputs []inputCheck, rendered []map[string]bool, failed []error) map[int]error {
+func rejectManagedInputs(groups []dt.XRDiffGroup, inputs []inputCheck, rendered []map[objref.Ref]bool, failed []error) map[int]error {
 	renderedIDs := make([]map[string]bool, len(groups))
 
 	for i := range groups {
 		renderedIDs[i] = make(map[string]bool, len(rendered[i]))
 		for key := range rendered[i] {
-			renderedIDs[i][diffKeyIdentity(key)] = true
+			renderedIDs[i][refIdentityOf(key)] = true
 		}
 	}
 
@@ -312,7 +315,7 @@ func boundToClaim(xrGroup dt.XRDiffGroup, xr *un.Unstructured, claimGroup dt.XRD
 func knownForms(g dt.XRDiffGroup, res *un.Unstructured) []*un.Unstructured {
 	forms := []*un.Unstructured{res}
 
-	if own := g.Diffs[dt.MakeDiffKeyFromResource(res)]; own != nil {
+	if own := g.Diffs[objref.FromUnstructured(res)]; own != nil {
 		for _, obj := range []*un.Unstructured{own.Current.Raw, own.Desired.Raw} {
 			if obj != nil {
 				forms = append(forms, obj)
@@ -331,7 +334,7 @@ func knownForms(g dt.XRDiffGroup, res *un.Unstructured) []*un.Unstructured {
 // produces two keys yet is still contested. Renderings at different versions are never identical, so such
 // an overlap lands on contention or disagreement.
 //
-// A diff key carries no owning-input component (see dt.MakeDiffKey), so any view that merges the groups
+// A diff key carries no owning-input component (see objref.Ref), so any view that merges the groups
 // into one map — the deprecated flat changes[] — keeps only one entry per key. Whether that loses
 // anything is decided by who would control the resource, read from the rendered (or, for a removal,
 // current) object's controller reference and compared by group, kind and name — never UID, which a
@@ -350,17 +353,13 @@ func renderOverlapErrors(groups []dt.XRDiffGroup) []error {
 	byID := make(map[string][]overlapProducer) // identity -> its renderings, in input order
 
 	for i, g := range groups {
-		keys := make([]string, 0, len(g.Diffs))
-		for key := range g.Diffs {
-			keys = append(keys, key)
-		}
-
-		sort.Strings(keys) // one input may render an identity under two keys; order them stably
+		keys := slices.SortedFunc(maps.Keys(g.Diffs), func(a, b objref.Ref) int { return cmp.Compare(a.DiffKey(), b.DiffKey()) })
+		// one input may render an identity under two keys; order them stably
 
 		for _, key := range keys {
-			id := diffKeyIdentity(key)
+			id := refIdentityOf(key)
 			if id == "" {
-				id = key // not a parseable key; fall back to comparing it exactly
+				id = key.DiffKey() // no kind or name; fall back to comparing it exactly
 			}
 
 			byID[id] = append(byID[id], overlapProducer{group: i, key: key})
@@ -391,7 +390,7 @@ func renderOverlapErrors(groups []dt.XRDiffGroup) []error {
 // dtypes.RenderedResources.Unchanged), added to a copy of its diffs. It is what the overlap check is
 // given: those renderings are left out of the report, but two XRs rendering one resource contend for
 // it whether or not either rendering changes it. An errored group (nil diffs) gets none.
-func withUnchanged(groups []dt.XRDiffGroup, unchanged []map[string]*dt.ResourceDiff) []dt.XRDiffGroup {
+func withUnchanged(groups []dt.XRDiffGroup, unchanged []map[objref.Ref]*dt.ResourceDiff) []dt.XRDiffGroup {
 	out := make([]dt.XRDiffGroup, 0, len(groups))
 
 	for i, g := range groups {
@@ -411,7 +410,7 @@ func withUnchanged(groups []dt.XRDiffGroup, unchanged []map[string]*dt.ResourceD
 // diff key it produced it under. One object reached at two API versions has two keys.
 type overlapProducer struct {
 	group int
-	key   string
+	key   objref.Ref
 }
 
 func renderOverlapError(groups []dt.XRDiffGroup, producers []overlapProducer) error {
@@ -426,7 +425,7 @@ func renderOverlapError(groups []dt.XRDiffGroup, producers []overlapProducer) er
 		seenController    = make(map[string]bool)
 		seenGroup         = make(map[int]bool)
 		keys              []string
-		seenKey           = make(map[string]bool)
+		seenKey           = make(map[objref.Ref]bool)
 		first             = groups[producers[0].group].Diffs[producers[0].key]
 	)
 
@@ -435,7 +434,7 @@ func renderOverlapError(groups []dt.XRDiffGroup, producers []overlapProducer) er
 
 		if !seenKey[p.key] {
 			seenKey[p.key] = true
-			keys = append(keys, p.key)
+			keys = append(keys, p.key.DiffKey())
 		}
 
 		// The same input may reach the object again at another version. Its rendering still counts, but it
@@ -561,17 +560,10 @@ func identityOf(res *un.Unstructured) string {
 	return identity(res.GetAPIVersion(), res.GetKind(), res.GetNamespace(), res.GetName())
 }
 
-// diffKeyIdentity is identity for a key built by dt.MakeDiffKey ("<apiVersion>/<kind>/<namespace>/<name>",
-// where apiVersion may itself contain a slash).
-func diffKeyIdentity(key string) string {
-	parts := strings.Split(key, "/")
-	n := len(parts)
-
-	if n < 4 {
-		return ""
-	}
-
-	return identity(strings.Join(parts[:n-3], "/"), parts[n-3], parts[n-2], parts[n-1])
+// refIdentityOf is identity for a diff's Ref. Its version is ignored.
+func refIdentityOf(ref objref.Ref) string {
+	apiVersion, kind := ref.ToAPIVersionAndKind()
+	return identity(apiVersion, kind, ref.Namespace, ref.Name)
 }
 
 // refIdentity is the identity of the object reference (apiVersion, kind, name, and optionally namespace)

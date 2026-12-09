@@ -36,6 +36,7 @@ import (
 	"github.com/crossplane/cli/v2/internal/diff/compare"
 	"github.com/crossplane/cli/v2/internal/diff/renderer"
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/internal/plan"
 )
 
@@ -93,7 +94,7 @@ func textDiff(typ dt.DiffType, current, desired string) *dt.ResourceDiff {
 
 // render renders r as -o diff does with plans: annotated, and with the
 // Replaced hook set.
-func render(t *testing.T, groups []dt.XRDiffGroup, plans map[string]*plan.ResourcePlan, opts renderer.DiffOptions) string {
+func render(t *testing.T, groups []dt.XRDiffGroup, plans map[objref.Ref]*plan.ResourcePlan, opts renderer.DiffOptions) string {
 	t.Helper()
 
 	var stdout bytes.Buffer
@@ -128,8 +129,8 @@ func report(ds ...*dt.ResourceDiff) []dt.XRDiffGroup {
 	return []dt.XRDiffGroup{{XR: xrRef, Diffs: diffs(ds...)}}
 }
 
-func planFor(d *dt.ResourceDiff, a plan.Action, changes ...plan.FieldChange) map[string]*plan.ResourcePlan {
-	return map[string]*plan.ResourcePlan{d.GetDiffKey(): {
+func planFor(d *dt.ResourceDiff, a plan.Action, changes ...plan.FieldChange) map[objref.Ref]*plan.ResourcePlan {
+	return map[objref.Ref]*plan.ResourcePlan{d.Ref: {
 		APIVersion: d.GroupVersionKind.GroupVersion().String(), Kind: d.Kind, Name: d.Name, Action: a, Changes: changes,
 	}}
 }
@@ -165,7 +166,7 @@ func TestAnnotateDiffs(t *testing.T) {
 	cases := map[string]struct {
 		reason string
 		in     []dt.XRDiffGroup
-		plans  map[string]*plan.ResourcePlan
+		plans  map[objref.Ref]*plan.ResourcePlan
 		opts   renderer.DiffOptions
 		want   string
 	}{
@@ -531,7 +532,7 @@ func TestAnnotateFailClosed(t *testing.T) {
 	secret.GroupVersionKind = schema.GroupVersionKind{Version: "v1", Kind: "Secret"}
 	cases := map[string]struct {
 		in    *dt.ResourceDiff
-		plans map[string]*plan.ResourcePlan
+		plans map[objref.Ref]*plan.ResourcePlan
 		want  string
 	}{
 		"RemovedSensitive":   {removed, planFor(removed, plan.ActionDelete, plan.FieldChange{Path: "spec.pw", Actual: sensitive()}), "pw: (sensitive value)"},
@@ -562,12 +563,12 @@ func TestAnnotateIdentity(t *testing.T) {
 	}
 
 	region := plan.FieldChange{Path: "spec.forProvider.region", Actual: str("a"), Planned: unknown(), RequiresReplace: true}
-	cases := map[string]map[string]*plan.ResourcePlan{
+	cases := map[string]map[objref.Ref]*plan.ResourcePlan{
 		"NilPlans":    nil,
 		"EmptyPlans":  {},
-		"OtherKey":    {"other": {Action: plan.ActionReplace, Changes: []plan.FieldChange{region}}},
-		"Approximate": {d.GetDiffKey(): {Action: plan.ActionUpdate, Approximate: true, Changes: []plan.FieldChange{region}}},
-		"Error":       {d.GetDiffKey(): {Error: "boom", Changes: []plan.FieldChange{region}}},
+		"OtherKey":    {objref.RefOf("v1", "ConfigMap", "", "other"): {Action: plan.ActionReplace, Changes: []plan.FieldChange{region}}},
+		"Approximate": {d.Ref: {Action: plan.ActionUpdate, Approximate: true, Changes: []plan.FieldChange{region}}},
+		"Error":       {d.Ref: {Error: "boom", Changes: []plan.FieldChange{region}}},
 	}
 	for name, plans := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -611,7 +612,7 @@ func TestAnnotateDoesNotMutate(t *testing.T) {
 	}
 
 	// The copies are annotated.
-	if got := gotXR[eq.GetDiffKey()].DiffType; got != dt.DiffTypeModified {
+	if got := gotXR[eq.Ref].DiffType; got != dt.DiffTypeModified {
 		t.Errorf("annotateDiffs(...): drifted diff type %q, want %q", got, dt.DiffTypeModified)
 	}
 	c := gotComp.Compositions[0]
@@ -676,8 +677,8 @@ func cloneComp(o *dt.CompDiffOutput) *dt.CompDiffOutput {
 	return &out
 }
 
-func cloneDiffs(m map[string]*dt.ResourceDiff) map[string]*dt.ResourceDiff {
-	out := map[string]*dt.ResourceDiff{}
+func cloneDiffs(m map[objref.Ref]*dt.ResourceDiff) map[objref.Ref]*dt.ResourceDiff {
+	out := map[objref.Ref]*dt.ResourceDiff{}
 	for k, d := range m {
 		c := *d
 		c.LineDiffs = append([]diffmatchpatch.Diff(nil), d.LineDiffs...)
@@ -690,14 +691,14 @@ func cloneDiffs(m map[string]*dt.ResourceDiff) map[string]*dt.ResourceDiff {
 // provider would replace, without reporting a field, still renders.
 func TestAnnotateDiffDriftReplaceNoFields(t *testing.T) {
 	eq := lineDiff(t, "db", dt.DiffTypeEqual, map[string]any{"region": "a"}, map[string]any{"region": "a"})
-	got := annotateDiff(eq, planFor(eq, plan.ActionReplace)[eq.GetDiffKey()])
+	got := annotateDiff(eq, planFor(eq, plan.ActionReplace)[eq.Ref])
 	if got.DiffType != dt.DiffTypeModified {
 		t.Fatalf("annotateDiff(...).DiffType = %q, want modified", got.DiffType)
 	}
 	if text := flatten(got.LineDiffs)[0].text; text != "# replaced by the provider; no field reported" {
 		t.Errorf("annotateDiff(...) line = %q, want the replace comment", text)
 	}
-	if same := annotateDiff(eq, planFor(eq, plan.ActionUpdate)[eq.GetDiffKey()]); same != eq {
+	if same := annotateDiff(eq, planFor(eq, plan.ActionUpdate)[eq.Ref]); same != eq {
 		t.Error("annotateDiff(...) with an update and no fields changed the diff, want it returned as is")
 	}
 }
@@ -738,8 +739,8 @@ func TestAnnotateOnlyItsRendering(t *testing.T) {
 
 func annotateDiffsOf(t *testing.T, d *dt.ResourceDiff, plans *ProviderPlans) *dt.ResourceDiff {
 	t.Helper()
-	out, _ := annotateDiffs(map[string]*dt.ResourceDiff{"k": d}, plans)
-	return out["k"]
+	out, _ := annotateDiffs(map[objref.Ref]*dt.ResourceDiff{d.Ref: d}, plans)
+	return out[d.Ref]
 }
 
 // TestAnnotatePlacement pins where each -o diff marker lands: unknowns are

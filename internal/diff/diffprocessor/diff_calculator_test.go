@@ -26,6 +26,7 @@ import (
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	tu "github.com/crossplane/cli/v2/internal/diff/testutils"
 	dtypes "github.com/crossplane/cli/v2/internal/diff/types"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/pkg/render"
 	"github.com/crossplane/cli/v2/pkg/resource"
 )
@@ -1509,7 +1510,7 @@ func TestDefaultDiffCalculator_CalculateDiffs(t *testing.T) {
 			// Removal detection is the second step, after the non-removal diffs.
 			diffs, rendered, err := calculator.CalculateNonRemovalDiffs(ctx, tt.inputXR, tt.renderedOut, nil)
 			if err == nil {
-				var removed map[string]*dt.ResourceDiff
+				var removed map[objref.Ref]*dt.ResourceDiff
 
 				removed, err = calculator.CalculateRemovedResourceDiffs(ctx, tt.inputXR.GetUnstructured(), rendered)
 				maps.Copy(diffs, removed)
@@ -1540,9 +1541,14 @@ func TestDefaultDiffCalculator_CalculateDiffs(t *testing.T) {
 				}
 			}
 
+			byKey := make(map[string]*dt.ResourceDiff, len(diffs))
+			for key, diff := range diffs {
+				byKey[key.DiffKey()] = diff
+			}
+
 			// Check each expected diff
 			for expectedKey, expectedType := range tt.expectedDiffs {
-				diff, found := diffs[expectedKey]
+				diff, found := byKey[expectedKey]
 				if !found {
 					t.Errorf("CalculateDiffs() missing expected diff for key %s", expectedKey)
 					continue
@@ -1561,7 +1567,7 @@ func TestDefaultDiffCalculator_CalculateDiffs(t *testing.T) {
 
 			// Check for unexpected diffs
 			for key := range diffs {
-				if _, expected := tt.expectedDiffs[key]; !expected {
+				if _, expected := tt.expectedDiffs[key.DiffKey()]; !expected {
 					t.Errorf("CalculateDiffs() returned unexpected diff for key %s", key)
 				}
 			}
@@ -1612,7 +1618,7 @@ func TestDefaultDiffCalculator_CalculateRemovedResourceDiffs(t *testing.T) {
 		for _, rd := range renders {
 			for _, d := range rd.desired {
 				r.AddDesired(identityOf(rd.composite), d.GetAnnotations()["crossplane.io/composition-resource-name"])
-				r.AddKey(dt.MakeDiffKeyFromResource(d))
+				r.AddKey(objref.FromUnstructured(d))
 			}
 		}
 
@@ -1774,7 +1780,7 @@ func TestDefaultDiffCalculator_CalculateRemovedResourceDiffs(t *testing.T) {
 					t.Errorf("%s\nCalculateRemovedResourceDiffs(): %s has diff type %s, want %s", tt.reason, key, d.DiffType, dt.DiffTypeRemoved)
 				}
 
-				got.Removed = append(got.Removed, key)
+				got.Removed = append(got.Removed, key.DiffKey())
 			}
 
 			sort.Strings(got.Removed)
@@ -2406,7 +2412,7 @@ func TestDefaultDiffCalculator_CalculateNonRemovalDiffsRendered(t *testing.T) {
 		}
 
 		for _, k := range keys {
-			r.AddKey(dt.MakeDiffKeyFromResource(k))
+			r.AddKey(objref.FromUnstructured(k))
 		}
 
 		return r
@@ -2562,14 +2568,19 @@ func TestDefaultDiffCalculator_KeepEqualDiffs(t *testing.T) {
 
 			got := make(map[string]dt.DiffType, len(diffs))
 			for k, d := range diffs {
-				got[k] = d.DiffType
+				got[k.DiffKey()] = d.DiffType
 			}
 
 			if diff := gcmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("%s\nCalculateNonRemovalDiffs(): -want, +got:\n%s", tt.reason, diff)
 			}
 
-			gotUnchanged := slices.Sorted(maps.Keys(renderedResources.Unchanged()))
+			var gotUnchanged []string
+			for k := range renderedResources.Unchanged() {
+				gotUnchanged = append(gotUnchanged, k.DiffKey())
+			}
+
+			slices.Sort(gotUnchanged)
 			if diff := gcmp.Diff(tt.wantUnchanged, gotUnchanged, cmpopts.EquateEmpty()); diff != "" {
 				t.Errorf("%s\nCalculateNonRemovalDiffs(): unchanged renderings -want, +got:\n%s", tt.reason, diff)
 			}

@@ -34,7 +34,7 @@ func refName(ref corev1.ObjectReference) string {
 // that have no changes in diffs, or nil when there is nothing. A resource a
 // nested composite composes is nested under that composite, as in plan
 // output.
-func ownedBlock(h dt.CompositeHealth, owned []int, diffs map[string]*dt.ResourceDiff, full bool) []string {
+func ownedBlock(h dt.CompositeHealth, owned []int, diffs map[objref.Ref]*dt.ResourceDiff, full bool) []string {
 	listed := listedDiffs(diffs)
 
 	var items []health.Item
@@ -53,7 +53,7 @@ func ownedBlock(h dt.CompositeHealth, owned []int, diffs map[string]*dt.Resource
 
 // listedDiffs returns, by key, how the diff list names each resource in diffs
 // with changes.
-func listedDiffs(diffs map[string]*dt.ResourceDiff) map[objref.Key]string {
+func listedDiffs(diffs map[objref.Ref]*dt.ResourceDiff) map[objref.Key]string {
 	listed := map[objref.Key]string{}
 
 	for _, d := range diffs {

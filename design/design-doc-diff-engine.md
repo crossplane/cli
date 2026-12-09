@@ -1,4 +1,4 @@
-# The Diff Engine Behind `crossplane simulate`
+# The Diff Engine Behind the `simulate` Commands
 
 * Owner: Jonathan Ogilvie (@jcogilvie)
 * Reviewers: Crossplane Maintainers
@@ -858,6 +858,7 @@ classDiagram
         -renderDefaulter Defaulter
         -diffCalculator DiffCalculator
         -requirementsProvider *RequirementsProvider
+        -engineFn *EngineRenderFn
         +Initialize(ctx) error
         +Cleanup(ctx) error
         +PerformDiff(ctx, resources, compositionProvider) (*XRReport, error)
@@ -1101,6 +1102,8 @@ The `DefaultDiffProcessor` uses several subcomponents:
 - `renderDefaulter`: The strict `Defaulter` (§6.5a) that defaults the effective composite
 - `diffCalculator`: Calculates differences between resources; holds the lenient `Defaulter` (§6.5a)
 - `requirementsProvider`: Handles requirements (env-configs, label selectors) for rendering
+- `engineFn`: Set only for the default engine-backed `RenderFunc`, so `Cleanup` can release its Docker network and
+  function runtimes; nil when `WithRenderFunc` injects a `RenderFunc`
 
 #### 6.1.2 Configuration
 
@@ -1983,7 +1986,7 @@ of the embedded `render.EngineFlags`) is the knob for running simulate inside a 
 container job), so that the spawned function containers join the caller's network instead of the default Docker
 bridge, where they would be unreachable from the caller. Unset, `Runner.processorOptions` defaults it from the first
 project function carrying a `render.crossplane.io/runtime-docker-network` annotation
-(`EngineFlags.SetDefaultCrossplaneDockerNetwork`). `NewEngineRenderFn` passes it to the upstream docker engine as
+(`EngineFlags.SetDefaultCrossplaneDockerNetwork`). `NewEngineRenderFn` passes it to `pkg/render`'s docker engine as
 `render.EngineFlags.CrossplaneDockerNetwork`. The engine runs the crossplane-render container on that network, and its
 `Setup` applies the `render.crossplane.io/runtime-docker-network` annotation to each function before its runtime
 starts. Any non-empty value the user has pre-set on a function package is preserved. When the network is unset, the
@@ -2061,7 +2064,7 @@ type InputValidatorFactory func(advisories dt.Advisories, inputs []*un.Unstructu
 interface, so `MockInputValidator` in `internal/diff/testutils` can name it without an import cycle — the same reason
 `FindCompositesOptions` lives there.
 
-The only implementation, `bundleInputValidator` (`NewBundleInputValidator`, in `diffprocessor/input_validator.go`),
+The only implementation, `bundleInputValidator` (`NewBundleInputValidator`, in `diffprocessor/overlap.go`),
 treats the inputs as one change set; its rules are described under §6.8.3's grouped view. `PerformDiff` owns only the
 wiring: it renders what `ToRender` returns, records each render, and reports `Verdicts` and `RenderOverlaps` errors as
 group errors, `errors[]` entries and the returned error. The precedence of a managed-input verdict over that input's own
@@ -3087,7 +3090,7 @@ crossplane xr simulate -o diff --crossplane-version v2.3.4 -f xr.yaml
 crossplane xr simulate -o diff --crossplane-image my-registry.example.com/crossplane/crossplane:v2.4.0 -f xr.yaml
 ```
 
-The render backend is selected by three mutually exclusive flags from upstream render's `render.EngineFlags`
+The render backend is selected by three mutually exclusive flags from `pkg/render`'s `render.EngineFlags`
 (`pkg/render/engine.go`), which `simulate.Flags` embeds: `--crossplane-version` (pulls `…/crossplane:<version>`),
 `--crossplane-image` (a full image reference) and `--crossplane-binary` (a local binary). When none is set, the docker
 engine pulls `…/crossplane:stable`.
@@ -3101,7 +3104,7 @@ that is the shape the mirrored and air-gapped registries the flag exists for tak
 `UncomparableRenderImageWarning` on the advisory channel (§6.8.4), from `NewEngineRenderFn`, so a programmatic
 `WithCrossplaneImage` caller gets the same advisory as a CLI user.
 
-`NewEngineRenderFn` resolves the reference the engine will pull with upstream's `render.CrossplaneImageFromFlags` and
+`NewEngineRenderFn` resolves the reference the engine will pull with `pkg/render`'s `render.CrossplaneImageFromFlags` and
 keeps it, so `staleRenderBackendHint` can name the offending image: a backend predating the `crossplane internal render`
 subcommand fails with a bare `unexpected argument internal` kong usage error, so that error is *augmented* (never
 replaced) with a re-pull hint naming the resolved reference. This case matters disproportionately because upstream
@@ -3372,7 +3375,7 @@ This rendering layer:
   starting the new functions' runtimes, and the bookkeeping of what is running at which address) and `Cleanup`; it is
   never held across `engine.Render`, so renders run in parallel. A function that concurrent renders both need is
   started once: the second caller waits on the mutex, then finds it running. Startup has to be serialized anyway,
-  because upstream's docker engine `Setup` is not safe for concurrent use (its first call records the network it
+  because `pkg/render`'s docker engine `Setup` is not safe for concurrent use (its first call records the network it
   creates). The rest of the processor is safe for concurrent `DiffSingleResource` calls too: every lazily filled
   cache is mutex-guarded (composition, revision, XRD, CRD, access-review, GVR, requirements and function caches).
   `AdvisoryCollector.Advisories` sorts what it returns (§6.8.4), so concurrent work raising advisories in a different

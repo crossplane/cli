@@ -20,9 +20,11 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/crossplane/cli/v2/pkg/resource"
 )
@@ -39,7 +41,21 @@ func TestNewCustomColumnsPrinter(t *testing.T) {
 		},
 		"MultipleColumnsRelaxedPaths": {
 			reason: "Should accept multiple columns with all the relaxed JSONPath formats kubectl accepts.",
-			spec:   "KIND:kind,NAME:{.metadata.name},AGE:{metadata.creationTimestamp},SYNCED:.status.conditions[?(@.type==\"Synced\")].status",
+			spec:   "KIND:kind,NAME:{.metadata.name},CREATED:{metadata.creationTimestamp},SYNCED:.status.conditions[?(@.type==\"Synced\")].status",
+		},
+		"AgeFunc": {
+			reason: "Should accept an expression wrapped in age(), with the relaxed JSONPath formats inside.",
+			spec:   "AGE:age(.metadata.creationTimestamp),ALSO:age(metadata.creationTimestamp)",
+		},
+		"EmptyAgeFunc": {
+			reason: "Should reject an age() without a JSONPath expression inside.",
+			spec:   "AGE:age()",
+			err:    cmpopts.AnyError,
+		},
+		"UnclosedAgeFunc": {
+			reason: "Should reject an age( without a closing parenthesis, it is not a valid JSONPath either.",
+			spec:   "AGE:age(.metadata.creationTimestamp",
+			err:    cmpopts.AnyError,
 		},
 		"EmptySpec": {
 			reason: "Should reject an empty spec.",
@@ -189,5 +205,33 @@ SimpleResource/simple-resource (default)         SimpleResource
 
 	if diff := cmp.Diff(strings.TrimSpace(want), strings.TrimSpace(buf.String())); diff != "" {
 		t.Errorf("Should print the headers once and every tree in the list.\nPrintList(): -want, +got:\n%s", diff)
+	}
+}
+
+func TestCustomColumnsPrinterAgeFunc(t *testing.T) {
+	p, err := NewCustomColumnsPrinter("AGE:age(.metadata.creationTimestamp),RAW:age(.kind),NONE:age(.metadata.deletionTimestamp)")
+	if err != nil {
+		t.Fatalf("NewCustomColumnsPrinter(): %v", err)
+	}
+
+	p.now = func() time.Time { return time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC) }
+
+	m := DummyManifest("Bucket", "test-bucket", func(u *unstructured.Unstructured) {
+		u.Object["metadata"].(map[string]any)["creationTimestamp"] = "2026-12-07T12:00:00Z"
+	})
+
+	var buf bytes.Buffer
+
+	if err := p.Print(&buf, &resource.Resource{Unstructured: m}); err != nil {
+		t.Fatalf("Print(): %v", err)
+	}
+
+	want := `
+NAME                 AGE   RAW      NONE
+Bucket/test-bucket   2d    Bucket   <none>
+`
+
+	if diff := cmp.Diff(strings.TrimSpace(want), strings.TrimSpace(buf.String())); diff != "" {
+		t.Errorf("Should render age() timestamps as elapsed time, leave non-timestamps untouched and print <none> on no match.\nPrint(): -want, +got:\n%s", diff)
 	}
 }

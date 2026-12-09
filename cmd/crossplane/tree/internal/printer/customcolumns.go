@@ -22,7 +22,9 @@ import (
 	"regexp"
 	"strings"
 	"text/tabwriter"
+	"time"
 
+	"k8s.io/apimachinery/pkg/util/duration"
 	"k8s.io/client-go/util/jsonpath"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
@@ -34,6 +36,7 @@ const (
 	errEmptyCustomColumns   = "custom columns spec is empty, must be a comma-separated list of HEADER:JSONPATH columns"
 	errFmtInvalidColumn     = "invalid custom column %q, must be in the HEADER:JSONPATH format"
 	errFmtInvalidColumnPath = "invalid JSONPath expression %q for column %q"
+	errFmtInvalidAgeFunc    = "invalid age() expression %q for column %q, must be in the age(JSONPATH) format"
 
 	// columnValueNone is printed when a column's JSONPath matches nothing on
 	// a resource, as kubectl's custom-columns printer does.
@@ -46,6 +49,8 @@ const (
 // column drawing the tree always comes first.
 type CustomColumnsPrinter struct {
 	columns []customColumn
+	// now is time.Now, swapped out by tests to render stable age() columns.
+	now func() time.Time
 }
 
 var _ Printer = &CustomColumnsPrinter{}
@@ -53,12 +58,18 @@ var _ Printer = &CustomColumnsPrinter{}
 type customColumn struct {
 	header string
 	path   *jsonpath.JSONPath
+	// age renders values as the time elapsed since the matched timestamp,
+	// as kubectl get's AGE column, instead of the raw value.
+	age bool
 }
 
 // NewCustomColumnsPrinter returns a printer rendering the resource tree with
 // the columns defined by spec, a comma-separated list of HEADER:JSONPATH
-// pairs, e.g. "AGE:.metadata.creationTimestamp". JSONPath expressions accept
-// the same relaxed syntax as kubectl's custom-columns output.
+// pairs, e.g. "CREATED:.metadata.creationTimestamp". JSONPath expressions
+// accept the same relaxed syntax as kubectl's custom-columns output. Beyond
+// kubectl, an expression wrapped in age(), e.g.
+// "AGE:age(.metadata.creationTimestamp)", renders the matched timestamp as
+// the time elapsed since it, as kubectl get's AGE column.
 func NewCustomColumnsPrinter(spec string) (*CustomColumnsPrinter, error) {
 	if spec == "" {
 		return nil, errors.New(errEmptyCustomColumns)
@@ -73,7 +84,12 @@ func NewCustomColumnsPrinter(spec string) (*CustomColumnsPrinter, error) {
 			return nil, errors.Errorf(errFmtInvalidColumn, part)
 		}
 
-		relaxed, err := relaxedJSONPathExpression(expr)
+		pathExpr, age := cutAgeFunc(expr)
+		if age && pathExpr == "" {
+			return nil, errors.Errorf(errFmtInvalidAgeFunc, expr, header)
+		}
+
+		relaxed, err := relaxedJSONPathExpression(pathExpr)
 		if err != nil {
 			return nil, errors.Wrapf(err, errFmtInvalidColumnPath, expr, header)
 		}
@@ -83,10 +99,29 @@ func NewCustomColumnsPrinter(spec string) (*CustomColumnsPrinter, error) {
 			return nil, errors.Wrapf(err, errFmtInvalidColumnPath, expr, header)
 		}
 
-		columns = append(columns, customColumn{header: header, path: path})
+		columns = append(columns, customColumn{header: header, path: path, age: age})
 	}
 
-	return &CustomColumnsPrinter{columns: columns}, nil
+	return &CustomColumnsPrinter{columns: columns, now: time.Now}, nil
+}
+
+// cutAgeFunc returns the JSONPath expression wrapped in an age() call and
+// whether expr was wrapped in one at all; expr is returned untouched if not.
+// An expression starting an age( call without closing it returns age with an
+// empty path, so the caller rejects it instead of silently treating it as a
+// JSONPath.
+func cutAgeFunc(expr string) (string, bool) {
+	inner, found := strings.CutPrefix(expr, "age(")
+	if !found {
+		return expr, false
+	}
+
+	inner, found = strings.CutSuffix(inner, ")")
+	if !found {
+		return "", true
+	}
+
+	return inner, true
 }
 
 // Print implements the Printer interface by printing the resource tree with
@@ -146,7 +181,7 @@ func (p *CustomColumnsPrinter) printResourceTree(tw *tabwriter.Writer, root *res
 		cols = append(cols, name)
 
 		for _, c := range p.columns {
-			cols = append(cols, c.value(r.Unstructured.Object))
+			cols = append(cols, c.value(r.Unstructured.Object, p.now))
 		}
 
 		_, err := fmt.Fprintln(tw, strings.Join(cols, "\t"))
@@ -160,7 +195,7 @@ func (p *CustomColumnsPrinter) printResourceTree(tw *tabwriter.Writer, root *res
 // custom-columns printer does. An evaluation error is printed in the cell
 // instead of failing the whole tree, so one odd resource doesn't hide the
 // others.
-func (c customColumn) value(obj map[string]any) string {
+func (c customColumn) value(obj map[string]any, now func() time.Time) string {
 	results, err := c.path.FindResults(obj)
 	if err != nil {
 		return fmt.Sprintf("<error: %v>", err)
@@ -169,7 +204,12 @@ func (c customColumn) value(obj map[string]any) string {
 	values := []string{}
 	for _, result := range results {
 		for _, v := range result {
-			values = append(values, fmt.Sprintf("%v", v.Interface()))
+			value := fmt.Sprintf("%v", v.Interface())
+			if c.age {
+				value = asAge(value, now)
+			}
+
+			values = append(values, value)
 		}
 	}
 
@@ -178,6 +218,19 @@ func (c customColumn) value(obj map[string]any) string {
 	}
 
 	return strings.Join(values, ",")
+}
+
+// asAge renders an RFC3339 timestamp as the time elapsed since it, in the
+// compact form of kubectl get's AGE column, e.g. 5m or 2d. A value that is
+// not a timestamp is returned untouched, so an age() column on an odd
+// resource still shows what's there.
+func asAge(value string, now func() time.Time) string {
+	t, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return value
+	}
+
+	return duration.HumanDuration(now().Sub(t))
 }
 
 // jsonRegexp matches the relaxed JSONPath expressions accepted by

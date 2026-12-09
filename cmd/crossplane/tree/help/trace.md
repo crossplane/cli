@@ -50,7 +50,7 @@ each resource's `Responsive` condition and age:
 
 ```shell
 crossplane resource trace mykind my-res -n my-ns \
-  -o 'custom-columns=SYNCED:.status.conditions[?(@.type=="Synced")].status,READY:.status.conditions[?(@.type=="Ready")].status,RESPONSIVE:.status.conditions[?(@.type=="Responsive")].status,AGE:.metadata.creationTimestamp'
+  -o 'custom-columns=SYNCED:.status.conditions[?(@.type=="Synced")].status,READY:.status.conditions[?(@.type=="Ready")].status,RESPONSIVE:.status.conditions[?(@.type=="Responsive")].status,AGE:age(.metadata.creationTimestamp)'
 ```
 
 JSONPath expressions accept the same relaxed syntax as kubectl:
@@ -58,13 +58,25 @@ JSONPath expressions accept the same relaxed syntax as kubectl:
 all work. A column prints `<none>` when its expression matches nothing on a
 resource, and multiple matches are comma-separated. As in kubectl, dots in a
 map key must be escaped, for example
-`.metadata.labels.app\.kubernetes\.io/name`.
+`.metadata.labels.app\.kubernetes\.io/name`. That works in the bracket
+notation too, so to extend the `wide` output's `RESOURCE` column, showing
+each resource's name in the composition:
+
+```shell
+crossplane resource trace mykind my-res -n my-ns \
+  -o "custom-columns=KIND:.kind,RESOURCE:.metadata.annotations['crossplane\.io/composition-resource-name']"
+```
+
+Beyond kubectl's syntax, wrap an expression in `age()` to render the matched
+timestamp as the time elapsed since it, in the style of `kubectl get`'s `AGE`
+column: `AGE:age(.metadata.creationTimestamp)` prints `5m` or `2d`, where a
+plain `CREATED:.metadata.creationTimestamp` prints the raw timestamp.
 
 To always trace with your own columns, persist the format in the CLI
 configuration file:
 
 ```shell
-crossplane config set trace.output 'custom-columns=SYNCED:.status.conditions[?(@.type=="Synced")].status,AGE:.metadata.creationTimestamp'
+crossplane config set trace.output 'custom-columns=SYNCED:.status.conditions[?(@.type=="Synced")].status,AGE:age(.metadata.creationTimestamp)'
 ```
 
 ### Graphviz dot output

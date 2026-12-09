@@ -22,7 +22,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"k8s.io/apimachinery/pkg/runtime/schema"
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 // Marker flags an object that is not healthy in text output. The diff
@@ -109,14 +109,16 @@ func Lines(h *Health, full bool) []string {
 
 // Item is a resource a block of unhealthy resources lists.
 type Item struct {
-	// ID identifies the resource, to match another item's Via against.
-	ID string
+	// ID identifies the resource across API versions, so another item's Via
+	// matches it whatever version each names it at.
+	ID objref.Key
 	// Name is how the block prints the resource.
 	Name string
 	// Via is the ID of the nested composite that composes the resource, and
 	// ViaName how the block prints it. Both are empty when the block's own
 	// composite composes it.
-	Via, ViaName string
+	Via     objref.Key
+	ViaName string
 
 	Health *Health
 }
@@ -130,21 +132,21 @@ type Item struct {
 // its own item, or, for a composite listed elsewhere with changes, under a
 // line naming it. listed maps the IDs of the resources listed elsewhere to that
 // line. An item whose nested composite is neither names it, as "(via ...)".
-func Block(items []Item, listed map[string]string, full bool) []string {
+func Block(items []Item, listed map[objref.Key]string, full bool) []string {
 	if len(items) == 0 {
 		return nil
 	}
 
-	ids := make(map[string]bool, len(items))
+	ids := make(map[objref.Key]bool, len(items))
 	for _, it := range items {
 		ids[it.ID] = true
 	}
 
 	nested := func(it Item) bool {
-		return it.Via != "" && (ids[it.Via] || listed[it.Via] != "")
+		return it.Via != (objref.Key{}) && (ids[it.Via] || listed[it.Via] != "")
 	}
 
-	children := map[string][]Item{}
+	children := map[objref.Key][]Item{}
 
 	for _, it := range items {
 		if nested(it) {
@@ -153,7 +155,7 @@ func Block(items []Item, listed map[string]string, full bool) []string {
 	}
 
 	lines := []string{BlockHeading}
-	done := map[string]bool{}
+	done := map[objref.Key]bool{}
 
 	var add func(it Item, depth int)
 
@@ -166,7 +168,7 @@ func Block(items []Item, listed map[string]string, full bool) []string {
 		indent := strings.Repeat("  ", depth+1)
 
 		name := it.Name
-		if it.Via != "" && !nested(it) {
+		if it.Via != (objref.Key{}) && !nested(it) {
 			name += " (via " + it.ViaName + ")"
 		}
 
@@ -185,7 +187,7 @@ func Block(items []Item, listed map[string]string, full bool) []string {
 		}
 	}
 
-	shown := map[string]bool{}
+	shown := map[objref.Key]bool{}
 
 	for _, it := range items {
 		switch {
@@ -251,32 +253,25 @@ func wrap(msg string) []string {
 	return out
 }
 
-// Key identifies a resource across API versions, for matching an Item's Via
-// against the resource it names.
-func Key(apiVersion, kind, namespace, name string) string {
-	gk := schema.FromAPIVersionAndKind(apiVersion, kind).GroupKind()
-	return gk.String() + "/" + namespace + "/" + name
-}
-
 // tally counts a run's health: the composites it lists, and the other
-// resources by state, each once. Resources are matched by Key, and the first
+// resources by state, each once. Resources are matched by ID, and the first
 // health a resource is added with wins. A resource that is also added as a
 // composite counts only as a composite, whatever the order they were added in.
 type tally struct {
-	composites map[string]bool
-	resources  map[string]State
-	order      []string
+	composites map[objref.Key]bool
+	resources  map[objref.Key]State
+	order      []objref.Key
 	// failing is set when anything is added failing, before the first-add
 	// dedup, so a failing resource counted under another state still sets it.
 	failing bool
 }
 
 // Composite adds a composite with key and health h.
-func (t *tally) Composite(key string, h *Health) {
+func (t *tally) Composite(key objref.Key, h *Health) {
 	t.failing = t.failing || (h != nil && h.State == Failing)
 
 	if t.composites == nil {
-		t.composites = map[string]bool{}
+		t.composites = map[objref.Key]bool{}
 	}
 
 	if _, ok := t.composites[key]; !ok {
@@ -286,7 +281,7 @@ func (t *tally) Composite(key string, h *Health) {
 
 // Resource adds a resource with key and health h. A resource with no health
 // is not counted.
-func (t *tally) Resource(key string, h *Health) {
+func (t *tally) Resource(key objref.Key, h *Health) {
 	if h == nil {
 		return
 	}
@@ -294,7 +289,7 @@ func (t *tally) Resource(key string, h *Health) {
 	t.failing = t.failing || h.State == Failing
 
 	if t.resources == nil {
-		t.resources = map[string]State{}
+		t.resources = map[objref.Key]State{}
 	}
 
 	if _, ok := t.resources[key]; !ok {
@@ -395,25 +390,25 @@ func SummaryLine(c Counts) string {
 	return "Health: " + strings.Join(parts, "; ") + "."
 }
 
-// entry is a composite entry in a run's output, for ownedElsewhere: its Key,
-// whether it has health of its own, and the Keys of what it composes.
+// entry is a composite entry in a run's output, for ownedElsewhere: its ID,
+// whether it has health of its own, and the IDs of what it composes.
 type entry struct {
-	Key       string
+	Key       objref.Key
 	HasHealth bool
-	Composes  []string
+	Composes  []objref.Key
 }
 
-// ownedElsewhere returns, for each of entries, the Keys it must not list
+// ownedElsewhere returns, for each of entries, the IDs it must not list
 // because a nested composite entry with health of its own lists them: that
 // nested composite, and what it composes. So a resource is listed under the
 // most deeply nested composite entry that composes it, once. An entry without
 // health is listed by its parent, as a resource.
-func ownedElsewhere(entries []entry) []map[string]bool {
-	composes := make([]map[string]bool, len(entries))
-	withHealth := map[string][]int{}
+func ownedElsewhere(entries []entry) []map[objref.Key]bool {
+	composes := make([]map[objref.Key]bool, len(entries))
+	withHealth := map[objref.Key][]int{}
 
 	for i, e := range entries {
-		composes[i] = map[string]bool{}
+		composes[i] = map[objref.Key]bool{}
 		for _, k := range e.Composes {
 			composes[i][k] = true
 		}
@@ -423,10 +418,10 @@ func ownedElsewhere(entries []entry) []map[string]bool {
 		}
 	}
 
-	out := make([]map[string]bool, len(entries))
+	out := make([]map[objref.Key]bool, len(entries))
 
 	for i := range entries {
-		out[i] = map[string]bool{}
+		out[i] = map[objref.Key]bool{}
 
 		for k := range composes[i] {
 			for _, j := range withHealth[k] {

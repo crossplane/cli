@@ -18,18 +18,19 @@ package health
 
 import (
 	"strconv"
-	"strings"
+
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 // Composite is one composite of a run as the engine observed it.
 type Composite struct {
-	// Key is the composite's Key: the input's identity, a claim or an XR.
-	Key string
+	// Key is the composite's ID: the input's identity, a claim or an XR.
+	Key objref.Key
 	// Health is the composite's own live health, or nil when it has none: it
 	// is not in the cluster, it errored, or it was filtered out.
 	Health *Health
 	// Composed is every composed resource the engine observed, nested ones
-	// included with Via set, in the engine's order. Each ID is its Key.
+	// included with Via set, in the engine's order.
 	Composed []Item
 }
 
@@ -81,12 +82,12 @@ func Build(composites []Composite, shown []Item) Run {
 		}
 	}
 
-	isShown := map[string]bool{}
+	isShown := map[objref.Key]bool{}
 	for i, it := range shown {
 		key := it.ID
 		if unnamed(key) {
-			// A Key starts with a kind or "/", so this one can match no other.
-			key = "#" + strconv.Itoa(i)
+			// No resource name holds "#", so this one can match no other.
+			key = objref.Key{Name: "#" + strconv.Itoa(i)}
 		}
 		isShown[key] = true
 		t.Resource(key, it.Health)
@@ -107,8 +108,8 @@ func Build(composites []Composite, shown []Item) Run {
 	return r
 }
 
-// unnamed reports whether id is the Key of a resource with no kind and no
-// name, such as Key("", "", ns, ""), or empty.
-func unnamed(id string) bool {
-	return id == "" || (strings.HasPrefix(id, "/") && strings.HasSuffix(id, "/") && strings.Count(id, "/") == 2)
+// unnamed reports whether id is the ID of a resource with no kind and no
+// name, such as objref.KeyOf("", "", ns, ""), or empty.
+func unnamed(id objref.Key) bool {
+	return id.Empty() && id.Name == ""
 }

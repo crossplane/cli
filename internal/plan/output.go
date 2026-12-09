@@ -30,6 +30,7 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 
 	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/internal/plural"
 )
 
@@ -123,7 +124,7 @@ func HealthRun(plans []*ResourcePlan) health.Run {
 		if p.LiveNamespace != "" {
 			ns = p.LiveNamespace
 		}
-		items[i] = health.Item{ID: health.Key(p.APIVersion, p.Kind, ns, p.Name), Health: p.Health}
+		items[i] = health.Item{ID: objref.KeyOf(p.APIVersion, p.Kind, ns, p.Name), Health: p.Health}
 	}
 	return health.Build(nil, items)
 }

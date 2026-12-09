@@ -30,6 +30,7 @@ import (
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/internal/plan"
 )
 
@@ -257,15 +258,15 @@ func (a *assembler) addComposite(c CompositeResult, h dt.CompositeHealth) {
 // that composes it, once. It drops each resource with a plan in the run,
 // matched across API versions: that resource shows its health on its plan.
 func (a *assembler) unhealthy(run health.Run) {
-	planned := map[string]bool{}
+	planned := map[objref.Key]bool{}
 	for _, p := range a.plans {
-		planned[health.Key(p.APIVersion, p.Kind, p.Namespace, p.Name)] = true
+		planned[objref.KeyOf(p.APIVersion, p.Kind, p.Namespace, p.Name)] = true
 	}
 
 	for i, owned := range run.Owned {
 		for _, j := range owned {
 			r := a.composed[i][j]
-			if planned[health.Key(r.APIVersion, r.Kind, r.Namespace, r.Name)] {
+			if planned[objref.KeyOf(r.APIVersion, r.Kind, r.Namespace, r.Name)] {
 				continue
 			}
 			u := UnhealthyResource{Ref: resourceRef(r.ObjectReference), Health: r.Health}
@@ -285,7 +286,7 @@ func (a *assembler) run() health.Run {
 	for i, c := range a.composites {
 		cs[i] = health.Composite{Key: healthKey(c.Ref), Health: c.Health}
 		for _, r := range a.composed[i] {
-			cs[i].Composed = append(cs[i].Composed, health.Item{ID: health.Key(r.APIVersion, r.Kind, r.Namespace, r.Name), Health: r.Health})
+			cs[i].Composed = append(cs[i].Composed, health.Item{ID: objref.KeyOf(r.APIVersion, r.Kind, r.Namespace, r.Name), Health: r.Health})
 		}
 	}
 	return health.Build(cs, planItems(a.plans))

@@ -2,7 +2,6 @@ package diffprocessor
 
 import (
 	"context"
-	"fmt"
 	"maps"
 
 	un "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -164,13 +163,13 @@ func (r *CompositeResolver) backingXR(ctx context.Context, claim *cmp.Unstructur
 	}
 
 	want := &un.Unstructured{}
-	want.SetAPIVersion(ref.apiVersion)
-	want.SetKind(ref.kind)
-	want.SetName(ref.name)
+	want.SetAPIVersion(ref.GroupVersion().String())
+	want.SetKind(ref.Kind)
+	want.SetName(ref.Name)
 
 	backing, _, err := r.resources.FetchCurrentObject(ctx, nil, want)
 	if err != nil {
-		return nil, nil, errors.Wrapf(err, "cannot fetch backing XR %s %q of claim %q", ref.kind, ref.name, claim.GetName())
+		return nil, nil, errors.Wrapf(err, "cannot fetch backing XR %s %q of claim %q", ref.Kind, ref.Name, claim.GetName())
 	}
 
 	if backing == nil {
@@ -180,11 +179,11 @@ func (r *CompositeResolver) backingXR(ctx context.Context, claim *cmp.Unstructur
 			Context: map[string]string{
 				"claim":      objref.FromUnstructured(&claim.Unstructured).KindName(),
 				ctxNamespace: claim.GetNamespace(),
-				"backingXR":  fmt.Sprintf("%s/%s", ref.kind, ref.name),
+				"backingXR":  ref.KindName(),
 			},
 		})
 
-		synthetic, err := r.synthesizeBackingXR(ctx, claim, ref.name)
+		synthetic, err := r.synthesizeBackingXR(ctx, claim, ref.Name)
 
 		return nil, synthetic, err
 	}
@@ -192,24 +191,19 @@ func (r *CompositeResolver) backingXR(ctx context.Context, claim *cmp.Unstructur
 	return backing, backing.DeepCopy(), nil
 }
 
-// backingRef identifies a claim's backing XR.
-type backingRef struct {
-	apiVersion, kind, name string
-}
-
 // resourceRef reads a cluster claim's spec.resourceRef. It reports false when there is no cluster claim,
 // or no complete ref on it: Crossplane has not bound the claim to an XR yet.
-func resourceRef(cluster *un.Unstructured) (backingRef, bool) {
+func resourceRef(cluster *un.Unstructured) (objref.Ref, bool) {
 	if cluster == nil {
-		return backingRef{}, false
+		return objref.Ref{}, false
 	}
 
 	ref, found, err := un.NestedStringMap(cluster.Object, "spec", "resourceRef")
 	if err != nil || !found || ref["apiVersion"] == "" || ref["kind"] == "" || ref["name"] == "" {
-		return backingRef{}, false
+		return objref.Ref{}, false
 	}
 
-	return backingRef{apiVersion: ref["apiVersion"], kind: ref["kind"], name: ref["name"]}, true
+	return objref.FromStringMap(ref), true
 }
 
 // synthesizeBackingXR creates the backing XR a claim would be bound to that has none yet, named name.

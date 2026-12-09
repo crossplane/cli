@@ -194,7 +194,7 @@ func (m *DefaultResourceManager) compositeLabelValue(ctx context.Context, compos
 	}
 
 	if ref, bound := resourceRef(composite); bound {
-		return ref.name
+		return ref.Name
 	}
 
 	return composite.GetName()

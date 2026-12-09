@@ -139,6 +139,76 @@ func TestStartAndAttach(t *testing.T) {
 	}
 }
 
+func TestContainerNamed(t *testing.T) {
+	t.Parallel()
+
+	type args struct {
+		cs   []container.Summary
+		name string
+	}
+	type want struct {
+		id    string
+		found bool
+	}
+
+	cases := map[string]struct {
+		reason string
+		args   args
+		want   want
+	}{
+		"ExactMatch": {
+			reason: "A container whose name matches exactly must be returned.",
+			args: args{
+				cs:   []container.Summary{{ID: "a", Names: []string{"/registry"}}},
+				name: "registry",
+			},
+			want: want{id: "a", found: true},
+		},
+		"SubstringMatchIgnored": {
+			reason: "The daemon's name filter matches substrings, so a container whose name merely contains the requested name must not be returned.",
+			args: args{
+				cs:   []container.Summary{{ID: "a", Names: []string{"/dev-registry"}}},
+				name: "registry",
+			},
+			want: want{found: false},
+		},
+		"ExactMatchAmongSubstringMatches": {
+			reason: "The exact match must be returned even when the daemon's substring filter listed other containers first.",
+			args: args{
+				cs: []container.Summary{
+					{ID: "a", Names: []string{"/dev-registry"}},
+					{ID: "b", Names: []string{"/registry"}},
+				},
+				name: "registry",
+			},
+			want: want{id: "b", found: true},
+		},
+		"Empty": {
+			reason: "No containers means no match.",
+			args:   args{name: "registry"},
+			want:   want{found: false},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			c, found := containerNamed(tc.args.cs, tc.args.name)
+			if diff := cmp.Diff(tc.want.found, found); diff != "" {
+				t.Errorf("%s\ncontainerNamed(...) found: -want, +got:\n%s", tc.reason, diff)
+			}
+			gotID := ""
+			if c != nil {
+				gotID = c.ID
+			}
+			if diff := cmp.Diff(tc.want.id, gotID); diff != "" {
+				t.Errorf("%s\ncontainerNamed(...) container ID: -want, +got:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}
+
 func TestRunWithLabels(t *testing.T) {
 	cases := map[string]struct {
 		reason   string

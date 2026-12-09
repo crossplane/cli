@@ -780,6 +780,9 @@ func warnIgnoredFlags(stderr io.Writer, set map[string]bool, output string, skip
 			_, _ = fmt.Fprintf(stderr, "Warning: ignoring --%s; it only says how input composite resources and claims are applied, and this run takes none.\n", f)
 		}
 	}
+	if project && set["local-registry"] {
+		_, _ = fmt.Fprintln(stderr, "Warning: ignoring --local-registry; a project build loads its own functions.")
+	}
 	WarnIgnoredFullMessages(stderr, set, output)
 }
 
@@ -789,9 +792,6 @@ func warnIgnoredFlags(stderr io.Writer, set map[string]bool, output string, skip
 func WarnIgnoredFullMessages(stderr io.Writer, set map[string]bool, output string) {
 	if set["full-messages"] && (output == plan.FormatJSON || output == plan.FormatYAML) {
 		_, _ = fmt.Fprintf(stderr, "Warning: ignoring --full-messages; -o %s always prints messages in full.\n", output)
-	}
-	if project && set["local-registry"] {
-		_, _ = fmt.Fprintln(stderr, "Warning: ignoring --local-registry; a project build loads its own functions.")
 	}
 }
 

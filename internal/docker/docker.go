@@ -84,10 +84,21 @@ func GetContainerByName(ctx context.Context, name string, includeStopped bool) (
 	if err != nil {
 		return nil, false, errors.Wrap(err, "failed to list containers")
 	}
-	if len(cs.Items) == 0 {
-		return nil, false, nil
+
+	c, found := containerNamed(cs.Items, name)
+	return c, found, nil
+}
+
+// containerNamed returns the container whose name matches name exactly. The
+// daemon's name filter matches substrings, so e.g. "registry" also matches a
+// container named "dev-registry"; the API reports names with a leading slash.
+func containerNamed(cs []container.Summary, name string) (*container.Summary, bool) {
+	for i := range cs {
+		if slices.Contains(cs[i].Names, "/"+name) {
+			return &cs[i], true
+		}
 	}
-	return &cs.Items[0], true, nil
+	return nil, false
 }
 
 // GetNetworkIDByName returns the ID of the network with the given name.

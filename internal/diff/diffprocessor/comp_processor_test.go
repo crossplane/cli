@@ -918,8 +918,8 @@ func TestDefaultCompDiffProcessor_partitionXRsByUpdatePolicy(t *testing.T) {
 			},
 			resolve: func(context.Context, *un.Unstructured) (*un.Unstructured, error) {
 				return tu.NewResource("example.org/v1", "XResource", "my-claim-x7k2p").
-					WithNestedField("Manual", "spec", "crossplane", "compositionUpdatePolicy").
-					WithNestedField(map[string]any{"name": "test-comp-0ld0001"}, "spec", "crossplane", "compositionRevisionRef").Build(), nil
+					WithNestedField("Manual", "spec", "compositionUpdatePolicy").
+					WithNestedField(map[string]any{"name": "test-comp-0ld0001"}, "spec", "compositionRevisionRef").Build(), nil
 			},
 			wantDropped: []droppedWant{{name: "my-claim", reason: dt.FilterReasonManualPolicy}},
 		},
@@ -931,7 +931,7 @@ func TestDefaultCompDiffProcessor_partitionXRsByUpdatePolicy(t *testing.T) {
 			},
 			resolve: func(context.Context, *un.Unstructured) (*un.Unstructured, error) {
 				return tu.NewResource("example.org/v1", "XResource", "my-claim").
-					WithNestedField("Manual", "spec", "crossplane", "compositionUpdatePolicy").Build(), nil
+					WithNestedField("Manual", "spec", "compositionUpdatePolicy").Build(), nil
 			},
 			wantKept:       []string{"my-claim"},
 			wantRepointing: []string{"my-claim"},
@@ -2908,6 +2908,15 @@ func TestDefaultCompDiffProcessor_processSingleComposition_PinnedXRWithChangedFu
 			Build()
 	}
 
+	// pinnedBackingXR is pinnedXR as a claim's backing XR, which holds its policy and pin at spec: only a
+	// LegacyCluster XRD offers claims.
+	pinnedBackingXR := tu.NewResource("example.org/v1", "XR", "pinned-xyz").
+		InNamespace("ns").
+		WithSpecField("compositionRef", map[string]any{"name": "test-comp"}).
+		WithSpecField("compositionUpdatePolicy", "Manual").
+		WithSpecField("compositionRevisionRef", map[string]any{"name": "test-comp-rev1"}).
+		Build()
+
 	// A Manual claim, whose render resolves the composition for its backing XR (see
 	// CompositeDiffer.ResolveComposite): the revision's compositeTypeRef names the XR's kind, not the claim's.
 	claim := tu.NewResource("example.org/v1", "Claim", "pinned").InNamespace("ns").
@@ -2924,7 +2933,7 @@ func TestDefaultCompDiffProcessor_processSingleComposition_PinnedXRWithChangedFu
 	unpinnedXR := tu.NewResource("example.org/v1", "XR", "pinned-xyz").
 		InNamespace("ns").
 		WithSpecField("compositionRef", map[string]any{"name": "test-comp"}).
-		WithSpecField("crossplane", map[string]any{"compositionUpdatePolicy": "Manual"}).
+		WithSpecField("compositionUpdatePolicy", "Manual").
 		Build()
 
 	// The pinned revision's pipeline has a step the CLI composition lacks, so a render that saw the
@@ -2954,7 +2963,7 @@ func TestDefaultCompDiffProcessor_processSingleComposition_PinnedXRWithChangedFu
 		includeManual bool
 		unrelated     bool
 		// claim is the composite diffed instead of a pinned XR, and backing its effective composite
-		// (pinnedXR("pinned-xyz") when nil).
+		// (pinnedBackingXR when nil).
 		claim   *un.Unstructured
 		backing *un.Unstructured
 		// resolveErr fails resolving the claim's effective composite.
@@ -3056,7 +3065,7 @@ func TestDefaultCompDiffProcessor_processSingleComposition_PinnedXRWithChangedFu
 
 			backing := tt.backing
 			if backing == nil {
-				backing = pinnedXR("pinned-xyz")
+				backing = pinnedBackingXR
 			}
 
 			resolveComposite := func(_ context.Context, res *un.Unstructured) (*un.Unstructured, error) {
@@ -3609,6 +3618,19 @@ func TestDefaultCompDiffProcessor_DiffComposition_SuppliedComposites(t *testing.
 		return u
 	}
 
+	// manualBacking is a claim's Manual backing XR, at spec: only a LegacyCluster XRD offers claims.
+	manualBacking := func(u *un.Unstructured) *un.Unstructured {
+		_ = un.SetNestedField(u.Object, "Manual", "spec", "compositionUpdatePolicy")
+		return u
+	}
+
+	// pinnedBacking is a claim's Manual backing XR pinned to a revision, at spec: only a LegacyCluster
+	// XRD offers claims.
+	pinnedBacking := func(u *un.Unstructured) *un.Unstructured {
+		_ = un.SetNestedField(manualBacking(u).Object, "test-comp-abc1234", "spec", "compositionRevisionRef", "name")
+		return u
+	}
+
 	notFound := func(context.Context, *un.Unstructured, types.FindCompositesOptions) ([]*un.Unstructured, error) {
 		return nil, apierrors.NewNotFound(schema.GroupResource{Group: "apiextensions.crossplane.io", Resource: "compositions"}, "test-comp")
 	}
@@ -3952,7 +3974,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_SuppliedComposites(t *testing.
 					if u.GetKind() != "Claim" {
 						return u, nil
 					}
-					return manual(xr("claim-xyz", "file")), nil
+					return manualBacking(xr("claim-xyz", "file")), nil
 				},
 			},
 			want: want{rendered: []string{"claim/file"}, revisions: map[string]string{"claim": predicted}},
@@ -4022,7 +4044,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_SuppliedComposites(t *testing.
 					if u.GetKind() != "Claim" {
 						return u, nil
 					}
-					return pinned(manual(xr("claim-xyz", "file"))), nil
+					return pinnedBacking(xr("claim-xyz", "file")), nil
 				},
 			},
 			want: want{rendered: nil, repointed: map[string]int{"test-comp": 0}, supplied: map[string][]string{"test-comp": {"claim"}}},
@@ -4038,7 +4060,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_SuppliedComposites(t *testing.
 					if u.GetKind() != "Claim" {
 						return u, nil
 					}
-					return manual(xr("claim-xyz", "file")), nil
+					return manualBacking(xr("claim-xyz", "file")), nil
 				},
 			},
 			want: want{rendered: []string{"claim/file"}, repointed: map[string]int{"test-comp": 1}},
@@ -4053,7 +4075,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_SuppliedComposites(t *testing.
 					if u.GetKind() != "Claim" {
 						return u, nil
 					}
-					return pinned(manual(xr("claim-xyz", "file"))), nil
+					return pinnedBacking(xr("claim-xyz", "file")), nil
 				},
 			},
 			want: want{rendered: nil, repointed: map[string]int{"test-comp": 0}},

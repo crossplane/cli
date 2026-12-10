@@ -1996,9 +1996,10 @@ func (e *resolveError) Error() string {
 
 func (e *resolveError) Unwrap() error { return e.err }
 
-// backingRevision returns the compositionRevisionRef of composite, claim's effective composite.
+// backingRevision returns the compositionRevisionRef of composite, claim's effective composite. It reads
+// at the legacy paths, since only a LegacyCluster XRD may offer claims (see isManualPolicy).
 func backingRevision(claim, composite *un.Unstructured) (string, error) {
-	revision, err := xp.XRCompositionRevisionRef(composite.Object, composite.GetAPIVersion())
+	revision, err := xp.XRCompositionRevisionRef(composite.Object, xp.CrossplaneAPIExtGroupV1)
 
 	return revision, errors.Wrapf(err, "cannot read compositionRevisionRef of the backing XR of claim %q", claim.GetName())
 }

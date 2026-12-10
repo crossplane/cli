@@ -2027,6 +2027,8 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 		enforced string
 		// xrdAPIVersion is the nested XR's XRD's apiVersion; v2 when unset.
 		xrdAPIVersion string
+		// xrdErr, when set, is the error getting the nested XR's XRD returns.
+		xrdErr error
 	}
 
 	// errBoom is the error a run Composition that could not be read carries.
@@ -2125,6 +2127,12 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 			want:      want{Err: `cannot use composition "child" from the run: boom`},
 			wantErrIs: errBoom,
 		},
+		"XRDLookupErrorIsAnError": {
+			reason:    "A nested XR whose XRD cannot be read fails, rather than ignoring an enforced Composition the XRD may define.",
+			args:      args{nested: nested("child").Build(), xrdErr: errBoom},
+			want:      want{Err: "cannot get the XRD of XChild/nested: boom"},
+			wantErrIs: errBoom,
+		},
 		"IncompatibleRunCompositionIsAnError": {
 			reason: "A nested XR naming a run Composition of another composite type fails.",
 			args: args{
@@ -2152,6 +2160,10 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 					Build(),
 				definitionClient: tu.NewMockDefinitionClient().
 					WithGetXRDForXR(func(context.Context, schema.GroupVersionKind) (*un.Unstructured, error) {
+						if tc.args.xrdErr != nil {
+							return nil, tc.args.xrdErr
+						}
+
 						xrdAPIVersion := xp.CrossplaneAPIExtGroupV2
 						if tc.args.xrdAPIVersion != "" {
 							xrdAPIVersion = tc.args.xrdAPIVersion

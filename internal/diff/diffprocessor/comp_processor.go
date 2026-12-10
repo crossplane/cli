@@ -1311,7 +1311,8 @@ func (p *DefaultCompDiffProcessor) runCompositions(ctx context.Context, composit
 // it (in xp.SelectComposition's order), and res would adopt the revision it produces (see
 // adoptsRunRevision). res then renders with that revision's predicted name, as a composite of the diffed
 // composition does (see cliCompositionRevision). Otherwise res gets the cluster's composition and
-// revision: a Manual res stays on the revision it is pinned to, as Crossplane would keep it.
+// revision: a Manual res stays on the revision it is pinned to, as Crossplane would keep it. An error
+// getting res's XRD fails the render, since the XRD may enforce a Composition over res's compositionRef.
 //
 // TODO(jcogilvie): selection by compositionSelector, the XRD's defaultCompositionRef or type runs over
 // the cluster's Compositions, so a run Composition the cluster does not have yet, or whose labels the run

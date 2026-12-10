@@ -634,11 +634,13 @@ spec:
 		skipPipelineInputs bool
 	}
 
-	// skip is what is expected of a skipped document: why, and whether there is an
-	// underlying error.
+	// skip is what is expected of a skipped document: why, whether there is an
+	// underlying error, and what it declares.
 	type skip struct {
-		reason SkipReason
-		hasErr bool
+		reason     SkipReason
+		hasErr     bool
+		apiVersion string
+		kind       string
 	}
 
 	type want struct {
@@ -676,6 +678,11 @@ spec:
 			args:   args{doc: Document{Source: "a.yaml", Raw: []byte("name: ci\njobs: {}\n")}},
 			want:   want{skipped: &skip{reason: SkipNotManifest}},
 		},
+		"NotManifestDeclaresAPIVersion": {
+			reason: "A mapping with an apiVersion and no kind is not a manifest, and says what it declares.",
+			args:   args{doc: Document{Source: "a.yaml", Raw: []byte("apiVersion: test.crossplane.io/v1alpha1\nspec: {}\n")}},
+			want:   want{skipped: &skip{reason: SkipNotManifest, apiVersion: "test.crossplane.io/v1alpha1"}},
+		},
 		"InvalidYAML": {
 			reason: "YAML that cannot be parsed is skipped, with the error of the parser.",
 			args:   args{doc: Document{Source: "a.yaml", StartLine: 3, Raw: []byte("key: [unclosed\n")}},
@@ -694,12 +701,22 @@ spec:
 		"List": {
 			reason: "A list, such as an Ansible playbook, is not a manifest.",
 			args:   args{doc: Document{Source: "play.yaml", Raw: []byte("- hosts: all\n  tasks: []\n")}},
-			want:   want{skipped: &skip{reason: SkipNotManifest}},
+			want:   want{skipped: &skip{reason: SkipNotMapping}},
+		},
+		"Scalar": {
+			reason: "A single value is not a mapping either.",
+			args:   args{doc: Document{Source: "a.yaml", Raw: []byte("just text\n")}},
+			want:   want{skipped: &skip{reason: SkipNotMapping}},
 		},
 		"HelmTemplate": {
 			reason: "A Helm template is YAML with a mapping as a key, which cannot be converted to JSON: it is invalid, as it is for the decoder.",
 			args:   args{doc: Document{Source: "a.yaml", Raw: []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .Release.Name }}\n")}},
-			want:   want{skipped: &skip{reason: SkipInvalidYAML, hasErr: true}},
+			want:   want{skipped: &skip{reason: SkipInvalidYAML, hasErr: true, apiVersion: "v1", kind: "ConfigMap"}},
+		},
+		"InvalidYAMLDeclaresATestSuite": {
+			reason: "YAML that cannot be parsed says what its lines declare.",
+			args:   args{doc: Document{Source: "a.yaml", Raw: []byte("apiVersion: test.crossplane.io/v1alpha1\nkind: CompositionTest\nspec: [unclosed\n")}},
+			want:   want{skipped: &skip{reason: SkipInvalidYAML, hasErr: true, apiVersion: "test.crossplane.io/v1alpha1", kind: "CompositionTest"}},
 		},
 		"NotConvertibleWithoutKind": {
 			reason: "A document with no kind that cannot be converted to JSON is invalid, not a document that is not a manifest.",
@@ -715,6 +732,11 @@ spec:
 			reason: "A source that could not be read is skipped, with the error that says why.",
 			args:   args{doc: Document{Source: "a.yaml", Err: fs.ErrPermission}},
 			want:   want{skipped: &skip{reason: SkipUnreadable, hasErr: true}},
+		},
+		"UndecodableDeclares": {
+			reason: "A document that has a kind but cannot be decoded says what it declares.",
+			args:   args{doc: Document{Source: "a.yaml", Raw: []byte("apiVersion: apiextensions.crossplane.io/v1\nkind: Composition\nmetadata:\n  name: c\nspec:\n  pipeline: not-a-list\n")}},
+			want:   want{skipped: &skip{reason: SkipUndecodable, hasErr: true, apiVersion: "apiextensions.crossplane.io/v1", kind: "Composition"}},
 		},
 	}
 
@@ -746,6 +768,11 @@ spec:
 			// wrapper of the unmarshaler.
 			if skipped.Reason == SkipInvalidYAML && skipped.Err != nil && strings.Contains(skipped.Err.Error(), "converting YAML to JSON") {
 				t.Errorf("%s\nDecodeDocument(...): want the error of the parser, got: %v", tc.reason, skipped.Err)
+			}
+
+			// What it declares, so that the caller can tell a mistake from another thing.
+			if skipped.APIVersion != tc.want.skipped.apiVersion || skipped.Kind != tc.want.skipped.kind {
+				t.Errorf("%s\nDecodeDocument(...): want it to declare %q and %q, got %q and %q", tc.reason, tc.want.skipped.apiVersion, tc.want.skipped.kind, skipped.APIVersion, skipped.Kind)
 			}
 
 			// The document says where it was, so that the caller can.

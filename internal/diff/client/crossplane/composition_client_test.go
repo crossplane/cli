@@ -326,13 +326,13 @@ func TestDefaultCompositionClient_FindMatchingComposition(t *testing.T) {
 				ctx: t.Context(),
 				res: func() *un.Unstructured {
 					xr := tu.NewResource("example.org/v1", "XR1", "my-xr").Build()
-					_ = un.SetNestedField(xr.Object, int64(3), "spec", "compositionSelector", "matchLabels", "tier")
+					_ = un.SetNestedField(xr.Object, map[string]any{"app": "a", "zone": int64(4), "tier": int64(3)}, "spec", "compositionSelector", "matchLabels")
 
 					return xr
 				}(),
 			},
 			want: want{
-				err: errors.New(`cannot read compositionSelector for example.org/v1, Kind=XR1/my-xr: field "spec.compositionSelector.matchLabels" is not an object of string labels`),
+				err: errors.New(`cannot read compositionSelector for example.org/v1, Kind=XR1/my-xr: field "spec.compositionSelector.matchLabels" is not an object of string labels: label "tier" is not a string`),
 			},
 		},
 		"EnforcedCompositionRef": {

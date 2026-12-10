@@ -2,7 +2,9 @@ package crossplane
 
 import (
 	"context"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	un "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -115,7 +117,11 @@ func SelectComposition[C any](ctx context.Context, res *un.Unstructured, xrdAPIV
 		labelsPath := slices.Concat(path, []string{"matchLabels"})
 		sel, _, err := un.NestedStringMap(res.Object, labelsPath...)
 		if err != nil {
-			return zero, l.Malformed(errors.Errorf("field %q is not an object of string labels", strings.Join(labelsPath, ".")), "an object of string labels", "compositionSelector", "matchLabels")
+			const typeName = "an object of string labels"
+
+			labels, _, _ := un.NestedFieldNoCopy(res.Object, labelsPath...)
+
+			return zero, l.Malformed(errors.Errorf("field %q is not %s%s", strings.Join(labelsPath, "."), typeName, nonStringLabel(labels)), typeName, "compositionSelector", "matchLabels")
 		}
 
 		if len(sel) > 0 {
@@ -131,4 +137,22 @@ func SelectComposition[C any](ctx context.Context, res *un.Unstructured, xrdAPIV
 	}
 
 	return l.ByType(ctx)
+}
+
+// nonStringLabel names the first label, in key order, of labels whose value is not a string, or
+// returns "" when labels is not a map or has none.
+func nonStringLabel(labels any) string {
+	m, ok := labels.(map[string]any)
+	if !ok {
+		return ""
+	}
+
+	keys := slices.Sorted(maps.Keys(m))
+	for _, k := range keys {
+		if _, ok := m[k].(string); !ok {
+			return ": label " + strconv.Quote(k) + " is not a string"
+		}
+	}
+
+	return ""
 }

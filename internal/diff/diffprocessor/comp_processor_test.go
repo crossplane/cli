@@ -2069,7 +2069,6 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 			},
 			want: want{Composition: "child", Labels: runChild.Build().GetLabels(), Revision: childRevision},
 		},
-
 		"ClusterSelectedRunCompositionGetsIt": {
 			reason: "A nested XR naming no Composition renders with the run's copy of the one the cluster selects for it.",
 			args:   args{nested: nested("").Build(), cluster: types.ResolvedComposition{Composition: clusterChild}},

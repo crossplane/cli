@@ -104,18 +104,17 @@ func SelectComposition[C any](ctx context.Context, res *un.Unstructured, xrdAPIV
 			continue
 		}
 
+		// The errors name the field at the path read, in YAML terms, not the Go types the
+		// unstructured accessors report.
 		if _, ok := s.(map[string]any); err != nil || !ok {
-			if err == nil {
-				err = errors.Errorf("%s is of the type %T, expected map[string]interface{}", "."+strings.Join(path, "."), s)
-			}
-
-			return zero, l.Malformed(errors.Wrap(err, `field "compositionSelector" is not an object`), "an object", "compositionSelector")
+			return zero, l.Malformed(errors.Errorf("field %q is not an object", strings.Join(path, ".")), "an object", "compositionSelector")
 		}
 
 		// Read matchLabels from the selector found, so they come from the same path.
-		sel, _, err := un.NestedStringMap(res.Object, append(path, "matchLabels")...)
+		labelsPath := append(path, "matchLabels")
+		sel, _, err := un.NestedStringMap(res.Object, labelsPath...)
 		if err != nil {
-			return zero, l.Malformed(errors.Wrap(err, `field "compositionSelector.matchLabels" is not an object`), "a map of strings", "compositionSelector", "matchLabels")
+			return zero, l.Malformed(errors.Errorf("field %q is not an object of string labels", strings.Join(labelsPath, ".")), "an object of string labels", "compositionSelector", "matchLabels")
 		}
 
 		if len(sel) > 0 {

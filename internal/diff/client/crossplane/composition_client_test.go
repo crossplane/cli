@@ -304,7 +304,7 @@ func TestDefaultCompositionClient_FindMatchingComposition(t *testing.T) {
 				}(),
 			},
 			want: want{
-				err: errors.New(`cannot read compositionSelector for example.org/v1, Kind=XR1/my-xr: field "compositionSelector.matchLabels" is not an object: .spec.compositionSelector.matchLabels accessor error: contains non-string value in the map under key "tier": 3 is of the type int64, expected string`),
+				err: errors.New(`cannot read compositionSelector for example.org/v1, Kind=XR1/my-xr: field "spec.compositionSelector.matchLabels" is not an object of string labels`),
 			},
 		},
 		"EnforcedCompositionRef": {

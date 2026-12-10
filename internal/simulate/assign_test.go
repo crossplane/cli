@@ -163,7 +163,7 @@ func TestAssignComposites(t *testing.T) {
 			want:   want{rejected: rejected("XBucket", "x", rejectAmbiguous)},
 		},
 		"SelectorLabelsMalformed": {
-			reason: "A matchLabels that is not a map of strings fails rather than being ignored.",
+			reason: "A matchLabels that is not an object of string labels fails rather than being ignored.",
 			args:   args{comps: []*un.Unstructured{a}, input: testutils.NewResource("example.org/v1", "XBucket", "x").WithSpec(map[string]any{"compositionSelector": map[string]any{"matchLabels": "tier"}}).Build()},
 			want:   want{rejected: rejected("XBucket", "x", rejectMalformed)},
 		},

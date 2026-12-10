@@ -132,7 +132,7 @@ jobs:
           VERSION: ${{ needs.promote.outputs.version }}
         run: |
           mkdir -p bin
-          aws s3 cp "s3://crossplane-cli-releases/stable/${VERSION}/linux_amd64/crossplane" bin/crossplane
+          aws s3 cp "s3://crossplane-cli-releases/stable/${VERSION}/bin/linux_amd64/crossplane" bin/crossplane
           chmod +x bin/crossplane
 
       - name: Checkout Docs
@@ -154,6 +154,7 @@ jobs:
           TARGET_DIR: ${{ steps.target.outputs.dir }}
         run: |
           mkdir -p "docs/${TARGET_DIR}"
+          bin/crossplane config set features.enableAlpha true
           bin/crossplane generate-docs -o "docs/${TARGET_DIR}/command-reference.md"
           cd docs
           if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then

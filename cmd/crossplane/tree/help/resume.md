@@ -1,11 +1,12 @@
-The `resource resume` command resumes the reconciliation of a paused Crossplane resource (Claim,
-Composite, or Managed Resource) by removing the `crossplane.io/paused` annotation.
-It also sets the `crossplane.io/reconcile-requested-at` annotation to the
-current time, so the resource is reconciled right away instead of waiting for
-the next poll interval.
+The `resource resume` command resumes the reconciliation of a paused Crossplane
+resource (Claim, Composite, or Managed Resource) by removing the
+`crossplane.io/paused` annotation. It also sets the
+`crossplane.io/reconcile-requested-at` annotation to the current time to force
+reconciliation of the resource right away instead of waiting for the next poll
+interval.
 
 The command requires a resource type. The resource name is optional; when it
-is omitted, the command applies to all resources of that type:
+isn't given, the command applies to all resources of that type:
 
 ```shell
 crossplane resource resume <resource kind> [<resource name>]
@@ -24,7 +25,7 @@ By default, `crossplane resource resume` uses the Kubernetes configuration at
 
 By default, `resume` only applies to the requested resource. Use `--cascade`
 to resume the whole resource tree recursively. Combine it with `--watch` to
-follow the status afterwards:
+follow the status afterward:
 
 ```shell
 crossplane resource resume <resource kind> <resource name> --cascade --watch
@@ -34,7 +35,7 @@ crossplane resource resume <resource kind> <resource name> --cascade --watch
 
 After applying the change, `resume` prints the affected resources to the
 terminal as a tree, the same way `crossplane resource trace` does. Without
-`--cascade` only the requested resources are printed.
+`--cascade` it prints only the requested resources.
 
 Change the format with `-o` (`--output`): `wide`, `json`, `yaml`, or `dot` (for
 a [Graphviz](https://graphviz.org/docs/layouts/dot/) graph).
@@ -53,7 +54,7 @@ Resume all `MyKind` resources in the namespace `my-ns`:
 crossplane resource resume mykind -n my-ns
 ```
 
-Resume a resource and all of its descendants:
+Resume a resource and all its descendants:
 
 ```shell
 crossplane resource resume mykind my-res -n my-ns --cascade

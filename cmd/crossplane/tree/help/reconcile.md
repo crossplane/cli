@@ -3,12 +3,12 @@ Composite, or Managed Resource) by setting the
 `crossplane.io/reconcile-requested-at` annotation.
 
 Paused resources (with the `crossplane.io/paused: "true"` annotation) aren't
-reconciled. If any affected resource is paused, including descendants when
+reconciled. If any affected resource has that annotation, including descendants when
 using `--cascade`, the command fails without changing anything. Use
 `crossplane resource resume` to resume and reconcile paused resources.
 
 The command requires a resource type. The resource name is optional; when it
-is omitted, the command applies to all resources of that type:
+isn't given, the command applies to all resources of that type:
 
 ```shell
 crossplane resource reconcile <resource kind> [<resource name>]
@@ -27,7 +27,7 @@ By default, `crossplane resource reconcile` uses the Kubernetes configuration at
 
 By default, `reconcile` only applies to the requested resource. Use `--cascade`
 to reconcile the whole resource tree recursively. Combine it with `--watch` to
-follow the status afterwards:
+follow the status afterward:
 
 ```shell
 crossplane resource reconcile <resource kind> <resource name> --cascade --watch
@@ -37,7 +37,7 @@ crossplane resource reconcile <resource kind> <resource name> --cascade --watch
 
 After applying the change, `reconcile` prints the affected resources to the
 terminal as a tree, the same way `crossplane resource trace` does. Without
-`--cascade` only the requested resources are printed.
+`--cascade` it prints only the requested resources.
 
 Change the format with `-o` (`--output`): `wide`, `json`, `yaml`, or `dot` (for
 a [Graphviz](https://graphviz.org/docs/layouts/dot/) graph).
@@ -56,7 +56,7 @@ Reconcile all `MyKind` resources in the namespace `my-ns`:
 crossplane resource reconcile mykind -n my-ns
 ```
 
-Reconcile a resource and all of its descendants:
+Reconcile a resource and all its descendants:
 
 ```shell
 crossplane resource reconcile mykind my-res -n my-ns --cascade

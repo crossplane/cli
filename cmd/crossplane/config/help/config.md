@@ -46,31 +46,33 @@ by default). These methods let you register generated types with a
 crossplane config set features.generateGoRuntimeObjects true
 ```
 
-**Breaking change:** This flag changes two things in the generated models.
-The `Metadata` field's Go type changes from a mirror struct this tool
-generates to the real `k8s.io/apimachinery/pkg/apis/meta/v1.ObjectMeta` or
-`ListMeta` type. A `<Kind>List` type's `Items` field changes from `*[]Kind`
-to `[]Kind`. Both changes let the generated types implement `client.Object`
-and `client.ObjectList`.
+> **Warning:** Turning on this flag is a breaking change for code that uses
+> the generated models.
+
+The flag changes two things in the generated models. The `Metadata` field's Go
+type changes from a mirror struct this tool generates to the real
+`k8s.io/apimachinery/pkg/apis/meta/v1.ObjectMeta` or `ListMeta` type. A
+`<Kind>List` type's `Items` field changes from `*[]Kind` to `[]Kind`. Both
+changes let the generated types implement `client.Object` and
+`client.ObjectList`.
 
 Turning on this flag also stops the CLI from generating the local
-`io/k8s/meta/v1` (or `io/k8s/core/meta/v1`) mirror package. Every reference
-to a `meta/v1` type, including `Time`, `OwnerReference`, `LabelSelector`,
+`io/k8s/meta/v1` (or `io/k8s/core/meta/v1`) mirror package. Every reference to a
+`meta/v1` type, including `Time`, `OwnerReference`, `LabelSelector`,
 `Condition`, `DeleteOptions`, and `MicroTime`, now points to the real
-`k8s.io/apimachinery` package instead. Code that imports the mirror package
-directly won't build after you turn this flag on.
+`k8s.io/apimachinery` package instead. After you turn this flag on, code that
+imports the mirror package directly fails to build.
 
-This flag is off by default. Before this change, the generated types didn't
-work as `client.Object` values, so we don't provide a migration path.
-Regenerate your models after upgrading. The schema manager skips regeneration when your
-dependency's version hasn't changed, so run
-`crossplane dependency clean-cache` first if regenerating doesn't pick up
-the new output.
+This flag is off by default. Before this change, the generated types didn't work
+as `client.Object` values, so the CLI doesn't provide a migration path.
+Regenerate your models after upgrading. The schema manager skips regeneration
+when your dependency's version hasn't changed, so run `crossplane dependency
+clean-cache` first if regenerating doesn't pick up the new output.
 
 Generate a required object-typed property (for example, a managed resource's
 `spec.forProvider`) on generated Go models as a non-pointer value instead of a
-pointer (off by default; this is a breaking change for code that constructs
-such a field as a pointer or nil-checks it):
+pointer (off by default; this is a breaking change for code that constructs such
+a field as a pointer or nil-checks it):
 
 ```shell
 crossplane config set features.generateGoRequiredObjectFields true

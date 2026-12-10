@@ -13,12 +13,13 @@ the difference from what's in the cluster. It doesn't change the cluster.
 The command connects to the cluster in your current Kubernetes context, or the
 one `--context` names.
 
-`-f` (`--input`) names a file, or a directory of YAML files, of Compositions to
-simulate, and is required. Give a comma-separated list, or repeat it, for more; `-f -` reads standard input.
+You must set `-f` (`--input`). It names a file, or a directory of YAML files, of
+Compositions to simulate. Give a comma-separated list, or repeat it, for more;
+`-f -` reads standard input.
 Every resource in them must be a Composition; to simulate a project, use
 `crossplane project simulate`, to simulate composite resources or claims, use
 `crossplane xr simulate`, and to simulate managed resources directly, use
 `crossplane resource simulate`.
-Functions come from the cluster. `--cache-dir` sets where provider package
-contents are cached.
+Functions come from the cluster. `--cache-dir` sets where the CLI caches
+provider package contents.
 

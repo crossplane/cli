@@ -48,7 +48,7 @@ const takes = "xr simulate takes composite resource or claim files"
 type simulateCmd struct {
 	simulate.Flags `embed:""`
 
-	Input []string `help:"Composite resource or claim file or directory to simulate. Takes a comma-separated list of paths, and can be repeated. - reads standard input." placeholder:"PATH" required:"" short:"f"`
+	Input []string `help:"Composite resource or claim file or directory to simulate. Takes a comma-separated list of paths; repeat the flag for more. - reads standard input." placeholder:"PATH" required:"" short:"f"`
 }
 
 func (c *simulateCmd) Help() string {

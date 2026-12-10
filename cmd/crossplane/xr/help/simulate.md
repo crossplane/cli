@@ -13,16 +13,16 @@ the difference from what's in the cluster. It doesn't change the cluster.
 The command connects to the cluster in your current Kubernetes context, or the
 one `--context` names.
 
-`-f` (`--input`) names a file, or a directory of YAML files, of composite
-resources or claims to simulate, and is required. Give a comma-separated list,
-or repeat it, for more; `-f -` reads standard input. Every resource in them
+You must set `-f` (`--input`). It names a file, or a directory of YAML files,
+of composite resources or claims to simulate. Give a comma-separated list, or
+repeat it, for more; `-f -` reads standard input. Every resource in them
 must be a kind an XRD in the cluster defines as a composite resource or claim;
 to simulate a Composition, use `crossplane composition simulate`, to simulate a
 project, use `crossplane project simulate`, and to simulate managed resources
-directly, use `crossplane resource simulate`. A claim is simulated as its
-composite resource, and its result is listed under the claim's name. A claim or
-namespaced composite resource with no `metadata.namespace` is simulated in the
-current context's namespace, as `kubectl apply` would.
-Functions come from the cluster. `--cache-dir` sets where provider package
-contents are cached.
+directly, use `crossplane resource simulate`. The command simulates a claim as
+its composite resource, and lists its result under the claim's name. It
+simulates a claim or namespaced composite resource with no `metadata.namespace`
+in the current context's namespace, as `kubectl apply` would.
+Functions come from the cluster. `--cache-dir` sets where the CLI caches
+provider package contents.
 

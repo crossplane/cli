@@ -2,7 +2,7 @@ The `resource suspend` command pauses the reconciliation of a Crossplane resourc
 Managed Resource) by setting the `crossplane.io/paused` annotation.
 
 The command requires a resource type. The resource name is optional; when it
-is omitted, the command applies to all resources of that type:
+isn't given, the command applies to all resources of that type:
 
 ```shell
 crossplane resource suspend <resource kind> [<resource name>]
@@ -21,7 +21,7 @@ By default, `crossplane resource suspend` uses the Kubernetes configuration at
 
 By default, `suspend` only applies to the requested resource. Use `--cascade`
 to suspend the whole resource tree recursively. Combine it with `--watch` to
-follow the status afterwards:
+follow the status afterward:
 
 ```shell
 crossplane resource suspend <resource kind> <resource name> --cascade --watch
@@ -31,7 +31,7 @@ crossplane resource suspend <resource kind> <resource name> --cascade --watch
 
 After applying the change, `suspend` prints the affected resources to the
 terminal as a tree, the same way `crossplane resource trace` does. Without
-`--cascade` only the requested resources are printed.
+`--cascade` it prints only the requested resources.
 
 Change the format with `-o` (`--output`): `wide`, `json`, `yaml`, or `dot` (for
 a [Graphviz](https://graphviz.org/docs/layouts/dot/) graph).
@@ -50,7 +50,7 @@ Suspend all `MyKind` resources in the namespace `my-ns`:
 crossplane resource suspend mykind -n my-ns
 ```
 
-Suspend a resource and all of its descendants:
+Suspend a resource and all its descendants:
 
 ```shell
 crossplane resource suspend mykind my-res -n my-ns --cascade

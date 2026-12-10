@@ -12,6 +12,7 @@ import (
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	tu "github.com/crossplane/cli/v2/internal/diff/testutils"
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 func TestDefaultDiffRenderer_RenderDiffs(t *testing.T) {
@@ -485,7 +486,7 @@ func TestDefaultDiffRenderer_renderDiffList_SameKindNameDifferentNamespaces(t *t
 		opts := DefaultDiffOptions()
 		opts.Stdout, opts.Stderr = &stdout, &bytes.Buffer{}
 
-		if _, err := NewDiffRenderer(tu.TestLogger(t, false), opts).(*DefaultDiffRenderer).renderDiffList(diffs, ""); err != nil {
+		if _, err := NewDiffRenderer(tu.TestLogger(t, false), opts).(*DefaultDiffRenderer).renderDiffList(diffs, objref.Key{}); err != nil {
 			t.Fatalf("renderDiffList(): %v", err)
 		}
 

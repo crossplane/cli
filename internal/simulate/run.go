@@ -523,23 +523,44 @@ func (c *Runner) notes() []string {
 // renderReport does.
 func (c *Runner) renderXRReport(k *kong.Context, logger logging.Logger, r *dt.XRReport, runErr error) (outcome, error) {
 	plans := c.providerPlans()
-	return c.renderReport(k, logger, runErr, FromXRReport(r, plans, c.keep), r.HasChanges(), dt.XRDryRunWarnings(r.Groups), func(opts renderer.DiffOptions) error {
-		// Annotated even without plans, so a Secret's values are redacted.
-		r = AnnotateXRReport(r, plans)
-		return renderer.NewDiffRenderer(logger, opts).RenderDiffs(r.Groups, r.Errors, r.Warnings)
+	res := FromXRReport(r, plans, c.keep)
+	return c.renderReport(k, logger, runErr, res, r.HasChanges(), dt.XRDryRunWarnings(r.Groups), func(opts renderer.DiffOptions) error {
+		return renderXRDiff(logger, opts, r, plans, res)
 	})
+}
+
+// renderXRDiff writes r, the xr run res came from, as the human diff, with
+// res's health.
+func renderXRDiff(logger logging.Logger, opts renderer.DiffOptions, r *dt.XRReport, plans *ProviderPlans, res Result) error {
+	// The Health: line counts the plans, as summary.health does.
+	opts.Health = res.run
+	// Annotated even without plans, so a Secret's values are redacted.
+	r = AnnotateXRReport(r, plans)
+	return renderer.NewDiffRenderer(logger, opts).RenderDiffs(r.Groups, r.Errors, r.Warnings)
 }
 
 // renderCompReport writes a composition run's report in the format -o
 // selects, as renderReport does.
 func (c *Runner) renderCompReport(k *kong.Context, logger logging.Logger, o *dt.CompDiffOutput, runErr error) (outcome, error) {
 	plans := c.providerPlans()
-	return c.renderReport(k, logger, runErr, FromCompReport(o, plans, c.keep), o.HasChanges(), dt.CompDryRunWarnings(o), func(opts renderer.DiffOptions) error {
+	res := FromCompReport(o, plans, c.keep)
+	return c.renderReport(k, logger, runErr, res, o.HasChanges(), dt.CompDryRunWarnings(o), func(opts renderer.DiffOptions) error {
 		opts.MinimizeComposition = c.sel.MinimizeComposition
-		// Annotated even without plans, so a Secret's values are redacted.
-		o = AnnotateCompReport(o, plans)
-		return renderer.NewDefaultCompDiffRenderer(logger, renderer.NewDiffRenderer(logger, opts), opts).RenderCompDiff(o)
+		return renderCompDiff(logger, opts, o, plans, res)
 	})
+}
+
+// renderCompDiff writes o, the composition run res came from, as the human
+// diff, with res's health.
+func renderCompDiff(logger logging.Logger, opts renderer.DiffOptions, o *dt.CompDiffOutput, plans *ProviderPlans, res Result) error {
+	// The inner renderer sees only identity-less groups, whose composites
+	// are not the run's, so it gets no health.
+	inner := renderer.NewDiffRenderer(logger, opts)
+	// The Health: line counts the plans, as summary.health does.
+	opts.Health = res.run
+	// Annotated even without plans, so a Secret's values are redacted.
+	o = AnnotateCompReport(o, plans)
+	return renderer.NewDefaultCompDiffRenderer(logger, inner, opts).RenderCompDiff(o)
 }
 
 // renderReport writes a run's report in the format -o selects: renderDiff's

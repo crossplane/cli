@@ -19,6 +19,7 @@ package plan
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -26,6 +27,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/crossplane/cli/v2/internal/health"
+	ht "github.com/crossplane/cli/v2/internal/health/healthtest"
 )
 
 func testPlans() []*ResourcePlan {
@@ -311,6 +313,7 @@ func TestRenderPlanHealth(t *testing.T) {
 	failing := func(msg string) *health.Health {
 		return &health.Health{State: health.Failing, Synced: &health.Condition{Status: "False", Reason: "ReconcileError", Message: msg}}
 	}
+	longMsg := strings.Repeat("creating VPC: operation error EC2: CreateVpc, https response error StatusCode: 400, ", 3) + "api error"
 	vpcMsg := "The vpc ID 'vpc-048777c3b8a8ee173' does not exist\nstatus code: 400"
 	update := &ResourcePlan{
 		APIVersion: "ec2.aws.upbound.io/v1beta1", Kind: "Subnet", Name: "my-subnet", Action: ActionUpdate,
@@ -381,6 +384,75 @@ Plan: 0 to add, 1 to change, 0 to destroy.
 Health: 1 resource failing (Synced=False).
 `,
 		},
+		"EveryState": {
+			reason: "Healthy, failing, not ready, paused and unknown resources: only the unhealthy ones get a ⚠ line; Unknown conditions are healthy and print nothing.",
+			args: args{plans: []*ResourcePlan{
+				noop("healthy-vpc", ht.NewHealth(health.Healthy).WithSynced("True", "ReconcileSuccess", "").WithReady("True", "Available", "").Build()),
+				noop("failing-vpc", ht.NewHealth(health.Failing).WithSynced("False", "ReconcileError", "boom").Build()),
+				noop("other-failing-vpc", ht.NewHealth(health.Failing).WithSynced("False", "ReconcileError", "bang").Build()),
+				noop("notready-vpc", ht.NewHealth(health.NotReady).WithReady("False", "Creating", "").Build()),
+				noop("paused-vpc", ht.NewHealth(health.Paused).WithSynced("False", "ReconcileError", "ignored").Build()),
+				noop("unknown-vpc", ht.NewHealth(health.Healthy).WithSynced("Unknown", "", "").WithReady("Unknown", "", "").Build()),
+			}},
+			want: `[=] VPC.ec2.aws.upbound.io healthy-vpc (no-op)
+
+[=] VPC.ec2.aws.upbound.io failing-vpc (no-op)
+    ⚠ failing (Synced=False, ReconcileError): boom
+
+[=] VPC.ec2.aws.upbound.io other-failing-vpc (no-op)
+    ⚠ failing (Synced=False, ReconcileError): bang
+
+[=] VPC.ec2.aws.upbound.io notready-vpc (no-op)
+    ⚠ not ready (Ready=False, Creating)
+
+[=] VPC.ec2.aws.upbound.io paused-vpc (no-op)
+    ⚠ paused
+
+[=] VPC.ec2.aws.upbound.io unknown-vpc (no-op)
+
+Plan: 0 to add, 0 to change, 0 to destroy.
+Health: 2 resources failing (Synced=False), 1 not ready, 1 paused.
+`,
+		},
+		"OnlyNotReady": {
+			reason: "With nothing failing, the plural noun goes on the first non-zero part.",
+			args: args{plans: []*ResourcePlan{
+				noop("a-vpc", ht.NewHealth(health.NotReady).WithReady("False", "Creating", "").Build()),
+				noop("b-vpc", ht.NewHealth(health.NotReady).WithReady("False", "Creating", "").Build()),
+			}},
+			want: `[=] VPC.ec2.aws.upbound.io a-vpc (no-op)
+    ⚠ not ready (Ready=False, Creating)
+
+[=] VPC.ec2.aws.upbound.io b-vpc (no-op)
+    ⚠ not ready (Ready=False, Creating)
+
+Plan: 0 to add, 0 to change, 0 to destroy.
+Health: 2 resources not ready.
+`,
+		},
+		"FullMessagesLong": {
+			reason: "With full messages, a message longer than the wrap width wraps at the wrap width beneath the ⚠ line, indented 8.",
+			args:   args{plans: []*ResourcePlan{noop("long-vpc", ht.NewHealth(health.Failing).WithSynced("False", "ReconcileError", longMsg).Build())}, full: true},
+			want: `[=] VPC.ec2.aws.upbound.io long-vpc (no-op)
+    ⚠ failing (Synced=False, ReconcileError)
+        creating VPC: operation error EC2: CreateVpc, https response error StatusCode: 400, creating VPC:
+        operation error EC2: CreateVpc, https response error StatusCode: 400, creating VPC: operation error
+        EC2: CreateVpc, https response error StatusCode: 400, api error
+
+Plan: 0 to add, 0 to change, 0 to destroy.
+Health: 1 resource failing (Synced=False).
+`,
+		},
+		"LongCut": {
+			reason: "Without full messages, a long message is cut to one line with an ellipsis.",
+			args:   args{plans: []*ResourcePlan{noop("long-vpc", ht.NewHealth(health.Failing).WithSynced("False", "ReconcileError", longMsg).Build())}},
+			want: `[=] VPC.ec2.aws.upbound.io long-vpc (no-op)
+    ⚠ failing (Synced=False, ReconcileError): creating VPC: operation error EC2: CreateVpc, https response error StatusCode: 400, creating VPC: operation error EC2: …
+
+Plan: 0 to add, 0 to change, 0 to destroy.
+Health: 1 resource failing (Synced=False).
+`,
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -391,6 +463,9 @@ Health: 1 resource failing (Synced=False).
 			}
 			if diff := cmp.Diff(tc.want, buf.String()); diff != "" {
 				t.Errorf("\n%s\nRender(plan): -want, +got:\n%s", tc.reason, diff)
+			}
+			if run := HealthRun(tc.args.plans); run.Failing != (run.Counts.Failing > 0) {
+				t.Errorf("\n%s\nHealthRun(...).Failing = %t, but the Health: line counts failing = %t", tc.reason, run.Failing, run.Counts.Failing > 0)
 			}
 		})
 	}
@@ -520,7 +595,7 @@ func TestRenderYAMLHealth(t *testing.T) {
 	}
 }
 
-func TestFailing(t *testing.T) {
+func TestHealthRunFailing(t *testing.T) {
 	type args struct {
 		plans []*ResourcePlan
 	}
@@ -539,16 +614,60 @@ func TestFailing(t *testing.T) {
 			args:   args{plans: []*ResourcePlan{{Health: &health.Health{State: health.NotReady}}, {Health: &health.Health{State: health.Paused}}}},
 			want:   false,
 		},
+		"Healthy": {
+			reason: "A healthy resource is not failing.",
+			args:   args{plans: []*ResourcePlan{{Health: ht.NewHealth(health.Healthy).Build()}}},
+			want:   false,
+		},
+		"Unknown": {
+			reason: "A resource whose conditions are Unknown is healthy, so not failing.",
+			args:   args{plans: []*ResourcePlan{{Health: ht.NewHealth(health.Healthy).WithSynced("Unknown", "", "").Build()}}},
+			want:   false,
+		},
+		"NotReady": {
+			reason: "A not ready resource is not failing.",
+			args:   args{plans: []*ResourcePlan{{Health: ht.NewHealth(health.NotReady).WithReady("False", "Creating", "").Build()}}},
+			want:   false,
+		},
+		"Paused": {
+			reason: "A paused resource is not failing, even with Synced=False.",
+			args:   args{plans: []*ResourcePlan{{Health: ht.NewHealth(health.Paused).WithSynced("False", "ReconcileError", "boom").Build()}}},
+			want:   false,
+		},
+		"Failing": {
+			reason: "A failing resource is failing.",
+			args:   args{plans: []*ResourcePlan{{Action: ActionNoOp, Health: ht.NewHealth(health.Failing).WithSynced("False", "ReconcileError", "boom").Build()}}},
+			want:   true,
+		},
+		"FailingAmongHealthy": {
+			reason: "One failing resource among healthy ones makes the plans failing.",
+			args: args{plans: []*ResourcePlan{
+				{Kind: "VPC", Name: "a", Health: ht.NewHealth(health.Healthy).Build()},
+				{Kind: "VPC", Name: "b", Health: ht.NewHealth(health.Failing).Build()},
+			}},
+			want: true,
+		},
 		"FailingDelete": {
 			reason: "A failing resource sets the bit, even one the plan deletes.",
 			args:   args{plans: []*ResourcePlan{{Action: ActionDelete, Health: &health.Health{State: health.Failing}}}},
 			want:   true,
 		},
+		"FailingAmongUnnamed": {
+			reason: "Plans with no kind and no name each get their own key, so one failing among healthy ones is counted and failing.",
+			args: args{plans: []*ResourcePlan{
+				{Health: ht.NewHealth(health.Healthy).Build()},
+				{Health: ht.NewHealth(health.Failing).Build()},
+			}},
+			want: true,
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			if diff := cmp.Diff(tc.want, Failing(tc.args.plans)); diff != "" {
-				t.Errorf("\n%s\nFailing(...): -want, +got:\n%s", tc.reason, diff)
+			if diff := cmp.Diff(tc.want, HealthRun(tc.args.plans).Failing); diff != "" {
+				t.Errorf("\n%s\nHealthRun(...).Failing: -want, +got:\n%s", tc.reason, diff)
+			}
+			if line := HealthRun(tc.args.plans).Counts.Failing > 0; line != tc.want {
+				t.Errorf("\n%s\nthe Health: line counts failing = %t, want %t", tc.reason, line, tc.want)
 			}
 		})
 	}

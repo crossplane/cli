@@ -57,7 +57,7 @@ type SimulateCmd struct {
 	MaxConcurrency uint   `default:"8"               help:"Max concurrent function builds."`
 	ProjectFile    string `default:"${project_file}" help:"Path to project definition."     short:"f"`
 
-	ResourceFile []string `help:"Composite resource or claim file or directory to render against the project's Compositions. Takes a comma-separated list of paths, and can be repeated. - reads standard input." placeholder:"PATH" predictor:"yaml_file_or_directory"`
+	ResourceFile []string `help:"Composite resource or claim file or directory to render against the project's Compositions. Specify multiple paths as a comma-separated list or repeat the flag. - reads standard input." placeholder:"PATH" predictor:"yaml_file_or_directory"`
 }
 
 // takes is what --resource-file takes, for simulate.RejectInput.

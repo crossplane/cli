@@ -57,7 +57,7 @@ JSONPath expressions accept the same relaxed syntax as kubectl:
 `metadata.name`, `.metadata.name`, `{metadata.name}`, and `{.metadata.name}`
 all work. A column prints `<none>` when its expression matches nothing on a
 resource, and multiple matches are comma-separated. As in kubectl, dots in a
-map key must be escaped, for example
+map key need escaping, for example
 `.metadata.labels.app\.kubernetes\.io/name`. That works in the bracket
 notation too, so to extend the `wide` output's `RESOURCE` column, showing
 each resource's name in the composition:
@@ -68,7 +68,7 @@ crossplane resource trace mykind my-res -n my-ns \
 ```
 
 Beyond kubectl's syntax, wrap an expression in `age()` to render the matched
-timestamp as the time elapsed since it, in the style of `kubectl get`'s `AGE`
+timestamp as the time elapsed from it until now, in the style of `kubectl get`'s `AGE`
 column: `AGE:age(.metadata.creationTimestamp)` prints `5m` or `2d`, where a
 plain `CREATED:.metadata.creationTimestamp` prints the raw timestamp.
 
@@ -94,11 +94,11 @@ crossplane resource trace cluster.aws.platformref.upbound.io platform-ref-aws -o
 By default, `trace` only walks down: from a claim to its XR, and from an XR to
 the resources it composes. Use `--show-ancestors` to also walk up from the
 requested resource: the tree is re-rooted at its topmost ancestor, climbing
-controller owner references (a composed resource is owned by its XR) and, at
-the top, the claim a legacy XR is bound to. Each ancestor shows only the path
+controller owner references (an XR owns the resources it composes) and, at
+the top, the claim bound to a legacy XR. Each ancestor shows only the path
 down to the requested resource, not its other children.
 
-This is useful to see the whole hierarchy a managed resource belongs to, or,
+Use it to see the whole hierarchy a managed resource belongs to, or,
 combined with `--show-operations`, the operations that applied changes to one
 of its ancestors:
 

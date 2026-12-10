@@ -22,10 +22,10 @@ import (
 // labels.Everything() when the policy is non-Automatic, or when no compositionRevisionSelector is
 // present. Otherwise it returns the parsed selector, honoring both matchLabels and matchExpressions.
 //
-// Both the v2 path (spec.crossplane.compositionRevisionSelector) and the legacy v1 path
-// (spec.compositionRevisionSelector) are read, v2 preferred.
-func XRRevisionLabelSelector(xr *un.Unstructured) (labels.Selector, error) {
-	selector, _, err := xrRevisionSelector(xr)
+// The fields are read at the paths apiVersion gives (see getCrossplaneRefPaths): for a v2 one
+// spec.crossplane.compositionRevisionSelector, then spec.compositionRevisionSelector.
+func XRRevisionLabelSelector(xr *un.Unstructured, apiVersion string) (labels.Selector, error) {
+	selector, _, err := xrRevisionSelector(xr, apiVersion)
 	return selector, err
 }
 
@@ -33,9 +33,9 @@ func XRRevisionLabelSelector(xr *un.Unstructured) (labels.Selector, error) {
 // compiled labels.Selector (for matching) and the raw *metav1.LabelSelector (for introspection in
 // mismatch messages). The raw selector is nil when there is no effective restriction (non-Automatic
 // policy or absent selector), in which case the compiled selector is labels.Everything().
-func xrRevisionSelector(xr *un.Unstructured) (labels.Selector, *metav1.LabelSelector, error) {
+func xrRevisionSelector(xr *un.Unstructured, apiVersion string) (labels.Selector, *metav1.LabelSelector, error) {
 	// Selector only governs revision selection under Automatic policy.
-	policy, err := XRUpdatePolicy(xr.Object, xr.GetAPIVersion())
+	policy, err := XRUpdatePolicy(xr.Object, apiVersion)
 	if err != nil {
 		return nil, nil, errors.Wrap(err, "cannot read compositionUpdatePolicy")
 	}
@@ -44,7 +44,7 @@ func xrRevisionSelector(xr *un.Unstructured) (labels.Selector, *metav1.LabelSele
 		return labels.Everything(), nil, nil
 	}
 
-	selectorMap, found, err := nestedCrossplaneMap(xr.Object, xr.GetAPIVersion(), "compositionRevisionSelector")
+	selectorMap, found, err := nestedCrossplaneMap(xr.Object, apiVersion, "compositionRevisionSelector")
 	if err != nil {
 		return nil, nil, errors.Wrap(err, "cannot read compositionRevisionSelector")
 	}
@@ -82,7 +82,7 @@ func xrRevisionSelector(xr *un.Unstructured) (labels.Selector, *metav1.LabelSele
 // selector-referenced (the implied composition-name/-hash in the common case) are omitted so the
 // hint shows only load-bearing, actionable labels.
 func XRRevisionSelectorMatch(xr *un.Unstructured, targetLabels, compLabels map[string]string) (matches bool, detail string, err error) {
-	selector, sel, err := xrRevisionSelector(xr)
+	selector, sel, err := xrRevisionSelector(xr, xr.GetAPIVersion())
 	if err != nil {
 		return false, "", err
 	}

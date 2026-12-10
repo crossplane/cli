@@ -335,7 +335,7 @@ func (c *DefaultCompositionClient) compositionsSelectedBy(ctx context.Context, s
 // (present but not a string/object), which is treated as a hard failure by the caller.
 // Checks both v2 (spec.crossplane.compositionRevisionRef) and v1 (spec.compositionRevisionRef) paths.
 func (c *DefaultCompositionClient) getCompositionRevisionRef(xrd, res *un.Unstructured) (string, bool, error) {
-	name, err := XRCompositionRevisionRef(res.Object, xrd.GetAPIVersion())
+	name, err := XRCompositionRevisionRef(res.Object, SelectionAPIVersion(xrd))
 	if err != nil {
 		return "", false, err
 	}
@@ -358,7 +358,7 @@ func (c *DefaultCompositionClient) resolveCompositionFromRevisions(
 		return nil, errors.Wrapf(err, "cannot read compositionRevisionRef for %s", resourceID)
 	}
 
-	updatePolicy, err := XRUpdatePolicy(res.Object, xrd.GetAPIVersion())
+	updatePolicy, err := XRUpdatePolicy(res.Object, SelectionAPIVersion(xrd))
 	if err != nil {
 		return nil, errors.Wrapf(err, "cannot read compositionUpdatePolicy for %s", resourceID)
 	}
@@ -374,7 +374,7 @@ func (c *DefaultCompositionClient) resolveCompositionFromRevisions(
 		// Case 1: Automatic policy - use the latest revision that matches the XR's
 		// compositionRevisionSelector (a nil/Everything selector when there is none), mirroring
 		// Crossplane's revision selection.
-		selector, err := XRRevisionLabelSelector(res)
+		selector, err := XRRevisionLabelSelector(res, SelectionAPIVersion(xrd))
 		if err != nil {
 			return nil, errors.Wrapf(err, "cannot evaluate compositionRevisionSelector for %s", resourceID)
 		}

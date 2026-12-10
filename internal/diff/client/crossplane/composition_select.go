@@ -2,6 +2,7 @@ package crossplane
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	un "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -111,7 +112,7 @@ func SelectComposition[C any](ctx context.Context, res *un.Unstructured, xrdAPIV
 		}
 
 		// Read matchLabels from the selector found, so they come from the same path.
-		labelsPath := append(path, "matchLabels")
+		labelsPath := slices.Concat(path, []string{"matchLabels"})
 		sel, _, err := un.NestedStringMap(res.Object, labelsPath...)
 		if err != nil {
 			return zero, l.Malformed(errors.Errorf("field %q is not an object of string labels", strings.Join(labelsPath, ".")), "an object of string labels", "compositionSelector", "matchLabels")

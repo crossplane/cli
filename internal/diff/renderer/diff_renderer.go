@@ -12,6 +12,7 @@ import (
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 // flattenGroups merges every group's diffs into a single map, for the human
@@ -86,7 +87,7 @@ type diffCounts struct {
 // aggregate summary from the returned counts. Equal diffs are skipped. The
 // diff whose diffKey is described, an XR whose health line was already
 // printed, is marked with its tier alone.
-func (r *DefaultDiffRenderer) renderDiffList(diffs map[string]*dt.ResourceDiff, described string) (diffCounts, error) {
+func (r *DefaultDiffRenderer) renderDiffList(diffs map[string]*dt.ResourceDiff, described objref.Key) (diffCounts, error) {
 	stdout := r.diffOpts.Stdout
 
 	// Sort by GetKindName, which is how it's displayed to the user. The same kind and name in two
@@ -135,8 +136,8 @@ func (r *DefaultDiffRenderer) renderDiffList(diffs map[string]*dt.ResourceDiff, 
 
 		// A resource the cluster has is marked when it is not healthy.
 		h := health.Of(diff.Current.Raw)
-		if desc := healthDescription(h, r.diffOpts.FullMessages); len(desc) > 0 {
-			if described != "" && diffKey(diff) == described {
+		if desc := healthDescription(h, r.diffOpts.FullMessages, r.diffOpts.WrapWidth); len(desc) > 0 {
+			if described != (objref.Key{}) && diffKey(diff) == described {
 				desc = []string{health.Tier(h)}
 			}
 
@@ -270,7 +271,7 @@ func (r *DefaultDiffRenderer) RenderDiffs(groups []dt.XRDiffGroup, errs []dt.Out
 	if len(xrGroups) > 1 {
 		err = r.renderGrouped(groups)
 	} else {
-		err = r.renderFlat(flattenGroups(groups), xrGroups)
+		err = r.renderFlat(groups, xrGroups)
 	}
 
 	if err != nil {
@@ -286,25 +287,32 @@ func (r *DefaultDiffRenderer) RenderDiffs(groups []dt.XRDiffGroup, errs []dt.Out
 // when it or what it composes is not healthy: its health on a line before the
 // diffs, its unhealthy resources without changes after them, and a Health:
 // line after the summary.
-func (r *DefaultDiffRenderer) renderFlat(diffs map[string]*dt.ResourceDiff, xrGroups []dt.XRDiffGroup) error {
+func (r *DefaultDiffRenderer) renderFlat(groups, xrGroups []dt.XRDiffGroup) error {
 	stdout := r.diffOpts.Stdout
 	full := r.diffOpts.FullMessages
+	width := r.diffOpts.WrapWidth
+	diffs := flattenGroups(groups)
 
-	var (
-		head, block, described string
-		t                      health.Tally
-	)
+	var head, block, healthLine string
+
+	var described objref.Key
 
 	if len(xrGroups) == 1 {
-		g := xrGroups[0]
-		if desc := healthDescription(g.Health.XR, full); len(desc) > 0 {
+		owned, counts, err := runHealth(r.diffOpts, composedCounts(groups))
+		if err != nil {
+			return err
+		}
+
+		i := slices.IndexFunc(groups, hasIdentity)
+		g := groups[i]
+		if desc := healthDescription(g.Health.XR, full, width); len(desc) > 0 {
 			desc[0] = "XR: " + groupTitle(g) + " " + desc[0]
 			head = joinLines(desc) + "\n"
 			described = refKey(g.XR)
 		}
 
-		block = joinLines(unhealthyBlock(g.Health, g.Diffs, nil, full))
-		tallyComposite(&t, g.XR, g.Health, g.Diffs)
+		block = joinLines(ownedBlock(g.Health, owned[i], g.Diffs, full, width))
+		healthLine = joinLines([]string{health.SummaryLine(counts)})
 	}
 
 	if err := write(stdout, head); err != nil {
@@ -324,9 +332,10 @@ func (r *DefaultDiffRenderer) renderFlat(diffs map[string]*dt.ResourceDiff, xrGr
 	}
 
 	// The block, Summary and Health lines are separated by blank lines from
-	// whatever precedes them.
-	written := head != "" || counts.output > 0
-	for _, s := range []string{block, summaryText(summary), joinLines([]string{health.SummaryLine(t.Counts())})} {
+	// whatever precedes them. head ends in its own blank line, so the first
+	// needs none after it.
+	written := counts.output > 0
+	for _, s := range []string{block, summaryText(summary), healthLine} {
 		if s == "" || s == "\n" {
 			continue
 		}
@@ -376,17 +385,19 @@ func (r *DefaultDiffRenderer) renderGrouped(groups []dt.XRDiffGroup) error {
 		xrCount     int
 		unchangedXR int
 		errorXR     int
-		t           health.Tally
 	)
 
-	ownedElsewhere := groupsOwnedElsewhere(groups)
+	owned, healthCounts, err := runHealth(r.diffOpts, composedCounts(groups))
+	if err != nil {
+		return err
+	}
 
 	for i, g := range groups {
 		// An identity-less group (should not normally be mixed in here) has no
 		// owning XR to head a section, so fold its diffs into the aggregate
 		// without a header or per-section summary.
 		if !hasIdentity(g) {
-			counts, err := r.renderDiffList(g.Diffs, "")
+			counts, err := r.renderDiffList(g.Diffs, objref.Key{})
 			if err != nil {
 				return err
 			}
@@ -398,9 +409,7 @@ func (r *DefaultDiffRenderer) renderGrouped(groups []dt.XRDiffGroup) error {
 
 		xrCount++
 
-		tallyComposite(&t, g.XR, g.Health, g.Diffs)
-
-		counts, err := r.renderSection(g, ownedElsewhere[i])
+		counts, err := r.renderSection(g, owned[i])
 		if err != nil {
 			return err
 		}
@@ -419,23 +428,23 @@ func (r *DefaultDiffRenderer) renderGrouped(groups []dt.XRDiffGroup) error {
 		return err
 	}
 
-	return writeHealthLine(stdout, &t)
+	return writeHealthLine(stdout, healthCounts)
 }
 
 // renderSection renders one input XR's section: its header and health, then
 // its error, or its diffs, unhealthy resources without changes and summary,
 // or "No changes." with those resources. It returns the section's counts,
-// zero for an errored XR. Its unhealthy resources skip the keys in skip,
-// which another section lists.
-func (r *DefaultDiffRenderer) renderSection(g dt.XRDiffGroup, skip map[string]bool) (diffCounts, error) {
+// zero for an errored XR. Its unhealthy resources are those of g's composed
+// at the indexes in owned, the ones its section lists in the run's health.
+func (r *DefaultDiffRenderer) renderSection(g dt.XRDiffGroup, owned []int) (diffCounts, error) {
 	stdout := r.diffOpts.Stdout
 
 	if _, err := fmt.Fprintf(stdout, "=== %s ===\n\n", groupTitle(g)); err != nil {
 		return diffCounts{}, errors.Wrap(err, "failed to write XR section header")
 	}
 
-	described := ""
-	if s := joinLines(healthDescription(g.Health.XR, r.diffOpts.FullMessages)); s != "" {
+	var described objref.Key
+	if s := joinLines(healthDescription(g.Health.XR, r.diffOpts.FullMessages, r.diffOpts.WrapWidth)); s != "" {
 		if err := write(stdout, s+"\n"); err != nil {
 			return diffCounts{}, err
 		}
@@ -456,7 +465,7 @@ func (r *DefaultDiffRenderer) renderSection(g dt.XRDiffGroup, skip map[string]bo
 		return counts, err
 	}
 
-	block := joinLines(unhealthyBlock(g.Health, g.Diffs, skip, r.diffOpts.FullMessages))
+	block := joinLines(ownedBlock(g.Health, owned, g.Diffs, r.diffOpts.FullMessages, r.diffOpts.WrapWidth))
 
 	if counts.output == 0 {
 		if _, err := fmt.Fprintf(stdout, "No changes.\n\n"); err != nil {

@@ -19,6 +19,7 @@ package plan
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -26,6 +27,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/crossplane/cli/v2/internal/health"
+	ht "github.com/crossplane/cli/v2/internal/health/healthtest"
 )
 
 func testPlans() []*ResourcePlan {
@@ -109,7 +111,7 @@ Warning: 1 resource could not be planned.
 `
 
 	var buf bytes.Buffer
-	r, err := NewRenderer(FormatPlan, false)
+	r, err := NewRenderer(FormatPlan, false, 0)
 	if err != nil {
 		t.Fatalf("NewRenderer(plan): unexpected error: %v", err)
 	}
@@ -163,7 +165,7 @@ Plan: 0 to add, 1 to change, 0 to destroy.
 `
 
 	var buf bytes.Buffer
-	r, err := NewRenderer(FormatPlan, false)
+	r, err := NewRenderer(FormatPlan, false, 0)
 	if err != nil {
 		t.Fatalf("NewRenderer(plan): unexpected error: %v", err)
 	}
@@ -221,7 +223,7 @@ Applying this leaves the resource unsynced until it is replaced manually.
 `
 
 	var buf bytes.Buffer
-	r, _ := NewRenderer(FormatPlan, false)
+	r, _ := NewRenderer(FormatPlan, false, 0)
 	if err := r.Render(&buf, plans); err != nil {
 		t.Fatalf("Render(plan): unexpected error: %v", err)
 	}
@@ -242,14 +244,14 @@ Applying this leaves the resource unsynced until it is replaced manually.
 }
 
 func TestNewRendererUnknownFormat(t *testing.T) {
-	if _, err := NewRenderer("diff", false); err == nil {
+	if _, err := NewRenderer("diff", false, 0); err == nil {
 		t.Errorf("NewRenderer(diff): want an error for an unsupported format")
 	}
 }
 
 func TestRenderJSON(t *testing.T) {
 	var buf bytes.Buffer
-	r, err := NewRenderer(FormatJSON, false)
+	r, err := NewRenderer(FormatJSON, false, 0)
 	if err != nil {
 		t.Fatalf("NewRenderer(json): unexpected error: %v", err)
 	}
@@ -288,7 +290,7 @@ func TestSummarize(t *testing.T) {
 func TestRenderPlanEmptyReplacePath(t *testing.T) {
 	plans := []*ResourcePlan{{APIVersion: "v1", Kind: "ConfigMap", Name: "cm", Action: ActionReplace, ReplacePaths: []string{"", "..", "spec.x"}}}
 	var buf bytes.Buffer
-	r, _ := NewRenderer(FormatPlan, false)
+	r, _ := NewRenderer(FormatPlan, false, 0)
 	if err := r.Render(&buf, plans); err != nil {
 		t.Fatalf("Render(plan): unexpected error: %v", err)
 	}
@@ -296,7 +298,7 @@ func TestRenderPlanEmptyReplacePath(t *testing.T) {
 
 func TestRenderJSONOmitsProjectFields(t *testing.T) {
 	var buf bytes.Buffer
-	r, _ := NewRenderer(FormatJSON, false)
+	r, _ := NewRenderer(FormatJSON, false, 0)
 	if err := r.Render(&buf, testPlans()); err != nil {
 		t.Fatalf("Render(json): unexpected error: %v", err)
 	}
@@ -311,6 +313,7 @@ func TestRenderPlanHealth(t *testing.T) {
 	failing := func(msg string) *health.Health {
 		return &health.Health{State: health.Failing, Synced: &health.Condition{Status: "False", Reason: "ReconcileError", Message: msg}}
 	}
+	longMsg := strings.Repeat("creating VPC: operation error EC2: CreateVpc, https response error StatusCode: 400, ", 3) + "api error"
 	vpcMsg := "The vpc ID 'vpc-048777c3b8a8ee173' does not exist\nstatus code: 400"
 	update := &ResourcePlan{
 		APIVersion: "ec2.aws.upbound.io/v1beta1", Kind: "Subnet", Name: "my-subnet", Action: ActionUpdate,
@@ -381,16 +384,88 @@ Plan: 0 to add, 1 to change, 0 to destroy.
 Health: 1 resource failing (Synced=False).
 `,
 		},
+		"EveryState": {
+			reason: "Healthy, failing, not ready, paused and unknown resources: only the unhealthy ones get a ⚠ line; Unknown conditions are healthy and print nothing.",
+			args: args{plans: []*ResourcePlan{
+				noop("healthy-vpc", ht.NewHealth(health.Healthy).WithSynced("True", "ReconcileSuccess", "").WithReady("True", "Available", "").Build()),
+				noop("failing-vpc", ht.NewHealth(health.Failing).WithSynced("False", "ReconcileError", "boom").Build()),
+				noop("other-failing-vpc", ht.NewHealth(health.Failing).WithSynced("False", "ReconcileError", "bang").Build()),
+				noop("notready-vpc", ht.NewHealth(health.NotReady).WithReady("False", "Creating", "").Build()),
+				noop("paused-vpc", ht.NewHealth(health.Paused).WithSynced("False", "ReconcileError", "ignored").Build()),
+				noop("unknown-vpc", ht.NewHealth(health.Healthy).WithSynced("Unknown", "", "").WithReady("Unknown", "", "").Build()),
+			}},
+			want: `[=] VPC.ec2.aws.upbound.io healthy-vpc (no-op)
+
+[=] VPC.ec2.aws.upbound.io failing-vpc (no-op)
+    ⚠ failing (Synced=False, ReconcileError): boom
+
+[=] VPC.ec2.aws.upbound.io other-failing-vpc (no-op)
+    ⚠ failing (Synced=False, ReconcileError): bang
+
+[=] VPC.ec2.aws.upbound.io notready-vpc (no-op)
+    ⚠ not ready (Ready=False, Creating)
+
+[=] VPC.ec2.aws.upbound.io paused-vpc (no-op)
+    ⚠ paused
+
+[=] VPC.ec2.aws.upbound.io unknown-vpc (no-op)
+
+Plan: 0 to add, 0 to change, 0 to destroy.
+Health: 2 resources failing (Synced=False), 1 not ready, 1 paused.
+`,
+		},
+		"OnlyNotReady": {
+			reason: "With nothing failing, the plural noun goes on the first non-zero part.",
+			args: args{plans: []*ResourcePlan{
+				noop("a-vpc", ht.NewHealth(health.NotReady).WithReady("False", "Creating", "").Build()),
+				noop("b-vpc", ht.NewHealth(health.NotReady).WithReady("False", "Creating", "").Build()),
+			}},
+			want: `[=] VPC.ec2.aws.upbound.io a-vpc (no-op)
+    ⚠ not ready (Ready=False, Creating)
+
+[=] VPC.ec2.aws.upbound.io b-vpc (no-op)
+    ⚠ not ready (Ready=False, Creating)
+
+Plan: 0 to add, 0 to change, 0 to destroy.
+Health: 2 resources not ready.
+`,
+		},
+		"FullMessagesLong": {
+			reason: "With full messages, a message longer than the wrap width wraps at the wrap width beneath the ⚠ line, indented 8.",
+			args:   args{plans: []*ResourcePlan{noop("long-vpc", ht.NewHealth(health.Failing).WithSynced("False", "ReconcileError", longMsg).Build())}, full: true},
+			want: `[=] VPC.ec2.aws.upbound.io long-vpc (no-op)
+    ⚠ failing (Synced=False, ReconcileError)
+        creating VPC: operation error EC2: CreateVpc, https response error StatusCode: 400, creating VPC:
+        operation error EC2: CreateVpc, https response error StatusCode: 400, creating VPC: operation error
+        EC2: CreateVpc, https response error StatusCode: 400, api error
+
+Plan: 0 to add, 0 to change, 0 to destroy.
+Health: 1 resource failing (Synced=False).
+`,
+		},
+		"LongCut": {
+			reason: "Without full messages, a long message is cut to one line with an ellipsis.",
+			args:   args{plans: []*ResourcePlan{noop("long-vpc", ht.NewHealth(health.Failing).WithSynced("False", "ReconcileError", longMsg).Build())}},
+			want: `[=] VPC.ec2.aws.upbound.io long-vpc (no-op)
+    ⚠ failing (Synced=False, ReconcileError): creating VPC: operation error EC2: CreateVpc, https response error StatusCode: 400, creating VPC: operation error EC2: …
+
+Plan: 0 to add, 0 to change, 0 to destroy.
+Health: 1 resource failing (Synced=False).
+`,
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			r, _ := NewRenderer(FormatPlan, tc.args.full)
+			r, _ := NewRenderer(FormatPlan, tc.args.full, 0)
 			var buf bytes.Buffer
 			if err := r.Render(&buf, tc.args.plans); err != nil {
 				t.Fatalf("\n%s\nRender(plan): unexpected error: %v", tc.reason, err)
 			}
 			if diff := cmp.Diff(tc.want, buf.String()); diff != "" {
 				t.Errorf("\n%s\nRender(plan): -want, +got:\n%s", tc.reason, diff)
+			}
+			if run := HealthRun(tc.args.plans); run.Failing != (run.Counts.Failing > 0) {
+				t.Errorf("\n%s\nHealthRun(...).Failing = %t, but the Health: line counts failing = %t", tc.reason, run.Failing, run.Counts.Failing > 0)
 			}
 		})
 	}
@@ -448,7 +523,7 @@ func TestRenderJSONHealth(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			r, _ := NewRenderer(FormatJSON, false)
+			r, _ := NewRenderer(FormatJSON, false, 0)
 			var buf bytes.Buffer
 			if err := r.Render(&buf, tc.args.plans); err != nil {
 				t.Fatalf("\n%s\nRender(json): unexpected error: %v", tc.reason, err)
@@ -500,7 +575,7 @@ func TestRenderYAMLHealth(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			r, _ := NewRenderer(FormatYAML, false)
+			r, _ := NewRenderer(FormatYAML, false, 0)
 			var buf bytes.Buffer
 			if err := r.Render(&buf, tc.args.plans); err != nil {
 				t.Fatalf("\n%s\nRender(yaml): unexpected error: %v", tc.reason, err)
@@ -520,7 +595,7 @@ func TestRenderYAMLHealth(t *testing.T) {
 	}
 }
 
-func TestFailing(t *testing.T) {
+func TestHealthRunFailing(t *testing.T) {
 	type args struct {
 		plans []*ResourcePlan
 	}
@@ -539,16 +614,116 @@ func TestFailing(t *testing.T) {
 			args:   args{plans: []*ResourcePlan{{Health: &health.Health{State: health.NotReady}}, {Health: &health.Health{State: health.Paused}}}},
 			want:   false,
 		},
+		"Healthy": {
+			reason: "A healthy resource is not failing.",
+			args:   args{plans: []*ResourcePlan{{Health: ht.NewHealth(health.Healthy).Build()}}},
+			want:   false,
+		},
+		"Unknown": {
+			reason: "A resource whose conditions are Unknown is healthy, so not failing.",
+			args:   args{plans: []*ResourcePlan{{Health: ht.NewHealth(health.Healthy).WithSynced("Unknown", "", "").Build()}}},
+			want:   false,
+		},
+		"NotReady": {
+			reason: "A not ready resource is not failing.",
+			args:   args{plans: []*ResourcePlan{{Health: ht.NewHealth(health.NotReady).WithReady("False", "Creating", "").Build()}}},
+			want:   false,
+		},
+		"Paused": {
+			reason: "A paused resource is not failing, even with Synced=False.",
+			args:   args{plans: []*ResourcePlan{{Health: ht.NewHealth(health.Paused).WithSynced("False", "ReconcileError", "boom").Build()}}},
+			want:   false,
+		},
+		"Failing": {
+			reason: "A failing resource is failing.",
+			args:   args{plans: []*ResourcePlan{{Action: ActionNoOp, Health: ht.NewHealth(health.Failing).WithSynced("False", "ReconcileError", "boom").Build()}}},
+			want:   true,
+		},
+		"FailingAmongHealthy": {
+			reason: "One failing resource among healthy ones makes the plans failing.",
+			args: args{plans: []*ResourcePlan{
+				{Kind: "VPC", Name: "a", Health: ht.NewHealth(health.Healthy).Build()},
+				{Kind: "VPC", Name: "b", Health: ht.NewHealth(health.Failing).Build()},
+			}},
+			want: true,
+		},
 		"FailingDelete": {
 			reason: "A failing resource sets the bit, even one the plan deletes.",
 			args:   args{plans: []*ResourcePlan{{Action: ActionDelete, Health: &health.Health{State: health.Failing}}}},
 			want:   true,
 		},
+		"FailingAmongUnnamed": {
+			reason: "Plans with no kind and no name each get their own key, so one failing among healthy ones is counted and failing.",
+			args: args{plans: []*ResourcePlan{
+				{Health: ht.NewHealth(health.Healthy).Build()},
+				{Health: ht.NewHealth(health.Failing).Build()},
+			}},
+			want: true,
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			if diff := cmp.Diff(tc.want, Failing(tc.args.plans)); diff != "" {
-				t.Errorf("\n%s\nFailing(...): -want, +got:\n%s", tc.reason, diff)
+			if diff := cmp.Diff(tc.want, HealthRun(tc.args.plans).Failing); diff != "" {
+				t.Errorf("\n%s\nHealthRun(...).Failing: -want, +got:\n%s", tc.reason, diff)
+			}
+			if line := HealthRun(tc.args.plans).Counts.Failing > 0; line != tc.want {
+				t.Errorf("\n%s\nthe Health: line counts failing = %t, want %t", tc.reason, line, tc.want)
+			}
+		})
+	}
+}
+
+func TestRenderPlanWrapWidth(t *testing.T) {
+	msg := strings.Repeat("word ", 40)
+	p := &ResourcePlan{
+		APIVersion: "v1", Kind: "ConfigMap", Name: "cm", Action: ActionNoOp,
+		Health: &health.Health{State: health.Failing, Synced: &health.Condition{Status: "False", Reason: "ReconcileError", Message: msg}},
+	}
+
+	type args struct {
+		width int
+	}
+	cases := map[string]struct {
+		reason string
+		args   args
+		// want is the longest a message line may be; it is filled to within a word.
+		want int
+	}{
+		"Width60": {
+			reason: "Each wrapped line, with its eight-space indent, fits a width of 60.",
+			args:   args{width: 60},
+			want:   60,
+		},
+		"Floor": {
+			reason: "A width too narrow for the indent still leaves the message 20 runes.",
+			args:   args{width: 10},
+			want:   8 + 20,
+		},
+		"Default": {
+			reason: "A zero width wraps the message at 100 runes whatever its indent.",
+			args:   args{width: 0},
+			want:   8 + 100,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			r, err := NewRenderer(FormatPlan, true, tc.args.width)
+			if err != nil {
+				t.Fatalf("\n%s\nNewRenderer(...): unexpected error: %v", tc.reason, err)
+			}
+			var buf bytes.Buffer
+			if err := r.Render(&buf, []*ResourcePlan{p}); err != nil {
+				t.Fatalf("\n%s\nRender(...): unexpected error: %v", tc.reason, err)
+			}
+			longest := 0
+			for l := range strings.Lines(buf.String()) {
+				if strings.HasPrefix(strings.TrimSpace(l), "word") {
+					longest = max(longest, len(strings.TrimSuffix(l, "\n")))
+				}
+			}
+			if longest > tc.want || longest <= tc.want-len("word ") {
+				t.Errorf("\n%s\nlongest message line: want at most %d runes, within a word, got %d in:\n%s", tc.reason, tc.want, longest, buf.String())
 			}
 		})
 	}

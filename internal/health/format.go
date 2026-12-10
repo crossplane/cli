@@ -22,7 +22,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"k8s.io/apimachinery/pkg/runtime/schema"
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 // Marker flags an object that is not healthy in text output. The diff
@@ -38,9 +38,27 @@ const (
 	// messageRunes is how many runes of a condition message a one-line
 	// description keeps, its ellipsis included.
 	messageRunes = 120
-	// wrapRunes is the width a full message is wrapped to.
-	wrapRunes = 100
 )
+
+// DefaultWrapWidth is the width, in runes, a full message is wrapped to when
+// no width is given.
+const DefaultWrapWidth = 100
+
+// minWrapWidth is the fewest runes MessageWidth leaves a message, so a narrow
+// terminal or a deep indent still makes progress.
+const minWrapWidth = 20
+
+// MessageWidth returns the width to wrap a full message to so that, printed
+// under indent runes, each of its lines fits a total line width of width, but
+// never fewer than 20 runes. A width that is not positive returns 0, which
+// wraps the message to DefaultWrapWidth whatever its indent.
+func MessageWidth(width, indent int) int {
+	if width <= 0 {
+		return 0
+	}
+
+	return max(width-indent, minWrapWidth)
+}
 
 // Tier returns the marker and the tier of h alone, e.g. "⚠ failing", or "" when
 // h is nil or healthy.
@@ -73,9 +91,10 @@ func tier(h *Health) (name, cond string, c *Condition) {
 // The first line is the marker, the tier, the condition it was read from with
 // that condition's reason, and its message cut to one line, e.g.
 // "⚠ failing (Synced=False, ReconcileError): cannot update". With full, the
-// message instead follows in full, wrapped, one element per line. A paused
+// message instead follows in full, wrapped to width runes
+// (DefaultWrapWidth when width is not positive), one element per line. A paused
 // object's conditions are stale, so it is described by its tier alone.
-func Lines(h *Health, full bool) []string {
+func Lines(h *Health, full bool, width int) []string {
 	if !h.Unhealthy() {
 		return nil
 	}
@@ -101,7 +120,7 @@ func Lines(h *Health, full bool) []string {
 	case strings.TrimSpace(c.Message) == "":
 		return []string{line}
 	case full:
-		return append([]string{line}, wrap(c.Message)...)
+		return append([]string{line}, wrap(c.Message, width)...)
 	default:
 		return []string{line + ": " + truncate(c.Message)}
 	}
@@ -109,14 +128,16 @@ func Lines(h *Health, full bool) []string {
 
 // Item is a resource a block of unhealthy resources lists.
 type Item struct {
-	// ID identifies the resource, to match another item's Via against.
-	ID string
+	// ID identifies the resource across API versions, so another item's Via
+	// matches it whatever version each names it at.
+	ID objref.Key
 	// Name is how the block prints the resource.
 	Name string
 	// Via is the ID of the nested composite that composes the resource, and
 	// ViaName how the block prints it. Both are empty when the block's own
 	// composite composes it.
-	Via, ViaName string
+	Via     objref.Key
+	ViaName string
 
 	Health *Health
 }
@@ -130,21 +151,24 @@ type Item struct {
 // its own item, or, for a composite listed elsewhere with changes, under a
 // line naming it. listed maps the IDs of the resources listed elsewhere to that
 // line. An item whose nested composite is neither names it, as "(via ...)".
-func Block(items []Item, listed map[string]string, full bool) []string {
+//
+// width is the total width of the block's lines, as for MessageWidth: each
+// wrapped message fits it under its indent.
+func Block(items []Item, listed map[objref.Key]string, full bool, width int) []string {
 	if len(items) == 0 {
 		return nil
 	}
 
-	ids := make(map[string]bool, len(items))
+	ids := make(map[objref.Key]bool, len(items))
 	for _, it := range items {
 		ids[it.ID] = true
 	}
 
 	nested := func(it Item) bool {
-		return it.Via != "" && (ids[it.Via] || listed[it.Via] != "")
+		return it.Via != (objref.Key{}) && (ids[it.Via] || listed[it.Via] != "")
 	}
 
-	children := map[string][]Item{}
+	children := map[objref.Key][]Item{}
 
 	for _, it := range items {
 		if nested(it) {
@@ -153,7 +177,7 @@ func Block(items []Item, listed map[string]string, full bool) []string {
 	}
 
 	lines := []string{BlockHeading}
-	done := map[string]bool{}
+	done := map[objref.Key]bool{}
 
 	var add func(it Item, depth int)
 
@@ -166,11 +190,11 @@ func Block(items []Item, listed map[string]string, full bool) []string {
 		indent := strings.Repeat("  ", depth+1)
 
 		name := it.Name
-		if it.Via != "" && !nested(it) {
+		if it.Via != (objref.Key{}) && !nested(it) {
 			name += " (via " + it.ViaName + ")"
 		}
 
-		desc := Lines(it.Health, full)
+		desc := Lines(it.Health, full, MessageWidth(width, len(indent)+4))
 		if len(desc) == 0 {
 			lines = append(lines, indent+name)
 		} else {
@@ -185,7 +209,7 @@ func Block(items []Item, listed map[string]string, full bool) []string {
 		}
 	}
 
-	shown := map[string]bool{}
+	shown := map[objref.Key]bool{}
 
 	for _, it := range items {
 		switch {
@@ -223,15 +247,20 @@ func truncate(msg string) string {
 }
 
 // wrap returns msg's lines, blank ones dropped, each wrapped at word
-// boundaries to wrapRunes. A word longer than that has a line to itself.
-func wrap(msg string) []string {
+// boundaries to width runes, or DefaultWrapWidth when width is not positive.
+// A word longer than that has a line to itself.
+func wrap(msg string, width int) []string {
+	if width <= 0 {
+		width = DefaultWrapWidth
+	}
+
 	var out []string
 
 	for line := range strings.SplitSeq(msg, "\n") {
 		cur := ""
 
 		for w := range strings.FieldsSeq(line) {
-			if cur != "" && utf8.RuneCountInString(cur)+1+utf8.RuneCountInString(w) > wrapRunes {
+			if cur != "" && utf8.RuneCountInString(cur)+1+utf8.RuneCountInString(w) > width {
 				out = append(out, cur)
 				cur = ""
 			}
@@ -251,27 +280,25 @@ func wrap(msg string) []string {
 	return out
 }
 
-// Key identifies a resource across API versions, for matching an Item's Via
-// against the resource it names.
-func Key(apiVersion, kind, namespace, name string) string {
-	gk := schema.FromAPIVersionAndKind(apiVersion, kind).GroupKind()
-	return gk.String() + "/" + namespace + "/" + name
-}
-
-// Tally counts a run's health: the composites it lists, and the other
-// resources by state, each once. Resources are matched by Key, and the first
+// tally counts a run's health: the composites it lists, and the other
+// resources by state, each once. Resources are matched by ID, and the first
 // health a resource is added with wins. A resource that is also added as a
 // composite counts only as a composite, whatever the order they were added in.
-type Tally struct {
-	composites map[string]bool
-	resources  map[string]State
-	order      []string
+type tally struct {
+	composites map[objref.Key]bool
+	resources  map[objref.Key]State
+	order      []objref.Key
+	// failing is set when anything is added failing, before the first-add
+	// dedup, so a failing resource counted under another state still sets it.
+	failing bool
 }
 
 // Composite adds a composite with key and health h.
-func (t *Tally) Composite(key string, h *Health) {
+func (t *tally) Composite(key objref.Key, h *Health) {
+	t.failing = t.failing || (h != nil && h.State == Failing)
+
 	if t.composites == nil {
-		t.composites = map[string]bool{}
+		t.composites = map[objref.Key]bool{}
 	}
 
 	if _, ok := t.composites[key]; !ok {
@@ -281,13 +308,15 @@ func (t *Tally) Composite(key string, h *Health) {
 
 // Resource adds a resource with key and health h. A resource with no health
 // is not counted.
-func (t *Tally) Resource(key string, h *Health) {
+func (t *tally) Resource(key objref.Key, h *Health) {
 	if h == nil {
 		return
 	}
 
+	t.failing = t.failing || h.State == Failing
+
 	if t.resources == nil {
-		t.resources = map[string]State{}
+		t.resources = map[objref.Key]State{}
 	}
 
 	if _, ok := t.resources[key]; !ok {
@@ -297,7 +326,7 @@ func (t *Tally) Resource(key string, h *Health) {
 }
 
 // Counts returns what t counted.
-func (t *Tally) Counts() Counts {
+func (t *tally) Counts() Counts {
 	c := Counts{Composites: len(t.composites)}
 
 	for _, unhealthy := range t.composites {
@@ -388,25 +417,25 @@ func SummaryLine(c Counts) string {
 	return "Health: " + strings.Join(parts, "; ") + "."
 }
 
-// Entry is a composite entry in a run's output, for OwnedElsewhere: its Key,
-// whether it has health of its own, and the Keys of what it composes.
-type Entry struct {
-	Key       string
+// entry is a composite entry in a run's output, for ownedElsewhere: its ID,
+// whether it has health of its own, and the IDs of what it composes.
+type entry struct {
+	Key       objref.Key
 	HasHealth bool
-	Composes  []string
+	Composes  []objref.Key
 }
 
-// OwnedElsewhere returns, for each of entries, the Keys it must not list
+// ownedElsewhere returns, for each of entries, the IDs it must not list
 // because a nested composite entry with health of its own lists them: that
 // nested composite, and what it composes. So a resource is listed under the
 // most deeply nested composite entry that composes it, once. An entry without
 // health is listed by its parent, as a resource.
-func OwnedElsewhere(entries []Entry) []map[string]bool {
-	composes := make([]map[string]bool, len(entries))
-	withHealth := map[string][]int{}
+func ownedElsewhere(entries []entry) []map[objref.Key]bool {
+	composes := make([]map[objref.Key]bool, len(entries))
+	withHealth := map[objref.Key][]int{}
 
 	for i, e := range entries {
-		composes[i] = map[string]bool{}
+		composes[i] = map[objref.Key]bool{}
 		for _, k := range e.Composes {
 			composes[i][k] = true
 		}
@@ -416,10 +445,10 @@ func OwnedElsewhere(entries []Entry) []map[string]bool {
 		}
 	}
 
-	out := make([]map[string]bool, len(entries))
+	out := make([]map[objref.Key]bool, len(entries))
 
 	for i := range entries {
-		out[i] = map[string]bool{}
+		out[i] = map[objref.Key]bool{}
 
 		for k := range composes[i] {
 			for _, j := range withHealth[k] {

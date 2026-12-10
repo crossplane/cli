@@ -297,8 +297,38 @@ func TestSimulateDiffOptions(t *testing.T) {
 	cases := map[string]struct {
 		reason string
 		cmd    Flags
-		want   func(o *renderer.DiffOptions)
+		// terminalWidth stands in for stdout; nil is not a terminal.
+		terminalWidth func() (int, bool)
+		want          func(o *renderer.DiffOptions)
 	}{
+		"TerminalWidthCarriesThrough": {
+			reason:        "On a terminal, its width should reach the renderer as the wrap width.",
+			cmd:           Flags{NoColor: true, FullMessages: true},
+			terminalWidth: func() (int, bool) { return 60, true },
+			want: func(o *renderer.DiffOptions) {
+				o.UseColors = false
+				o.FullMessages = true
+				o.WrapWidth = 60
+			},
+		},
+		"NotATerminalUsesDefaultWidth": {
+			reason:        "Off a terminal, the wrap width should stay zero, the default, whatever width is reported.",
+			cmd:           Flags{NoColor: true, FullMessages: true},
+			terminalWidth: func() (int, bool) { return 60, false },
+			want: func(o *renderer.DiffOptions) {
+				o.UseColors = false
+				o.FullMessages = true
+			},
+		},
+		"UnreadableWidthUsesDefault": {
+			reason:        "A terminal whose width can't be read should leave the wrap width zero, the default.",
+			cmd:           Flags{NoColor: true, FullMessages: true},
+			terminalWidth: func() (int, bool) { return 0, true },
+			want: func(o *renderer.DiffOptions) {
+				o.UseColors = false
+				o.FullMessages = true
+			},
+		},
 		"UnsetFlagsSelectHumanDiff": {
 			reason: "Unset flags should select the human-readable diff, uncolorized off a terminal.",
 			want: func(o *renderer.DiffOptions) {
@@ -340,7 +370,7 @@ func TestSimulateDiffOptions(t *testing.T) {
 			want := renderer.DefaultDiffOptions()
 			tc.want(&want)
 
-			got := (&Runner{Flags: &tc.cmd}).diffOptions(k)
+			got := (&Runner{Flags: &tc.cmd, terminalWidth: tc.terminalWidth}).diffOptions(k)
 			// Writers are interfaces holding the kong context's streams; compare them by identity.
 			if got.Stdout != stdout || got.Stderr != stderr {
 				t.Errorf("\n%s\ndiffOptions(...) writers: got (%v, %v), want the kong context's", tc.reason, got.Stdout, got.Stderr)
@@ -1184,5 +1214,53 @@ func TestSimulateWithProgress(t *testing.T) {
 	}
 	if !strings.Contains(out, "✓ "+simulatingMsg) {
 		t.Errorf("expected a success line for %q, got:\n%s", simulatingMsg, out)
+	}
+}
+
+func TestRenderPlanWrapWidthFromTerminal(t *testing.T) {
+	res := NewResult([]*plan.ResourcePlan{{
+		APIVersion: "v1", Kind: "ConfigMap", Name: "cm", Action: plan.ActionNoOp,
+		Health: &health.Health{State: health.Failing, Synced: &health.Condition{Status: "False", Reason: "ReconcileError", Message: strings.Repeat("word ", 40)}},
+	}}, nil, nil)
+
+	type args struct {
+		terminalWidth func() (int, bool)
+	}
+	cases := map[string]struct {
+		reason string
+		args   args
+		// want is the longest a message line may be; it is filled to within a word.
+		want int
+	}{
+		"Terminal": {
+			reason: "On a terminal, plan output wraps each message line, indent included, to its width.",
+			args:   args{terminalWidth: func() (int, bool) { return 60, true }},
+			want:   60,
+		},
+		"NotATerminal": {
+			reason: "Off a terminal, plan output wraps messages at the default 100 runes under their indent.",
+			args:   args{terminalWidth: func() (int, bool) { return 60, false }},
+			want:   8 + 100,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			k := &kong.Context{Kong: &kong.Kong{Stdout: &stdout, Stderr: &bytes.Buffer{}}}
+			c := &Runner{Flags: &Flags{Output: plan.FormatPlan, FullMessages: true}, terminalWidth: tc.args.terminalWidth}
+			if err := c.renderPlan(k, res, nil, WrapWidth(tc.args.terminalWidth)); err != nil {
+				t.Fatalf("\n%s\nrenderPlan(...): unexpected error: %v", tc.reason, err)
+			}
+			longest := 0
+			for l := range strings.Lines(stdout.String()) {
+				if strings.HasPrefix(strings.TrimSpace(l), "word") {
+					longest = max(longest, len(strings.TrimSuffix(l, "\n")))
+				}
+			}
+			if longest > tc.want || longest <= tc.want-len("word ") {
+				t.Errorf("\n%s\nlongest message line: want at most %d runes, within a word, got %d in:\n%s", tc.reason, tc.want, longest, stdout.String())
+			}
+		})
 	}
 }

@@ -23,8 +23,12 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
+	corev1 "k8s.io/api/core/v1"
 
+	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	"github.com/crossplane/cli/v2/internal/health"
+	ht "github.com/crossplane/cli/v2/internal/health/healthtest"
 	"github.com/crossplane/cli/v2/internal/plan"
 )
 
@@ -68,7 +72,7 @@ Plan: 0 to add, 1 to change, 1 to destroy.
 1 composite resource deferred (pinned to a composition revision).
 `
 	var buf bytes.Buffer
-	r2, _ := NewRenderer(plan.FormatPlan, false)
+	r2, _ := NewRenderer(plan.FormatPlan, false, 0)
 	if err := r2.Render(&buf, r); err != nil {
 		t.Fatalf("Render(plan): unexpected error: %v", err)
 	}
@@ -89,7 +93,7 @@ func TestRenderPlanCompositeDetail(t *testing.T) {
 Plan: 0 to add, 0 to change, 0 to destroy.
 `
 	var buf bytes.Buffer
-	r2, _ := NewRenderer(plan.FormatPlan, false)
+	r2, _ := NewRenderer(plan.FormatPlan, false, 0)
 	if err := r2.Render(&buf, r); err != nil {
 		t.Fatalf("Render(plan): unexpected error: %v", err)
 	}
@@ -101,7 +105,7 @@ Plan: 0 to add, 0 to change, 0 to destroy.
 func TestRenderPlanPinnedHeader(t *testing.T) {
 	xr := plan.ResourceRef{APIVersion: "example.org/v1", Kind: "XNetwork", Name: "prod-network"}
 	var buf bytes.Buffer
-	r, _ := NewRenderer(plan.FormatPlan, false)
+	r, _ := NewRenderer(plan.FormatPlan, false, 0)
 	if err := r.Render(&buf, Result{Composites: []CompositeResult{{Ref: xr, Status: CompositeUnchanged, Pinned: true}}}); err != nil {
 		t.Fatalf("Render(plan): unexpected error: %v", err)
 	}
@@ -160,7 +164,7 @@ Plan: 0 to add, 2 to change, 0 to destroy.
 Note: Provider plan not run.
 `
 	var buf bytes.Buffer
-	pr, _ := NewRenderer(plan.FormatPlan, false)
+	pr, _ := NewRenderer(plan.FormatPlan, false, 0)
 	if err := pr.Render(&buf, r); err != nil {
 		t.Fatalf("Render(plan): unexpected error: %v", err)
 	}
@@ -197,7 +201,7 @@ func TestRenderJSONProjectFields(t *testing.T) {
 		}},
 	}
 	var buf bytes.Buffer
-	r, _ := NewRenderer(plan.FormatJSON, false)
+	r, _ := NewRenderer(plan.FormatJSON, false, 0)
 	if err := r.Render(&buf, in); err != nil {
 		t.Fatalf("Render(json): unexpected error: %v", err)
 	}
@@ -205,7 +209,7 @@ func TestRenderJSONProjectFields(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
 		t.Fatalf("Render(json): output is not valid JSON: %v", err)
 	}
-	if diff := cmp.Diff(in, got); diff != "" {
+	if diff := cmp.Diff(in, got, cmpopts.IgnoreUnexported(Result{})); diff != "" {
 		t.Errorf("Render(json): -want, +got:\n%s", diff)
 	}
 
@@ -251,7 +255,7 @@ func TestRenderYAMLSummaryDeferred(t *testing.T) {
 	xr := plan.ResourceRef{APIVersion: "example.org/v1", Kind: "XNetwork", Name: "prod-network"}
 	in := NewResult(nil, []CompositeResult{{Ref: xr, Status: CompositeDeferred}}, nil)
 	var buf bytes.Buffer
-	r, _ := NewRenderer(plan.FormatYAML, false)
+	r, _ := NewRenderer(plan.FormatYAML, false, 0)
 	if err := r.Render(&buf, in); err != nil {
 		t.Fatalf("Render(yaml): unexpected error: %v", err)
 	}
@@ -309,6 +313,9 @@ func TestRenderJSONHealth(t *testing.T) {
 	xr := plan.ResourceRef{APIVersion: "example.org/v1", Kind: "XNetwork", Name: "prod"}
 	nested := plan.ResourceRef{APIVersion: "example.org/v1", Kind: "XSubnet", Name: "a"}
 	failing := &health.Health{State: health.Failing, Synced: &health.Condition{Status: "False", Reason: "ReconcileError", Message: "boom"}}
+	comp := `{"apiVersion":"apiextensions.crossplane.io/v1","kind":"Composition","name":"net"}`
+	failingJSON := `{"state":"failing","synced":{"status":"False","reason":"ReconcileError","message":"boom"}}`
+	notReadyJSON := `{"state":"notReady","ready":{"status":"False","reason":"Creating"}}`
 
 	type want struct {
 		composites string
@@ -354,12 +361,38 @@ func TestRenderJSONHealth(t *testing.T) {
 				summary: `{"create":0,"update":0,"destroy":0,"replace":0,"noop":1,"approximate":0,"errored":0,"health":{"unhealthyComposites":1,"failing":0,"notReady":1,"paused":2},"deferred":0}`,
 			},
 		},
+		"NestedTwoLevels": {
+			reason: "Through the assembler, each unhealthy resource is under the deepest XR with health, and summary.health counts each once.",
+			args:   args{in: FromCompReport(nestedCompReport(2), nil, nil)},
+			want: want{
+				composites: `[` + `{"ref":{"apiVersion":"example.org/v1","kind":"XNetwork","name":"prod"},"status":"unchanged","composition":` + comp + `,"health":{"state":"healthy"},` +
+					`"unhealthy":[{"ref":{"apiVersion":"v1","kind":"ConfigMap","name":"a-cm"},"health":` + failingJSON + `}]},` +
+					`{"ref":{"apiVersion":"example.org/v1","kind":"XSubnet","name":"child"},"status":"unchanged","composition":` + comp + `,"composedBy":{"apiVersion":"example.org/v1","kind":"XNetwork","name":"prod"},"health":` + notReadyJSON + `,` +
+					`"unhealthy":[{"ref":{"apiVersion":"v1","kind":"ConfigMap","name":"b-cm"},"health":` + notReadyJSON + `}]}` + `]`,
+				plans:   `[{"apiVersion":"apiextensions.crossplane.io/v1","kind":"Composition","name":"net","action":"no-op"}]`,
+				summary: `{"create":0,"update":0,"destroy":0,"replace":0,"noop":1,"approximate":0,"errored":0,"health":{"unhealthyComposites":1,"failing":1,"notReady":1,"paused":0},"deferred":0}`,
+			},
+		},
+		"NestedThreeLevels": {
+			reason: "Through the assembler, in a chain of three XRs with health each unhealthy resource is under the deepest XR, and summary.health counts each once.",
+			args:   args{in: FromCompReport(nestedCompReport(3), nil, nil)},
+			want: want{
+				composites: `[` + `{"ref":{"apiVersion":"example.org/v1","kind":"XNetwork","name":"prod"},"status":"unchanged","composition":` + comp + `,"health":{"state":"healthy"},` +
+					`"unhealthy":[{"ref":{"apiVersion":"v1","kind":"ConfigMap","name":"a-cm"},"health":` + failingJSON + `}]},` +
+					`{"ref":{"apiVersion":"example.org/v1","kind":"XSubnet","name":"child"},"status":"unchanged","composition":` + comp + `,"composedBy":{"apiVersion":"example.org/v1","kind":"XNetwork","name":"prod"},"health":` + notReadyJSON + `,` +
+					`"unhealthy":[{"ref":{"apiVersion":"v1","kind":"ConfigMap","name":"b-cm"},"health":` + notReadyJSON + `}]}` + `,` +
+					`{"ref":{"apiVersion":"example.org/v1","kind":"XZone","name":"grand"},"status":"unchanged","composition":` + comp + `,"composedBy":{"apiVersion":"example.org/v1","kind":"XSubnet","name":"child"},"health":` + failingJSON + `,` +
+					`"unhealthy":[{"ref":{"apiVersion":"v1","kind":"ConfigMap","name":"c-cm"},"health":{"state":"paused"}}]}]`,
+				plans:   `[{"apiVersion":"apiextensions.crossplane.io/v1","kind":"Composition","name":"net","action":"no-op"}]`,
+				summary: `{"create":0,"update":0,"destroy":0,"replace":0,"noop":1,"approximate":0,"errored":0,"health":{"unhealthyComposites":2,"failing":1,"notReady":1,"paused":1},"deferred":0}`,
+			},
+		},
 	}
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			var buf bytes.Buffer
-			r, _ := NewRenderer(plan.FormatJSON, false)
+			r, _ := NewRenderer(plan.FormatJSON, false, 0)
 			if err := r.Render(&buf, tc.args.in); err != nil {
 				t.Fatalf("%s\nRender(json): unexpected error: %v", tc.reason, err)
 			}
@@ -382,8 +415,18 @@ func TestRenderJSONHealth(t *testing.T) {
 			if err := json.Unmarshal(buf.Bytes(), &back); err != nil {
 				t.Fatalf("%s\nRender(json): cannot decode: %v", tc.reason, err)
 			}
-			if diff := cmp.Diff(tc.args.in, back); diff != "" {
+			if diff := cmp.Diff(tc.args.in, back, cmpopts.IgnoreUnexported(Result{})); diff != "" {
 				t.Errorf("%s\nRender(json) round trip: -want, +got:\n%s", tc.reason, diff)
+			}
+			// The decoded result has no stored run, so it rebuilds the same health.
+			if diff := cmp.Diff(tc.args.in.Health(), back.Health()); diff != "" {
+				t.Errorf("%s\nRender(json) round trip Health(): -want, +got:\n%s", tc.reason, diff)
+			}
+			if diff := cmp.Diff(tc.args.in.HealthLine(), back.HealthLine()); diff != "" {
+				t.Errorf("%s\nRender(json) round trip HealthLine(): -want, +got:\n%s", tc.reason, diff)
+			}
+			if diff := cmp.Diff(tc.args.in.Failing(), back.Failing()); diff != "" {
+				t.Errorf("%s\nRender(json) round trip Failing(): -want, +got:\n%s", tc.reason, diff)
 			}
 		})
 	}
@@ -535,6 +578,51 @@ Plan: 0 to add, 0 to change, 0 to destroy.
 Health: 1 of 1 XR unhealthy before apply; 1 resource failing (Synced=False), 1 not ready.
 `,
 		},
+		"NestedTwoLevels": {
+			reason: "Through the assembler, a nested XR with health lists what it composes and its parent lists only its own.",
+			args:   args{r: FromCompReport(nestedCompReport(2), nil, nil)},
+			want: `[=] Composition.apiextensions.crossplane.io net (no-op)
+
+XR: XNetwork.example.org prod
+  Unhealthy resources without changes:
+    ConfigMap. a-cm ⚠ failing (Synced=False, ReconcileError): boom
+
+XR: XSubnet.example.org child ⚠ not ready (Ready=False, Creating)
+    ↳ composed by XNetwork.example.org prod
+  Unhealthy resources without changes:
+    ConfigMap. b-cm ⚠ not ready (Ready=False, Creating)
+
+Plan: 0 to add, 0 to change, 0 to destroy.
+Health: 1 of 2 XRs unhealthy before apply; 1 resource failing (Synced=False), 1 not ready.
+
+Note: Provider plan not run.
+`,
+		},
+		"NestedThreeLevels": {
+			reason: "Through the assembler, in a chain of three XRs with health each unhealthy resource is listed once, under the deepest XR.",
+			args:   args{r: FromCompReport(nestedCompReport(3), nil, nil)},
+			want: `[=] Composition.apiextensions.crossplane.io net (no-op)
+
+XR: XNetwork.example.org prod
+  Unhealthy resources without changes:
+    ConfigMap. a-cm ⚠ failing (Synced=False, ReconcileError): boom
+
+XR: XSubnet.example.org child ⚠ not ready (Ready=False, Creating)
+    ↳ composed by XNetwork.example.org prod
+  Unhealthy resources without changes:
+    ConfigMap. b-cm ⚠ not ready (Ready=False, Creating)
+
+XR: XZone.example.org grand ⚠ failing (Synced=False, ReconcileError): boom
+    ↳ composed by XSubnet.example.org child
+  Unhealthy resources without changes:
+    ConfigMap. c-cm ⚠ paused
+
+Plan: 0 to add, 0 to change, 0 to destroy.
+Health: 2 of 3 XRs unhealthy before apply; 1 resource failing (Synced=False), 1 not ready, 1 paused.
+
+Note: Provider plan not run.
+`,
+		},
 		"UngroupedDelete": {
 			reason: "A failing resource the plan deletes is marked like any other.",
 			args: args{r: NewResult(
@@ -551,13 +639,17 @@ Health: 1 resource failing (Synced=False).
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			r, _ := NewRenderer(plan.FormatPlan, tc.args.full)
+			r, _ := NewRenderer(plan.FormatPlan, tc.args.full, 0)
 			var buf bytes.Buffer
 			if err := r.Render(&buf, tc.args.r); err != nil {
 				t.Fatalf("\n%s\nRender(plan): unexpected error: %v", tc.reason, err)
 			}
 			if diff := cmp.Diff(tc.want, buf.String()); diff != "" {
 				t.Errorf("\n%s\nRender(plan): -want, +got:\n%s", tc.reason, diff)
+			}
+			// Exit bit 4 is set exactly when the Health: line counts a failing item.
+			if got, want := tc.args.r.Failing(), anyFailing(tc.args.r); got != want {
+				t.Errorf("\n%s\nFailing(): want %t, got %t; HealthLine() is %q", tc.reason, want, got, tc.args.r.HealthLine())
 			}
 		})
 	}
@@ -607,6 +699,106 @@ func TestResultFailing(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if got := tc.args.r.Failing(); got != tc.want {
 				t.Errorf("\n%s\nFailing(): want %t, got %t", tc.reason, tc.want, got)
+			}
+		})
+	}
+}
+
+// nestedCompReport returns a composition run whose one composition reaches
+// the XR xrRef composing a nested XR XSubnet "child", which at depth 3
+// composes XZone "grand". Each XR has an impact with health of its own, and
+// each composes one unhealthy ConfigMap named for it. A parent's composed
+// health holds every level below it, with Via naming the XR between.
+func nestedCompReport(depth int) *dt.CompDiffOutput {
+	failing := ht.NewHealth(health.Failing).WithSynced(corev1.ConditionFalse, "ReconcileError", "boom").Build()
+	notReady := ht.NewHealth(health.NotReady).WithReady(corev1.ConditionFalse, "Creating", "").Build()
+	paused := ht.NewHealth(health.Paused).Build()
+	cm := func(name string) corev1.ObjectReference {
+		return corev1.ObjectReference{APIVersion: "v1", Kind: "ConfigMap", Name: name}
+	}
+	child := corev1.ObjectReference{APIVersion: "example.org/v1", Kind: "XSubnet", Name: "child"}
+	grand := corev1.ObjectReference{APIVersion: "example.org/v1", Kind: "XZone", Name: "grand"}
+
+	top := []dt.ResourceHealth{{ObjectReference: cm("a-cm"), Health: failing}, {ObjectReference: child, Health: notReady}, {ObjectReference: cm("b-cm"), Via: &child, Health: notReady}}
+	mid := []dt.ResourceHealth{{ObjectReference: cm("b-cm"), Health: notReady}}
+	if depth == 3 {
+		top = append(top, dt.ResourceHealth{ObjectReference: grand, Via: &child, Health: failing}, dt.ResourceHealth{ObjectReference: cm("c-cm"), Via: &grand, Health: paused})
+		mid = append(mid, dt.ResourceHealth{ObjectReference: grand, Health: failing}, dt.ResourceHealth{ObjectReference: cm("c-cm"), Via: &grand, Health: paused})
+	}
+	impacts := []dt.XRImpact{
+		{ObjectReference: xrRef, Status: dt.XRStatusUnchanged, Health: dt.CompositeHealth{XR: ht.NewHealth(health.Healthy).Build(), Composed: top}},
+		{ObjectReference: child, ComposedBy: &xrRef, Status: dt.XRStatusUnchanged, Health: dt.CompositeHealth{XR: notReady, Composed: mid}},
+	}
+	if depth == 3 {
+		impacts = append(impacts, dt.XRImpact{ObjectReference: grand, ComposedBy: &child, Status: dt.XRStatusUnchanged, Health: dt.CompositeHealth{XR: failing, Composed: []dt.ResourceHealth{{ObjectReference: cm("c-cm"), Health: paused}}}})
+	}
+	return &dt.CompDiffOutput{Compositions: []dt.CompositionDiff{{Name: "net", ImpactAnalysis: impacts}}}
+}
+
+func TestRenderPlanWrapWidth(t *testing.T) {
+	xr := plan.ResourceRef{APIVersion: "example.org/v1", Kind: "XNetwork", Name: "net"}
+	rt := plan.ResourceRef{APIVersion: "example.org/v1", Kind: "RouteTable", Name: "rt"}
+	failing := &health.Health{State: health.Failing, Synced: &health.Condition{Status: "False", Reason: "ReconcileError", Message: strings.Repeat("word ", 40)}}
+	update := &plan.ResourcePlan{
+		APIVersion: "example.org/v1", Kind: "Bucket", Name: "b", Action: plan.ActionUpdate, Health: failing,
+		Changes: []plan.FieldChange{{Path: "spec.region", Actual: &plan.Value{Value: "a"}, Planned: &plan.Value{Value: "b"}}},
+	}
+	grouped := *update
+	grouped.Composite = &xr
+
+	type args struct {
+		r     Result
+		width int
+	}
+	cases := map[string]struct {
+		reason string
+		args   args
+		// want is the longest a message line may be; it is filled to within a word.
+		want int
+	}{
+		"UngroupedWidth60": {
+			reason: "An ungrouped plan fits each wrapped line, indent included, in 60 runes.",
+			args:   args{width: 60, r: NewResult([]*plan.ResourcePlan{update}, nil, nil)},
+			want:   60,
+		},
+		"GroupedWidth60": {
+			reason: "A composite's header, its plans and its unhealthy resources, each indented differently, fit each wrapped line in 60 runes.",
+			args: args{width: 60, r: NewResult([]*plan.ResourcePlan{&grouped}, []CompositeResult{
+				{Ref: xr, Status: CompositeChanged, Health: failing, Unhealthy: []UnhealthyResource{{Ref: rt, Health: failing}}},
+			}, nil)},
+			want: 60,
+		},
+		"GroupedFloor": {
+			reason: "A width too narrow for the deepest indent, ten runes under a composite's plan, still leaves the message 20 runes.",
+			args: args{width: 10, r: NewResult([]*plan.ResourcePlan{&grouped}, []CompositeResult{
+				{Ref: xr, Status: CompositeChanged, Health: failing},
+			}, nil)},
+			want: 10 + 20,
+		},
+		"GroupedDefault": {
+			reason: "A zero width wraps every message at 100 runes whatever its indent.",
+			args: args{r: NewResult([]*plan.ResourcePlan{&grouped}, []CompositeResult{
+				{Ref: xr, Status: CompositeChanged, Health: failing},
+			}, nil)},
+			want: 10 + 100,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			r, _ := NewRenderer(plan.FormatPlan, true, tc.args.width)
+			var buf bytes.Buffer
+			if err := r.Render(&buf, tc.args.r); err != nil {
+				t.Fatalf("\n%s\nRender(plan): unexpected error: %v", tc.reason, err)
+			}
+			longest := 0
+			for l := range strings.Lines(buf.String()) {
+				if strings.HasPrefix(strings.TrimSpace(l), "word") {
+					longest = max(longest, len(strings.TrimSuffix(l, "\n")))
+				}
+			}
+			if longest > tc.want || longest <= tc.want-len("word ") {
+				t.Errorf("\n%s\nlongest message line: want at most %d runes, within a word, got %d in:\n%s", tc.reason, tc.want, longest, buf.String())
 			}
 		})
 	}

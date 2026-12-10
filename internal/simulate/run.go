@@ -58,6 +58,7 @@ import (
 	"github.com/crossplane/cli/v2/internal/kube"
 	"github.com/crossplane/cli/v2/internal/plan"
 	"github.com/crossplane/cli/v2/internal/project"
+	"github.com/crossplane/cli/v2/internal/style"
 	"github.com/crossplane/cli/v2/internal/terminal"
 	clixpkg "github.com/crossplane/cli/v2/internal/xpkg"
 	xprender "github.com/crossplane/cli/v2/pkg/render"
@@ -485,6 +486,7 @@ func (c *Runner) diffOptions(k *kong.Context) renderer.DiffOptions {
 	opts.UseColors = !c.NoColor && (c.Hooks != nil && c.Hooks.Terminal || isTerminal(k.Stdout))
 	opts.Compact = c.Compact
 	opts.FullMessages = c.FullMessages
+	opts.WrapWidth = WrapWidth(c.terminalWidth)
 	opts.Stdout = k.Stdout
 	opts.Stderr = k.Stderr
 	return opts
@@ -523,23 +525,44 @@ func (c *Runner) notes() []string {
 // renderReport does.
 func (c *Runner) renderXRReport(k *kong.Context, logger logging.Logger, r *dt.XRReport, runErr error) (outcome, error) {
 	plans := c.providerPlans()
-	return c.renderReport(k, logger, runErr, FromXRReport(r, plans, c.keep), r.HasChanges(), dt.XRDryRunWarnings(r.Groups), func(opts renderer.DiffOptions) error {
-		// Annotated even without plans, so a Secret's values are redacted.
-		r = AnnotateXRReport(r, plans)
-		return renderer.NewDiffRenderer(logger, opts).RenderDiffs(r.Groups, r.Errors, r.Warnings)
+	res := FromXRReport(r, plans, c.keep)
+	return c.renderReport(k, logger, runErr, res, r.HasChanges(), dt.XRDryRunWarnings(r.Groups), func(opts renderer.DiffOptions) error {
+		return renderXRDiff(logger, opts, r, plans, res)
 	})
+}
+
+// renderXRDiff writes r, the xr run res came from, as the human diff, with
+// res's health.
+func renderXRDiff(logger logging.Logger, opts renderer.DiffOptions, r *dt.XRReport, plans *ProviderPlans, res Result) error {
+	// The Health: line counts the plans, as summary.health does.
+	opts.Health = res.run
+	// Annotated even without plans, so a Secret's values are redacted.
+	r = AnnotateXRReport(r, plans)
+	return renderer.NewDiffRenderer(logger, opts).RenderDiffs(r.Groups, r.Errors, r.Warnings)
 }
 
 // renderCompReport writes a composition run's report in the format -o
 // selects, as renderReport does.
 func (c *Runner) renderCompReport(k *kong.Context, logger logging.Logger, o *dt.CompDiffOutput, runErr error) (outcome, error) {
 	plans := c.providerPlans()
-	return c.renderReport(k, logger, runErr, FromCompReport(o, plans, c.keep), o.HasChanges(), dt.CompDryRunWarnings(o), func(opts renderer.DiffOptions) error {
+	res := FromCompReport(o, plans, c.keep)
+	return c.renderReport(k, logger, runErr, res, o.HasChanges(), dt.CompDryRunWarnings(o), func(opts renderer.DiffOptions) error {
 		opts.MinimizeComposition = c.sel.MinimizeComposition
-		// Annotated even without plans, so a Secret's values are redacted.
-		o = AnnotateCompReport(o, plans)
-		return renderer.NewDefaultCompDiffRenderer(logger, renderer.NewDiffRenderer(logger, opts), opts).RenderCompDiff(o)
+		return renderCompDiff(logger, opts, o, plans, res)
 	})
+}
+
+// renderCompDiff writes o, the composition run res came from, as the human
+// diff, with res's health.
+func renderCompDiff(logger logging.Logger, opts renderer.DiffOptions, o *dt.CompDiffOutput, plans *ProviderPlans, res Result) error {
+	// The inner renderer sees only identity-less groups, whose composites
+	// are not the run's, so it gets no health.
+	inner := renderer.NewDiffRenderer(logger, opts)
+	// The Health: line counts the plans, as summary.health does.
+	opts.Health = res.run
+	// Annotated even without plans, so a Secret's values are redacted.
+	o = AnnotateCompReport(o, plans)
+	return renderer.NewDefaultCompDiffRenderer(logger, inner, opts).RenderCompDiff(o)
 }
 
 // renderReport writes a run's report in the format -o selects: renderDiff's
@@ -565,7 +588,7 @@ func (c *Runner) renderReport(k *kong.Context, logger logging.Logger, runErr err
 	if c.Output == string(renderer.OutputFormatDiff) {
 		err = renderDiff(opts)
 	} else {
-		err = c.renderPlan(k, res, warnings)
+		err = c.renderPlan(k, res, warnings, opts.WrapWidth)
 	}
 	if err != nil {
 		logger.Debug("Failed to render diffs", "error", err)
@@ -577,9 +600,10 @@ func (c *Runner) renderReport(k *kong.Context, logger logging.Logger, runErr err
 // renderPlan writes res to stdout in the plan, json or yaml format, then
 // writes derived, the warnings derived from the report, to stderr, as the
 // engine's renderers do. The run's other warnings went to stderr when they
-// were raised.
-func (c *Runner) renderPlan(k *kong.Context, res Result, derived []dt.OutputWarning) error {
-	r, err := NewRenderer(c.Output, c.FullMessages)
+// were raised. width is the total line width full messages wrap to, as
+// WrapWidth returns.
+func (c *Runner) renderPlan(k *kong.Context, res Result, derived []dt.OutputWarning, width int) error {
+	r, err := NewRenderer(c.Output, c.FullMessages, width)
 	if err != nil {
 		return err
 	}
@@ -632,11 +656,14 @@ type Runner struct {
 	noServersNoted bool
 	// sel is Inputs.Selection, which run copies in; zero without one.
 	sel CompositionFlags
+	// terminalWidth reports stdout's width and whether it is a terminal, as
+	// style.TerminalWidth does; nil is not a terminal.
+	terminalWidth func() (int, bool)
 }
 
 // NewRunner returns a Runner configured by f.
 func NewRunner(f *Flags) *Runner {
-	return &Runner{Flags: f}
+	return &Runner{Flags: f, terminalWidth: style.TerminalWidth}
 }
 
 // Run previews in against the cluster: a project's Compositions, with its
@@ -784,6 +811,21 @@ func warnIgnoredFlags(stderr io.Writer, set map[string]bool, output string, skip
 		_, _ = fmt.Fprintln(stderr, "Warning: ignoring --local-registry; a project build loads its own functions.")
 	}
 	WarnIgnoredFullMessages(stderr, set, output)
+}
+
+// WrapWidth returns the total line width --full-messages wraps health
+// messages to: the width terminalWidth reports when stdout is a terminal, or
+// 0, which wraps them at health.DefaultWrapWidth, when it is not or its width
+// can't be read. A nil terminalWidth is not a terminal.
+func WrapWidth(terminalWidth func() (int, bool)) int {
+	if terminalWidth == nil {
+		return 0
+	}
+	w, ok := terminalWidth()
+	if !ok || w <= 0 {
+		return 0
+	}
+	return w
 }
 
 // WarnIgnoredFullMessages prints a warning to stderr if --full-messages was

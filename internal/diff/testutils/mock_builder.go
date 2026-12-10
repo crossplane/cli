@@ -32,9 +32,10 @@ import (
 )
 
 const (
-	fieldSpec      = "spec"
-	jsonTypeObject = "object"
-	jsonTypeString = "string"
+	fieldSpec       = "spec"
+	apiExtensionsV1 = "apiextensions.crossplane.io/v1"
+	jsonTypeObject  = "object"
+	jsonTypeString  = "string"
 )
 
 // MockBuilder provides a fluent API for building mock objects used in testing.
@@ -1451,7 +1452,7 @@ func (b *ResourceBuilder) WithCompositionRevisionSelector(apiGroup string, match
 
 	// v2 XRs nest crossplane spec fields under spec.crossplane; v1 keeps them under spec.
 	path := []string{fieldSpec, "compositionRevisionSelector"}
-	if apiGroup != "apiextensions.crossplane.io/v1" {
+	if apiGroup != apiExtensionsV1 {
 		path = []string{fieldSpec, "crossplane", "compositionRevisionSelector"}
 	}
 

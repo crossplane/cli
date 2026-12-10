@@ -27,6 +27,7 @@ import (
 	"github.com/crossplane/cli/v2/internal/exitcode"
 	"github.com/crossplane/cli/v2/internal/health"
 	"github.com/crossplane/cli/v2/internal/plan"
+	isimulate "github.com/crossplane/cli/v2/internal/simulate"
 )
 
 func TestExitStatus(t *testing.T) {
@@ -78,6 +79,26 @@ func TestExitStatus(t *testing.T) {
 			}},
 			want: 0,
 		},
+		"BitsNone": {
+			reason: "Neither the changes bits (1|2) nor the failing bit 4 set: exit 0.",
+			args:   args{plans: []*plan.ResourcePlan{{Action: plan.ActionNoOp, Health: &health.Health{State: health.Healthy}}}},
+			want:   0,
+		},
+		"BitsChangesOnly": {
+			reason: "Only the changes bits 1|2 set: exit 3. Failing agrees with the Health: line counting no failing resource.",
+			args:   args{plans: []*plan.ResourcePlan{{Action: plan.ActionCreate}, {Action: plan.ActionNoOp, Health: &health.Health{State: health.Paused}}}},
+			want:   3,
+		},
+		"BitsFailingOnly": {
+			reason: "Only the failing bit 4 set: exit 4.",
+			args:   args{plans: []*plan.ResourcePlan{{Kind: "VPC", Name: "a", Action: plan.ActionNoOp, Health: failing}, {Kind: "VPC", Name: "b", Action: plan.ActionNoOp, Health: &health.Health{State: health.NotReady}}}},
+			want:   4,
+		},
+		"BitsBoth": {
+			reason: "The changes bits 1|2 and the failing bit 4 set: exit 7, even when the failing resource is the one deleted.",
+			args:   args{plans: []*plan.ResourcePlan{{Action: plan.ActionDelete, Health: failing}}},
+			want:   7,
+		},
 		"ErroredWithFailing": {
 			reason: "An errored plan should exit 1, not 4 or 7, even when a resource is failing.",
 			args:   args{plans: []*plan.ResourcePlan{{Action: plan.ActionUpdate, Health: failing}, {Error: "boom"}}},
@@ -97,6 +118,9 @@ func TestExitStatus(t *testing.T) {
 			}
 			if diff := cmp.Diff(tc.want, got); diff != "" {
 				t.Errorf("\n%s\nexitStatus(...): -want exit code, +got:\n%s", tc.reason, diff)
+			}
+			if bit, line := got != 1 && got&isimulate.ExitCodeFailing != 0, plan.HealthRun(tc.args.plans).Counts.Failing > 0 && got != 1; bit != line {
+				t.Errorf("\n%s\nexit bit 4 = %t, but the Health: line counts failing = %t", tc.reason, bit, line)
 			}
 		})
 	}
@@ -209,6 +233,67 @@ func TestRendererAndReport(t *testing.T) {
 			got := want{stderr: stderr.String(), fullOutput: strings.Contains(stdout.String(), "tail"), code: code}
 			if diff := cmp.Diff(tc.want, got, cmp.AllowUnexported(want{})); diff != "" {
 				t.Errorf("\n%s\nrenderer(...) and report(...): -want, +got:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}
+
+func TestRendererWrapWidth(t *testing.T) {
+	plans := []*plan.ResourcePlan{{
+		APIVersion: "v1", Kind: "ConfigMap", Name: "cm", Action: plan.ActionNoOp,
+		Health: &health.Health{State: health.Failing, Synced: &health.Condition{Status: "False", Reason: "ReconcileError", Message: strings.Repeat("word ", 40)}},
+	}}
+
+	type args struct {
+		terminalWidth func() (int, bool)
+	}
+	cases := map[string]struct {
+		reason string
+		args   args
+		// want is the longest a message line may be; it is filled to within a word.
+		want int
+	}{
+		"Terminal": {
+			reason: "On a terminal, --full-messages wraps each message line, indent included, to its width.",
+			args:   args{terminalWidth: func() (int, bool) { return 60, true }},
+			want:   60,
+		},
+		"NotATerminal": {
+			reason: "Off a terminal, --full-messages wraps messages at the default 100 runes under their indent.",
+			args:   args{terminalWidth: func() (int, bool) { return 60, false }},
+			want:   8 + 100,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			var cli struct {
+				Simulate Cmd `cmd:""`
+			}
+			var stdout, stderr bytes.Buffer
+			parser, err := kong.New(&cli, kong.Vars{"project_file": "crossplane-project.yaml"}, kong.Exit(func(int) {}), kong.Writers(&stdout, &stderr))
+			if err != nil {
+				t.Fatalf("kong.New(...): %v", err)
+			}
+			k, err := parser.Parse([]string{"simulate", "-f", "x.yaml", "--full-messages"})
+			if err != nil {
+				t.Fatalf("Parse(...): %v", err)
+			}
+			cli.Simulate.terminalWidth = tc.args.terminalWidth
+
+			r, err := cli.Simulate.renderer(k)
+			if err != nil {
+				t.Fatalf("\n%s\nrenderer(...): unexpected error: %v", tc.reason, err)
+			}
+			_ = report(k, r, plans)
+			longest := 0
+			for l := range strings.Lines(stdout.String()) {
+				if strings.HasPrefix(strings.TrimSpace(l), "word") {
+					longest = max(longest, len(strings.TrimSuffix(l, "\n")))
+				}
+			}
+			if longest > tc.want || longest <= tc.want-len("word ") {
+				t.Errorf("\n%s\nlongest message line: want at most %d runes, within a word, got %d in:\n%s", tc.reason, tc.want, longest, stdout.String())
 			}
 		})
 	}

@@ -762,8 +762,7 @@ func (c *DefaultCompositionClient) findByDirectReference(ctx context.Context, xr
 	}
 
 	if err != nil {
-		return dtypes.ResolvedComposition{}, errors.Wrapf(err, "cannot get composition %s referenced in %s",
-			name, referrer)
+		return dtypes.ResolvedComposition{}, errors.Wrapf(err, "cannot resolve the composition referenced in %s", referrer)
 	}
 
 	// Validate that the composition's compositeTypeRef matches the target GVK

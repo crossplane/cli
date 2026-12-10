@@ -40,6 +40,8 @@ func TestDefaultCompositionClient_FindMatchingComposition(t *testing.T) {
 		// revisionName is the CompositionRevision the composition comes from; empty when none applies.
 		revisionName string
 		err          error
+		// errIs, when set, must hold for the error: the cause survives wrapping.
+		errIs func(error) bool
 	}
 
 	// Create test compositions
@@ -273,7 +275,8 @@ func TestDefaultCompositionClient_FindMatchingComposition(t *testing.T) {
 				}(),
 			},
 			want: want{
-				err: errors.Errorf(`cannot get composition non-existent-comp referenced in example.org/v1, Kind=XR1/my-xr: cannot get composition non-existent-comp: compositions.apiextensions.crossplane.io "non-existent-comp" is forbidden: denied`),
+				err:   errors.Errorf(`cannot resolve the composition referenced in example.org/v1, Kind=XR1/my-xr: cannot get composition non-existent-comp: compositions.apiextensions.crossplane.io "non-existent-comp" is forbidden: denied`),
+				errIs: apierrors.IsForbidden,
 			},
 		},
 		"MalformedCompositionRef": {
@@ -924,6 +927,10 @@ func TestDefaultCompositionClient_FindMatchingComposition(t *testing.T) {
 				if !strings.Contains(err.Error(), tt.want.err.Error()) {
 					t.Errorf("\n%s\nFindMatchingComposition(...): expected error containing %q, got %q",
 						tt.reason, tt.want.err.Error(), err.Error())
+				}
+
+				if tt.want.errIs != nil && !tt.want.errIs(err) {
+					t.Errorf("\n%s\nFindMatchingComposition(...): error %q does not keep the expected cause", tt.reason, err.Error())
 				}
 
 				return

@@ -1236,7 +1236,12 @@ func (p *DefaultCompDiffProcessor) cliCompositionRevision(ctx context.Context, r
 		return resolved, nil
 	}
 
-	disposition, err := p.classifyXR(ctx, res, res.GetAPIVersion(), cliComp.Spec.CompositeTypeRef.Kind, revisionLabels, cliComp.GetLabels(), netNew[dt.CompositeKeyOf(res)], false)
+	apiVersion, err := p.selectionAPIVersion(ctx, cliComp.Spec.CompositeTypeRef.APIVersion, cliComp.Spec.CompositeTypeRef.Kind)
+	if err != nil {
+		return dtypes.ResolvedComposition{}, err
+	}
+
+	disposition, err := p.classifyXR(ctx, res, apiVersion, cliComp.Spec.CompositeTypeRef.Kind, revisionLabels, cliComp.GetLabels(), netNew[dt.CompositeKeyOf(res)], false)
 	if err != nil {
 		return dtypes.ResolvedComposition{}, err
 	}
@@ -1740,6 +1745,19 @@ type filteredXR struct {
 	detail string
 }
 
+// selectionAPIVersion returns the apiVersion whose paths the composites of a Composition's
+// compositeTypeRef, apiVersion and kind, hold their policy, pin and revision selector at (see
+// xp.SelectionAPIVersion). An error getting the XRD fails, as runCompositionFor's does: guessing the
+// paths could read a business spec.crossplane field as the policy.
+func (p *DefaultCompDiffProcessor) selectionAPIVersion(ctx context.Context, apiVersion, kind string) (string, error) {
+	xrd, err := p.definitionClient.GetXRDForXR(ctx, schema.FromAPIVersionAndKind(apiVersion, kind))
+	if err != nil {
+		return "", errors.Wrapf(err, "cannot get the XRD of %s %s", apiVersion, kind)
+	}
+
+	return xp.SelectionAPIVersion(xrd), nil
+}
+
 // partitionXRsByUpdatePolicy splits XRs into a kept set and a dropped set, based on whether each XR
 // would adopt the CompositionRevision resulting from newComp. See classifyXR for the per-XR rules,
 // which also cover exclusions unrelated to update policy (e.g. XRs being deleted). A malformed
@@ -1760,7 +1778,17 @@ func (p *DefaultCompDiffProcessor) partitionXRsByUpdatePolicy(ctx context.Contex
 	targetLabels := predictedRevisionLabels(newComp, pred)
 	repointing = make(map[string]bool, len(xrs))
 	compLabels := newComp.GetLabels()
+	xrAPIVersion, _, _ := un.NestedString(newComp.Object, "spec", "compositeTypeRef", "apiVersion")
 	xrKind, _, _ := un.NestedString(newComp.Object, "spec", "compositeTypeRef", "kind")
+
+	if len(xrs) == 0 {
+		return nil, nil, repointing, nil, nil
+	}
+
+	apiVersion, err := p.selectionAPIVersion(ctx, xrAPIVersion, xrKind)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
 
 	for _, xr := range xrs {
 		state, isSupplied := supplied[dt.CompositeKeyOf(xr)]
@@ -1773,7 +1801,7 @@ func (p *DefaultCompDiffProcessor) partitionXRsByUpdatePolicy(ctx context.Contex
 			classified.SetDeletionTimestamp(state.deleting)
 		}
 
-		disposition, classifyErr := p.classifyXR(ctx, classified, classified.GetAPIVersion(), xrKind, targetLabels, compLabels, isSupplied && !state.live, isSupplied && state.live)
+		disposition, classifyErr := p.classifyXR(ctx, classified, apiVersion, xrKind, targetLabels, compLabels, isSupplied && !state.live, isSupplied && state.live)
 		if classifyErr != nil {
 			return nil, nil, nil, nil, classifyErr
 		}
@@ -1850,7 +1878,9 @@ type xrDisposition struct {
 // the file's value where it names one. The render is handed the effective composite, which already
 // carries them, so cliCompositionRevision passes false.
 //
-// apiVersion selects the paths the policy and pin are read at (see xp.SelectionAPIVersion).
+// apiVersion selects the paths the policy, pin and revision selector of an XR of xrKind are read at
+// (see xp.SelectionAPIVersion). A claim and its backing XR are read at the legacy paths whatever it is:
+// only a LegacyCluster XRD may offer claims (see isManualPolicy).
 func (p *DefaultCompDiffProcessor) classifyXR(ctx context.Context, xr *un.Unstructured, apiVersion, xrKind string, targetLabels, compLabels map[string]string, netNew, liveSupplied bool) (xrDisposition, error) {
 	// An XR with a deletionTimestamp is on Crossplane's teardown path: the composite reconciler
 	// deletes its composed resources instead of composing them. It will never adopt the revision
@@ -1881,9 +1911,13 @@ func (p *DefaultCompDiffProcessor) classifyXR(ctx context.Context, xr *un.Unstru
 	// outcome open (see leavesPinOpen): a file naming Automatic, or an XR's naming Manual with a ref, wins
 	// over the cluster for both fields, so the cluster read could not change the outcome. A claim's ref
 	// reaches its backing XR only when that XR is already Manual, so a Manual claim is always resolved.
+	if xr.GetKind() != xrKind {
+		apiVersion = xp.CrossplaneAPIExtGroupV1
+	}
+
 	source, resolved := xr, false
 	if liveSupplied {
-		effective, unresolved, err := p.openEffectiveComposite(ctx, xr, xrKind)
+		effective, unresolved, err := p.openEffectiveComposite(ctx, xr, apiVersion, xrKind)
 		switch {
 		case err != nil:
 			return xrDisposition{}, err
@@ -2008,9 +2042,9 @@ func backingRevision(claim, composite *un.Unstructured) (string, error) {
 
 // openEffectiveComposite returns the effective composite of the live supplied composite xr when its file
 // leaves the pin open (see leavesPinOpen), or nil when the file settles it. unresolved is that
-// composite's own resolve error; err is a malformed policy or ref.
-func (p *DefaultCompDiffProcessor) openEffectiveComposite(ctx context.Context, xr *un.Unstructured, xrKind string) (effective *un.Unstructured, unresolved, err error) {
-	open, err := leavesPinOpen(xr, xr.GetKind() != xrKind)
+// composite's own resolve error; err is a malformed policy or ref. apiVersion is as for classifyXR.
+func (p *DefaultCompDiffProcessor) openEffectiveComposite(ctx context.Context, xr *un.Unstructured, apiVersion, xrKind string) (effective *un.Unstructured, unresolved, err error) {
+	open, err := leavesPinOpen(xr, apiVersion, xr.GetKind() != xrKind)
 	if err != nil {
 		return nil, nil, errors.Wrapf(err, "cannot read compositionUpdatePolicy for XR %q", xr.GetName())
 	}
@@ -2047,8 +2081,9 @@ func (p *DefaultCompDiffProcessor) effectiveComposite(ctx context.Context, xr *u
 // leavesPinOpen reports whether xr leaves its pin to the cluster: it names no compositionUpdatePolicy,
 // or names Manual with no compositionRevisionRef. A claim naming Manual always does: the syncer copies
 // its compositionRevisionRef onto the backing XR only when that XR is already Manual (see syncClaimSpec).
-func leavesPinOpen(xr *un.Unstructured, claim bool) (bool, error) {
-	policy, found, err := xp.NestedCrossplaneValue(xr.Object, xr.GetAPIVersion(), "a string", un.NestedString, "compositionUpdatePolicy")
+// apiVersion selects the paths xr's fields are read at (see xp.SelectionAPIVersion).
+func leavesPinOpen(xr *un.Unstructured, apiVersion string, claim bool) (bool, error) {
+	policy, found, err := xp.NestedCrossplaneValue(xr.Object, apiVersion, "a string", un.NestedString, "compositionUpdatePolicy")
 	if err != nil || !found || policy == "" {
 		return err == nil, err
 	}
@@ -2061,7 +2096,7 @@ func leavesPinOpen(xr *un.Unstructured, claim bool) (bool, error) {
 		return true, nil
 	}
 
-	revision, err := xp.XRCompositionRevisionRef(xr.Object, xr.GetAPIVersion())
+	revision, err := xp.XRCompositionRevisionRef(xr.Object, apiVersion)
 
 	return revision == "", err
 }

@@ -756,8 +756,13 @@ func (c *DefaultCompositionClient) findByDirectReference(ctx context.Context, xr
 
 	// No revision-based resolution, use composition directly
 	comp, err := c.GetComposition(ctx, name)
-	if err != nil {
+	if apierrors.IsNotFound(err) {
 		return dtypes.ResolvedComposition{}, errors.Errorf("composition %s referenced in %s not found",
+			name, referrer)
+	}
+
+	if err != nil {
+		return dtypes.ResolvedComposition{}, errors.Wrapf(err, "cannot get composition %s referenced in %s",
 			name, referrer)
 	}
 

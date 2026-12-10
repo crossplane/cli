@@ -228,6 +228,7 @@ func TestDefaultCompositionClient_FindMatchingComposition(t *testing.T) {
 			mockResource: *tu.NewMockResourceClient().
 				WithSuccessfulInitialize().
 				WithEmptyListResources().
+				WithResourceNotFound().
 				Build(),
 			mockDef: *tu.NewMockDefinitionClient().
 				WithSuccessfulInitialize().
@@ -249,6 +250,30 @@ func TestDefaultCompositionClient_FindMatchingComposition(t *testing.T) {
 			},
 			want: want{
 				err: errors.Errorf("composition non-existent-comp referenced in example.org/v1, Kind=XR1/my-xr not found"),
+			},
+		},
+		"ReferencedCompositionGetFails": {
+			reason: "Should keep the cause, not report not found, when getting the referenced composition fails otherwise",
+			mockResource: *tu.NewMockResourceClient().
+				WithSuccessfulInitialize().
+				WithEmptyListResources().
+				WithGetResourceError(apierrors.NewForbidden(schema.GroupResource{Group: "apiextensions.crossplane.io", Resource: "compositions"}, "non-existent-comp", errors.New("denied"))).
+				Build(),
+			mockDef: *tu.NewMockDefinitionClient().
+				WithSuccessfulInitialize().
+				WithV1XRDForXR().
+				Build(),
+			args: args{
+				ctx: t.Context(),
+				res: func() *un.Unstructured {
+					xr := tu.NewResource("example.org/v1", "XR1", "my-xr").Build()
+					_ = un.SetNestedField(xr.Object, "non-existent-comp", "spec", "compositionRef", "name")
+
+					return xr
+				}(),
+			},
+			want: want{
+				err: errors.Errorf(`cannot get composition non-existent-comp referenced in example.org/v1, Kind=XR1/my-xr: cannot get composition non-existent-comp: compositions.apiextensions.crossplane.io "non-existent-comp" is forbidden: denied`),
 			},
 		},
 		"MalformedCompositionRef": {
@@ -369,6 +394,7 @@ func TestDefaultCompositionClient_FindMatchingComposition(t *testing.T) {
 			mockResource: *tu.NewMockResourceClient().
 				WithSuccessfulInitialize().
 				WithEmptyListResources().
+				WithResourceNotFound().
 				Build(),
 			mockDef: *tu.NewMockDefinitionClient().
 				WithSuccessfulInitialize().
@@ -500,6 +526,7 @@ func TestDefaultCompositionClient_FindMatchingComposition(t *testing.T) {
 			mockResource: *tu.NewMockResourceClient().
 				WithSuccessfulInitialize().
 				WithEmptyListResources().
+				WithResourceNotFound().
 				Build(),
 			mockDef: *tu.NewMockDefinitionClient().
 				WithSuccessfulInitialize().

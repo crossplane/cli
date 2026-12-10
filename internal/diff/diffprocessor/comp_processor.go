@@ -1236,7 +1236,7 @@ func (p *DefaultCompDiffProcessor) cliCompositionRevision(ctx context.Context, r
 		return resolved, nil
 	}
 
-	disposition, err := p.classifyXR(ctx, res, cliComp.Spec.CompositeTypeRef.Kind, revisionLabels, cliComp.GetLabels(), netNew[dt.CompositeKeyOf(res)], false)
+	disposition, err := p.classifyXR(ctx, res, res.GetAPIVersion(), cliComp.Spec.CompositeTypeRef.Kind, revisionLabels, cliComp.GetLabels(), netNew[dt.CompositeKeyOf(res)], false)
 	if err != nil {
 		return dtypes.ResolvedComposition{}, err
 	}
@@ -1347,7 +1347,7 @@ func (p *DefaultCompDiffProcessor) runCompositionFor(ctx context.Context, res *u
 
 	rc, inRun := run[name]
 	if inRun {
-		if inRun, err = p.adoptsRunRevision(ctx, res, name, rc); err != nil {
+		if inRun, err = p.adoptsRunRevision(ctx, res, xp.SelectionAPIVersion(xrd), name, rc); err != nil {
 			return dtypes.ResolvedComposition{}, err
 		}
 	}
@@ -1372,15 +1372,15 @@ func (p *DefaultCompDiffProcessor) runCompositionFor(ctx context.Context, res *u
 // called name, would compose with the revision rc produces (see classifyXR). A Manual res pinned by a
 // compositionRevisionRef does not, and nothing about rc matters to it, so a run entry that cannot be used
 // does not fail it. For any other res, an rc that cannot be read, or composes another type than res, is
-// an error.
-func (p *DefaultCompDiffProcessor) adoptsRunRevision(ctx context.Context, res *un.Unstructured, name string, rc runComposition) (bool, error) {
-	policy, err := xp.XRUpdatePolicy(res.Object, res.GetAPIVersion())
+// an error. apiVersion selects the paths res's fields are read at (see xp.SelectionAPIVersion).
+func (p *DefaultCompDiffProcessor) adoptsRunRevision(ctx context.Context, res *un.Unstructured, apiVersion, name string, rc runComposition) (bool, error) {
+	policy, err := xp.XRUpdatePolicy(res.Object, apiVersion)
 	if err != nil {
 		return false, errors.Wrapf(err, "cannot read compositionUpdatePolicy for XR %q", res.GetName())
 	}
 
 	if policy == compositionUpdatePolicyManual {
-		revision, err := xp.XRCompositionRevisionRef(res.Object, res.GetAPIVersion())
+		revision, err := xp.XRCompositionRevisionRef(res.Object, apiVersion)
 		if err != nil {
 			return false, errors.Wrapf(err, "cannot read compositionRevisionRef for XR %q", res.GetName())
 		}
@@ -1398,7 +1398,7 @@ func (p *DefaultCompDiffProcessor) adoptsRunRevision(ctx context.Context, res *u
 		return false, errors.Errorf("composition %q in the run composes %s %s, but nested XR %q is a %s %s", rc.comp.GetName(), ref.APIVersion, ref.Kind, res.GetName(), res.GetAPIVersion(), res.GetKind())
 	}
 
-	disposition, err := p.classifyXR(ctx, res, rc.comp.Spec.CompositeTypeRef.Kind, rc.revisionLabels, rc.comp.GetLabels(), false, false)
+	disposition, err := p.classifyXR(ctx, res, apiVersion, rc.comp.Spec.CompositeTypeRef.Kind, rc.revisionLabels, rc.comp.GetLabels(), false, false)
 	if err != nil {
 		return false, err
 	}
@@ -1773,7 +1773,7 @@ func (p *DefaultCompDiffProcessor) partitionXRsByUpdatePolicy(ctx context.Contex
 			classified.SetDeletionTimestamp(state.deleting)
 		}
 
-		disposition, classifyErr := p.classifyXR(ctx, classified, xrKind, targetLabels, compLabels, isSupplied && !state.live, isSupplied && state.live)
+		disposition, classifyErr := p.classifyXR(ctx, classified, classified.GetAPIVersion(), xrKind, targetLabels, compLabels, isSupplied && !state.live, isSupplied && state.live)
 		if classifyErr != nil {
 			return nil, nil, nil, nil, classifyErr
 		}
@@ -1849,7 +1849,9 @@ type xrDisposition struct {
 // compositionRevisionRef the cluster holds, so both are read from its effective composite, which keeps
 // the file's value where it names one. The render is handed the effective composite, which already
 // carries them, so cliCompositionRevision passes false.
-func (p *DefaultCompDiffProcessor) classifyXR(ctx context.Context, xr *un.Unstructured, xrKind string, targetLabels, compLabels map[string]string, netNew, liveSupplied bool) (xrDisposition, error) {
+//
+// apiVersion selects the paths the policy and pin are read at (see xp.SelectionAPIVersion).
+func (p *DefaultCompDiffProcessor) classifyXR(ctx context.Context, xr *un.Unstructured, apiVersion, xrKind string, targetLabels, compLabels map[string]string, netNew, liveSupplied bool) (xrDisposition, error) {
 	// An XR with a deletionTimestamp is on Crossplane's teardown path: the composite reconciler
 	// deletes its composed resources instead of composing them. It will never adopt the revision
 	// this composition would produce, and rendering it yields no composed resources to diff — so
@@ -1892,7 +1894,7 @@ func (p *DefaultCompDiffProcessor) classifyXR(ctx context.Context, xr *un.Unstru
 		}
 	}
 
-	policy, err := xp.XRUpdatePolicy(source.Object, source.GetAPIVersion())
+	policy, err := xp.XRUpdatePolicy(source.Object, apiVersion)
 	if err != nil {
 		return xrDisposition{}, errors.Wrapf(err, "cannot read compositionUpdatePolicy for XR %q", xr.GetName())
 	}
@@ -1912,7 +1914,7 @@ func (p *DefaultCompDiffProcessor) classifyXR(ctx context.Context, xr *un.Unstru
 			if revision, err = backingRevision(xr, source); err != nil {
 				return xrDisposition{unresolved: err}, nil //nolint:nilerr // The claim's own error, not the run's.
 			}
-		} else if revision, err = xp.XRCompositionRevisionRef(source.Object, source.GetAPIVersion()); err != nil {
+		} else if revision, err = xp.XRCompositionRevisionRef(source.Object, apiVersion); err != nil {
 			return xrDisposition{}, errors.Wrapf(err, "cannot read compositionRevisionRef for XR %q", xr.GetName())
 		}
 
@@ -1942,7 +1944,7 @@ func (p *DefaultCompDiffProcessor) classifyXR(ctx context.Context, xr *un.Unstru
 	// which only an Automatic policy has (see xp.XRRevisionSelectorMatch). An XR whose selector does not
 	// match the predicted revision labels would not select the resulting revision, so it is excluded —
 	// regardless of IncludeManual.
-	matches, detail, err := xp.XRRevisionSelectorMatch(source, targetLabels, compLabels)
+	matches, detail, err := xp.XRRevisionSelectorMatch(source, apiVersion, targetLabels, compLabels)
 	if err != nil {
 		return xrDisposition{}, errors.Wrapf(err, "cannot evaluate compositionRevisionSelector for XR %q", xr.GetName())
 	}

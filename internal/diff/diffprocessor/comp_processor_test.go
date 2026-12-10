@@ -2069,6 +2069,17 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 			},
 			want: want{Composition: "child", Labels: runChild.Build().GetLabels(), Revision: childRevision},
 		},
+		"LegacyNestedXRReadsSpecUpdatePolicy": {
+			reason: "A nested XR of a v1 XRD reads its policy at spec, so a business spec.crossplane.compositionUpdatePolicy neither fails it nor keeps it off the run's revision.",
+			args: args{
+				nested: nested("").WithNestedField(map[string]any{"name": "child"}, "spec", "compositionRef").
+					WithNestedField("Automatic", "spec", "compositionUpdatePolicy").
+					WithNestedField(int64(3), "spec", "crossplane", "compositionUpdatePolicy").Build(),
+				xrdAPIVersion: xp.CrossplaneAPIExtGroupV1,
+				cluster:       types.ResolvedComposition{Composition: otherChild, RevisionName: "other-child-0ld0001"},
+			},
+			want: want{Composition: "child", Labels: runChild.Build().GetLabels(), Revision: childRevision},
+		},
 		"ClusterSelectedRunCompositionGetsIt": {
 			reason: "A nested XR naming no Composition renders with the run's copy of the one the cluster selects for it.",
 			args:   args{nested: nested("").Build(), cluster: types.ResolvedComposition{Composition: clusterChild}},

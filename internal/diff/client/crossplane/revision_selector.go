@@ -74,15 +74,16 @@ func xrRevisionSelector(xr *un.Unstructured, apiVersion string) (labels.Selector
 // single authoritative error (no best-effort duplicate parsing elsewhere).
 //
 // See XRRevisionLabelSelector for the Automatic-only semantics; a non-Automatic policy or an absent
-// selector always matches (and yields an empty detail).
+// selector always matches (and yields an empty detail). apiVersion selects the paths the policy and
+// selector are read at, as for XRRevisionLabelSelector.
 //
 // The detail displays the composition's own labels (compLabels — the tunable menu a user can edit)
 // plus any additional label the selector explicitly references (e.g. a Crossplane-stamped
 // crossplane.io/composition-name the user chose to select on). Labels that are neither user-set nor
 // selector-referenced (the implied composition-name/-hash in the common case) are omitted so the
 // hint shows only load-bearing, actionable labels.
-func XRRevisionSelectorMatch(xr *un.Unstructured, targetLabels, compLabels map[string]string) (matches bool, detail string, err error) {
-	selector, sel, err := xrRevisionSelector(xr, xr.GetAPIVersion())
+func XRRevisionSelectorMatch(xr *un.Unstructured, apiVersion string, targetLabels, compLabels map[string]string) (matches bool, detail string, err error) {
+	selector, sel, err := xrRevisionSelector(xr, apiVersion)
 	if err != nil {
 		return false, "", err
 	}

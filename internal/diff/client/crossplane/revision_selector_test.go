@@ -17,11 +17,35 @@ import (
 // pinned via compositionRevisionRef, so the selector must NOT restrict the match here.
 func TestXRRevisionSelectorMatch_Matches(t *testing.T) {
 	tests := map[string]struct {
-		xr           *un.Unstructured
+		xr *un.Unstructured
+		// apiVersion selects the paths the XR is read at; v2 when unset.
+		apiVersion   string
 		targetLabels map[string]string
 		want         bool
 		wantErr      bool
 	}{
+		// A legacy XR reads its policy and selector at spec, so a business spec.crossplane field with
+		// the same names is ignored rather than rejecting the revision or failing.
+		"Legacy_ReadsSpecNotSpecCrossplane": {
+			xr: tu.NewResource("example.org/v1", "XResource", "legacy").
+				WithNestedField("Automatic", "spec", "compositionUpdatePolicy").
+				WithNestedField(int64(3), "spec", "crossplane", "compositionUpdatePolicy").
+				WithCompositionRevisionSelector(CrossplaneAPIExtGroupV1, map[string]string{"version": "0.0.2"}, nil).
+				WithNestedField("not-an-object", "spec", "crossplane", "compositionRevisionSelector").
+				Build(),
+			apiVersion:   CrossplaneAPIExtGroupV1,
+			targetLabels: map[string]string{"version": "0.0.2"},
+			want:         true,
+		},
+		"Legacy_SpecSelectorMismatch_DoesNotMatch": {
+			xr: tu.NewResource("example.org/v1", "XResource", "legacy-mismatch").
+				WithNestedField("Automatic", "spec", "compositionUpdatePolicy").
+				WithCompositionRevisionSelector(CrossplaneAPIExtGroupV1, map[string]string{"version": "0.0.1"}, nil).
+				Build(),
+			apiVersion:   CrossplaneAPIExtGroupV1,
+			targetLabels: map[string]string{"version": "0.0.2"},
+			want:         false,
+		},
 		// No selector => matches (no restriction), regardless of policy.
 		"NoSelector_Automatic_Matches": {
 			xr: tu.NewResource("example.org/v1", "XResource", "no-selector").
@@ -159,7 +183,12 @@ func TestXRRevisionSelectorMatch_Matches(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			// compLabels only affects the mismatch detail string, not the boolean; pass nil here.
-			got, _, err := XRRevisionSelectorMatch(tt.xr, tt.targetLabels, nil)
+			apiVersion := tt.apiVersion
+			if apiVersion == "" {
+				apiVersion = CrossplaneAPIExtGroupV2
+			}
+
+			got, _, err := XRRevisionSelectorMatch(tt.xr, apiVersion, tt.targetLabels, nil)
 
 			if tt.wantErr {
 				if err == nil {
@@ -232,7 +261,7 @@ func TestXRRevisionSelectorMatch_Detail(t *testing.T) {
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			matches, detail, err := XRRevisionSelectorMatch(tt.xr, targetLabels, compLabels)
+			matches, detail, err := XRRevisionSelectorMatch(tt.xr, CrossplaneAPIExtGroupV2, targetLabels, compLabels)
 			if err != nil {
 				t.Fatalf("XRRevisionSelectorMatch() unexpected error: %v", err)
 			}

@@ -171,8 +171,9 @@ func (c *Runner) noteNoServers(k *kong.Context, notes []string) {
 // restConfig returns the cluster to simulate against and the namespace for
 // namespaced resources that set none: the hooks' cluster and "default" when
 // set, otherwise the kubeconfig's cluster and namespace. Unlike kubectl's
-// -n, simulate's -n filters composite resources, so it doesn't override this
-// namespace.
+// -n, simulate's -n filters discovered composite resources, so it doesn't
+// override this namespace, except for --resource-file inputs, which it
+// defaults but doesn't filter.
 func (c *Flags) restConfig() (*rest.Config, string, error) {
 	if c.Hooks != nil && c.Hooks.RESTConfig != nil {
 		return c.Hooks.RESTConfig, "default", nil
@@ -237,15 +238,13 @@ func (c *Runner) diffCompositions(k *kong.Context, logger logging.Logger, sp ter
 }
 
 // diffComposites returns the diff simulate runs for composite resources and
-// claims: each rendered with the cluster's Compositions and functions, as in
+// claims, which Run has already checked against the cluster's XRDs: each
+// rendered with the cluster's Compositions and functions, as in
 // crossplane-diff's xr command. A claim is simulated as its XR, but the
 // report names the input, so its result is listed under the claim's name
 // (crossplane/cli#367).
-func (c *Runner) diffComposites(k *kong.Context, logger logging.Logger, sp terminal.SpinnerPrinter, progress *dp.Progress, proc dp.DiffProcessor, xp *xpclient.Clients, ns string, xrs []*un.Unstructured) func(context.Context) (outcome, error) {
+func (c *Runner) diffComposites(k *kong.Context, logger logging.Logger, sp terminal.SpinnerPrinter, progress *dp.Progress, proc dp.DiffProcessor, xp *xpclient.Clients, xrs []*un.Unstructured) func(context.Context) (outcome, error) {
 	return func(ctx context.Context) (outcome, error) {
-		if err := checkComposites(ctx, xp.Definition, ns, xrs); err != nil {
-			return outcome{}, err
-		}
 		var report *dt.XRReport
 		var err error
 		simulateWithProgress(sp, progress, func() {
@@ -317,27 +316,20 @@ func simulateWithProgress(sp terminal.SpinnerPrinter, progress *dp.Progress, fn 
 	})
 }
 
-// simulate initializes the clients and processor and runs diff. A run without
-// errors that finds changes or a failing resource returns a silent ExitError
-// that exits 3, 4 or 7 (see DetermineExitCode); one that fails only schema
-// validation returns one that exits 2.
+// simulate initializes the processor, whose clients Run has initialized, and
+// runs diff. A run without errors that finds changes or a failing resource
+// returns a silent ExitError that exits 3, 4 or 7 (see DetermineExitCode); one
+// that fails only schema validation returns one that exits 2.
 // ctx must not be cancelled by its owner until simulate returns, so a
 // cancellation reads as an interrupt.
-func (c *Runner) simulate(ctx context.Context, logger logging.Logger, initClients func(context.Context, logging.Logger) error, proc processor, diff func(context.Context) (outcome, error)) (err error) {
+func (c *Runner) simulate(ctx context.Context, logger logging.Logger, proc processor, diff func(context.Context) (outcome, error)) (err error) {
 	// An interrupted run reports the interruption, not the cancelled calls it
 	// caused. main exits 130 for it.
-	defer func() {
-		if dp.Interrupted(ctx) {
-			err = dp.ErrInterrupted
-		}
-	}()
+	defer func() { err = interruptedOr(ctx, err) }()
 
 	// Covers paths that return before rendering; Cleanup is idempotent.
 	defer dp.CleanupDetached(ctx, proc, logger)
 
-	if err := initClients(ctx, logger); err != nil {
-		return errors.Wrap(err, "cannot initialize clients")
-	}
 	if err := proc.Initialize(ctx); err != nil {
 		return errors.Wrap(err, "cannot initialize diff processor")
 	}
@@ -523,7 +515,7 @@ func (c *Runner) notes() []string {
 // renderReport does.
 func (c *Runner) renderXRReport(k *kong.Context, logger logging.Logger, r *dt.XRReport, runErr error) (outcome, error) {
 	plans := c.providerPlans()
-	return c.renderReport(k, logger, runErr, FromXRReport(r, plans, c.keep), r.HasChanges(), dt.XRDryRunWarnings(r.Groups), func(opts renderer.DiffOptions) error {
+	return c.renderReport(k, logger, runErr, FromXRReport(r, plans, c.keep), nil, r.HasChanges(), dt.XRDryRunWarnings(r.Groups), func(opts renderer.DiffOptions) error {
 		// Annotated even without plans, so a Secret's values are redacted.
 		r = AnnotateXRReport(r, plans)
 		return renderer.NewDiffRenderer(logger, opts).RenderDiffs(r.Groups, r.Errors, r.Warnings)
@@ -534,7 +526,11 @@ func (c *Runner) renderXRReport(k *kong.Context, logger logging.Logger, r *dt.XR
 // selects, as renderReport does.
 func (c *Runner) renderCompReport(k *kong.Context, logger logging.Logger, o *dt.CompDiffOutput, runErr error) (outcome, error) {
 	plans := c.providerPlans()
-	return c.renderReport(k, logger, runErr, FromCompReport(o, plans, c.keep), o.HasChanges(), dt.CompDryRunWarnings(o), func(opts renderer.DiffOptions) error {
+	var hints []string
+	if c.hintNewCompositions {
+		hints = newCompositionNotes(o)
+	}
+	return c.renderReport(k, logger, runErr, FromCompReport(o, plans, c.keep), hints, o.HasChanges(), dt.CompDryRunWarnings(o), func(opts renderer.DiffOptions) error {
 		opts.MinimizeComposition = c.sel.MinimizeComposition
 		// Annotated even without plans, so a Secret's values are redacted.
 		o = AnnotateCompReport(o, plans)
@@ -547,8 +543,9 @@ func (c *Runner) renderCompReport(k *kong.Context, logger logging.Logger, o *dt.
 // the run's outcome: whether it changed anything, provider plans included,
 // and whether anything was failing; and runErr with any render failure
 // joined to it, so neither is lost. changed is whether the report itself
-// has changes.
-func (c *Runner) renderReport(k *kong.Context, logger logging.Logger, runErr error, res Result, changed bool, warnings []dt.OutputWarning, renderDiff func(renderer.DiffOptions) error) (outcome, error) {
+// has changes. hints are notes appended after the result's own; -o diff,
+// which has no notes, prints them to stderr.
+func (c *Runner) renderReport(k *kong.Context, logger logging.Logger, runErr error, res Result, hints []string, changed bool, warnings []dt.OutputWarning, renderDiff func(renderer.DiffOptions) error) (outcome, error) {
 	opts := c.diffOptions(k)
 	plans := c.providerPlans()
 	if plans != nil {
@@ -559,6 +556,12 @@ func (c *Runner) renderReport(k *kong.Context, logger logging.Logger, runErr err
 		res.Notes = n
 	}
 	c.noteNoServers(k, n)
+	res.Notes = append(res.Notes, hints...)
+	if c.Output == string(renderer.OutputFormatDiff) {
+		for _, h := range hints {
+			_, _ = fmt.Fprintln(k.Stderr, h)
+		}
+	}
 	o := outcome{changed: changed || (plans != nil && res.Summary.Changes() > 0), failing: res.Failing()}
 
 	var err error
@@ -632,6 +635,9 @@ type Runner struct {
 	noServersNoted bool
 	// sel is Inputs.Selection, which run copies in; zero without one.
 	sel CompositionFlags
+	// hintNewCompositions is set for project simulate without
+	// --resource-file, to note each new Composition nothing would render.
+	hintNewCompositions bool
 }
 
 // NewRunner returns a Runner configured by f.
@@ -648,6 +654,7 @@ func (c *Runner) Run(sigCtx context.Context, k *kong.Context, logger logging.Log
 		c.sel = *in.Selection
 	}
 	project := in.Build != nil
+	c.hintNewCompositions = hintsNewCompositions(in)
 	warnIgnoredFlags(k.Stderr, SetFlags(k), c.Output, c.SkipPlan, project, in.Composites != nil)
 
 	if err := docker.Check(sigCtx); err != nil {
@@ -720,11 +727,40 @@ func (c *Runner) Run(sigCtx context.Context, k *kong.Context, logger logging.Log
 		opts = append(opts, planOpts...)
 	}
 	xrProc := dp.NewDiffProcessor(clients.K8sClients, clients.XpClients, opts...)
-	if in.Composites != nil {
-		return c.simulate(sigCtx, logger, clients.Initialize, xrProc, c.diffComposites(k, logger, sp, progress, xrProc, &clients.XpClients, ns, in.Composites))
+	// Initializing the clients caches the cluster's XRDs, which the inputs
+	// are checked against (and --resource-file inputs assigned by) before
+	// the Composition processor is built with them.
+	if err := clients.Initialize(sigCtx, logger); err != nil {
+		return interruptedOr(sigCtx, errors.Wrap(err, "cannot initialize clients"))
 	}
-	proc := dp.NewCompDiffProcessor(xrProc, clients.XpClients.Composition, opts...)
-	return c.simulate(sigCtx, logger, clients.Initialize, proc, c.diffCompositions(k, logger, sp, progress, proc, comps, msg))
+	if in.Composites != nil {
+		if err := checkComposites(sigCtx, clients.XpClients.Definition, FlagInput, ns, in.Composites); err != nil {
+			return interruptedOr(sigCtx, err)
+		}
+		return c.simulate(sigCtx, logger, xrProc, c.diffComposites(k, logger, sp, progress, xrProc, &clients.XpClients, in.Composites))
+	}
+	supplied, err := assignInputs(sigCtx, clients.XpClients.Definition, inputNamespace(c.sel, ns), comps, in.ResourceFile)
+	if err != nil {
+		return interruptedOr(sigCtx, err)
+	}
+	proc := dp.NewCompDiffProcessor(xrProc, clients.XpClients.Composition, append(opts, dp.WithSuppliedComposites(supplied))...)
+	return c.simulate(sigCtx, logger, proc, c.diffCompositions(k, logger, sp, progress, proc, comps, msg))
+}
+
+// interruptedOr returns dp.ErrInterrupted when ctx was cancelled, so an
+// interrupt during simulate or the steps before it reports the interruption,
+// not the cancelled calls it caused; otherwise it returns err.
+func interruptedOr(ctx context.Context, err error) error {
+	if dp.Interrupted(ctx) {
+		return dp.ErrInterrupted
+	}
+	return err
+}
+
+// inputNamespace is the namespace a --resource-file input that sets none
+// gets: --namespace when set, else the kubeconfig context's ctxNS.
+func inputNamespace(sel CompositionFlags, ctxNS string) string {
+	return cmp.Or(sel.Namespace, ctxNS)
 }
 
 // build builds in's project, or for file inputs (Compositions or composite
@@ -795,6 +831,13 @@ func WarnIgnoredFullMessages(stderr io.Writer, set map[string]bool, output strin
 	}
 }
 
+// hintsNewCompositions reports whether a run of in notes each new
+// Composition nothing would render: only project simulate, and only without
+// --resource-file, which renders them.
+func hintsNewCompositions(in *Inputs) bool {
+	return in.Build != nil && len(in.ResourceFile) == 0
+}
+
 // Built is a built project: what Inputs.Build returns.
 type Built struct {
 	// Compositions are the project's Compositions.
@@ -823,6 +866,11 @@ type Inputs struct {
 	// cluster's Compositions and functions, when Build is nil. When set,
 	// Compositions is unused.
 	Composites []*un.Unstructured
+
+	// ResourceFile are the composite resources or claims to render against
+	// the project's Compositions, alongside the composites each one
+	// discovers, when Build is set (project simulate --resource-file).
+	ResourceFile []*un.Unstructured
 
 	// Selection limits the run to the composite resources it selects. A
 	// command without CompositionFlags leaves it nil, which selects them all.

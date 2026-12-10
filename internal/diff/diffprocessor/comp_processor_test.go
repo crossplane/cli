@@ -2050,7 +2050,7 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 	}{
 		"RefToRunCompositionGetsIt": {
 			reason: "A nested XR naming a Composition in the run renders with the run's copy and its predicted revision.",
-			args:   args{nested: nested("child").Build(), cluster: types.ResolvedComposition{Composition: clusterChild, RevisionName: "child-0ld0001"}},
+			args:   args{nested: nested("child").Build(), cluster: types.ResolvedComposition{Composition: otherChild, RevisionName: "other-child-0ld0001"}},
 			want:   want{Composition: "child", Labels: runChild.Build().GetLabels(), Revision: childRevision},
 		},
 		"EnforcedRunCompositionOverridesRef": {
@@ -2059,7 +2059,7 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 			want:   want{Composition: "child", Labels: runChild.Build().GetLabels(), Revision: childRevision},
 		},
 		"LegacyNestedXRReadsSpecCompositionRef": {
-			reason: "A nested XR of a v1 XRD names its Composition at spec.compositionRef, not spec.crossplane.compositionRef, as the cluster path reads it.",
+			reason: "A nested XR of a v1 XRD with both compositionRefs set reads spec.compositionRef, not spec.crossplane.compositionRef, as the cluster path reads it.",
 			args: args{
 				nested:        nested("other-child").WithNestedField(map[string]any{"name": "child"}, "spec", "compositionRef").Build(),
 				xrdAPIVersion: xp.CrossplaneAPIExtGroupV1,
@@ -2067,6 +2067,7 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 			},
 			want: want{Composition: "child", Labels: runChild.Build().GetLabels(), Revision: childRevision},
 		},
+
 		"ClusterSelectedRunCompositionGetsIt": {
 			reason: "A nested XR naming no Composition renders with the run's copy of the one the cluster selects for it.",
 			args:   args{nested: nested("").Build(), cluster: types.ResolvedComposition{Composition: clusterChild}},
@@ -2118,7 +2119,7 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 			reason: "A nested XR naming a run Composition that could not be read fails, rather than silently rendering with the cluster's.",
 			args: args{
 				nested:  nested("child").Build(),
-				cluster: types.ResolvedComposition{Composition: clusterChild, RevisionName: "child-0ld0001"},
+				cluster: types.ResolvedComposition{Composition: otherChild, RevisionName: "other-child-0ld0001"},
 				run:     map[string]runComposition{"child": {err: errBoom}},
 			},
 			want:      want{Err: `cannot use composition "child" from the run: boom`},
@@ -2128,7 +2129,7 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 			reason: "A nested XR naming a run Composition of another composite type fails.",
 			args: args{
 				nested:   nested("child").Build(),
-				cluster:  types.ResolvedComposition{Composition: clusterChild, RevisionName: "child-0ld0001"},
+				cluster:  types.ResolvedComposition{Composition: otherChild, RevisionName: "other-child-0ld0001"},
 				runComps: []*un.Unstructured{tu.NewComposition("child").WithCompositeTypeRef("child.example.org/v1", "XOther").WithPipelineMode().BuildAsUnstructured()},
 			},
 			want: want{Err: `composition "child" in the run composes child.example.org/v1 XOther, but nested XR "nested" is a child.example.org/v1 XChild`},
@@ -2157,6 +2158,9 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 						}
 
 						xrd := tu.NewResource(xrdAPIVersion, "CompositeResourceDefinition", "xchildren.child.example.org").Build()
+						if xrdAPIVersion == xp.CrossplaneAPIExtGroupV2 {
+							_ = un.SetNestedField(xrd.Object, "Namespaced", "spec", "scope")
+						}
 						if tc.args.enforced != "" {
 							_ = un.SetNestedField(xrd.Object, tc.args.enforced, "spec", "enforcedCompositionRef", "name")
 						}

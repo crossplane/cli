@@ -19,19 +19,24 @@ package containerruntime
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/netip"
+	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/containerd/errdefs"
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/jsonstream"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
+	"k8s.io/apimachinery/pkg/util/wait"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
@@ -617,9 +622,112 @@ func removeContainer(ctx context.Context, cli CleanupClient, containerID string)
 	return err
 }
 
+// pullBackoff is how PullImage retries transient failures: four attempts,
+// waiting about 1s, 2s and 4s between them.
+var pullBackoff = wait.Backoff{ //nolint:gochecknoglobals // Overridden by tests.
+	Duration: time.Second,
+	Factor:   2,
+	Jitter:   0.1,
+	Steps:    4,
+}
+
 // PullImage pulls the supplied image using the supplied client. It blocks until
-// the image has either finished pulling or hit an error.
+// the image has either finished pulling or hit an error. Failures that look
+// transient, such as a registry dropping the connection, are retried with
+// backoff; the last such error is returned if every attempt fails.
 func PullImage(ctx context.Context, p PullClient, image string, options client.ImagePullOptions) error {
+	var lastErr error
+	err := wait.ExponentialBackoffWithContext(ctx, pullBackoff, func(ctx context.Context) (bool, error) {
+		lastErr = pullImageOnce(ctx, p, image, options)
+		if lastErr != nil && isTransientPullError(lastErr, image) {
+			return false, nil
+		}
+		return true, lastErr
+	})
+	if wait.Interrupted(err) && lastErr != nil && ctx.Err() == nil {
+		// Out of attempts.
+		return lastErr
+	}
+	return err
+}
+
+// isTransientPullError reports whether a failed pull of image is worth
+// retrying. Typed signals come first: a cancelled or expired context, and the
+// errdefs category the client derives from the daemon's HTTP status (404, 401,
+// 403 and 400 are permanent). The daemon reports most registry failures only
+// as text, though, either in an HTTP 500 or in the pull's progress stream, so
+// beyond typed transport errors this matches on the message, with the image
+// name and URLs removed first by pullFailureText. Anything that names a
+// permanent problem (missing image, bad credentials, bad reference) is never
+// retried.
+func isTransientPullError(err error, image string) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if errdefs.IsNotFound(err) || errdefs.IsUnauthorized(err) || errdefs.IsPermissionDenied(err) || errdefs.IsInvalidArgument(err) {
+		return false
+	}
+	msg := pullFailureText(err, image)
+	for _, permanent := range []string{"not found", "manifest unknown", "unauthorized", "denied", "invalid reference"} {
+		if strings.Contains(msg, permanent) {
+			return false
+		}
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) {
+		return true
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return true
+	}
+	if errdefs.IsUnavailable(err) || errdefs.IsResourceExhausted(err) {
+		return true
+	}
+	for _, transient := range []string{"eof", "connection reset", "connection refused", "timeout", "internal server error", "bad gateway", "service unavailable", "too many requests"} {
+		if strings.Contains(msg, transient) {
+			return true
+		}
+	}
+	return false
+}
+
+// pullNoise matches the operands the daemon quotes into pull errors, such as
+// the URL in `Head "https://ghcr.io/v2/fn/manifests/v1": EOF` or the
+// reference in `failed to resolve reference "ghcr.io/fn:v1"`, and bare URLs.
+var pullNoise = regexp.MustCompile(`"[^"]*"|https?://\S+`)
+
+// pullFailureText returns err's message, lower-cased, with the image
+// reference, URLs and other quoted operands removed. They carry repository
+// and host names chosen by users, so a repository called "denied" or a host
+// called "eof.example" must not decide whether a failure is retried; only the
+// daemon's description of the failure should.
+func pullFailureText(err error, image string) string {
+	msg := pullNoise.ReplaceAllString(err.Error(), " ")
+	// The daemon may print the reference fully qualified rather than as given.
+	// ponytail: only forms containing '/', ':', '@' or '.' are stripped, so a
+	// bare one-word name such as "timeout" can't erase the daemon's own words.
+	// Such a name, if printed unquoted, stays in and can still match a keyword;
+	// the daemon quotes references, so revisit only if a real message shows
+	// otherwise.
+	names := []string{image}
+	if ref, perr := name.ParseReference(image); perr == nil {
+		names = append(names, ref.Name(), ref.Context().Name())
+	}
+	for _, n := range names {
+		if !strings.ContainsAny(n, "/:@.") {
+			continue
+		}
+		// Bound the match on characters that can't continue a reference, so
+		// ghcr.io/fn isn't stripped from inside ghcr.io/fnx or ghcr.io/fn:v2. A
+		// trailing ':' is allowed when it ends the reference, as in "ref: EOF".
+		re := regexp.MustCompile(`(^|[^\w./:@-])` + regexp.QuoteMeta(n) + `($|:?[^\w./:@-]|:$)`)
+		msg = re.ReplaceAllString(msg, "${1} ${2}")
+	}
+	return strings.ToLower(msg)
+}
+
+// pullImageOnce makes a single attempt at pulling the supplied image.
+func pullImageOnce(ctx context.Context, p PullClient, image string, options client.ImagePullOptions) error {
 	out, err := p.ImagePull(ctx, image, options)
 	if err != nil {
 		return err
@@ -627,10 +735,22 @@ func PullImage(ctx context.Context, p PullClient, image string, options client.I
 	defer out.Close() //nolint:errcheck // TODO(negz): Can this error?
 
 	// Each line read from out is a JSON object containing the status of the
-	// pull - similar to the progress bars you'd see if running docker pull. It
-	// seems that consuming all of this output is the best way to block until
-	// the image is actually pulled before we try to run it.
-	_, err = io.Copy(io.Discard, out)
-
-	return err
+	// pull - similar to the progress bars you'd see if running docker pull.
+	// Consuming all of it blocks until the image is actually pulled. The
+	// daemon reports a pull that fails part way (e.g. the registry hangs up)
+	// as an error message in this stream, not as an HTTP error, so we must
+	// look for one rather than just draining the stream.
+	dec := json.NewDecoder(out)
+	for {
+		var msg jsonstream.Message
+		if err := dec.Decode(&msg); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return errors.Wrap(err, "cannot read image pull progress")
+		}
+		if msg.Error != nil {
+			return msg.Error
+		}
+	}
 }

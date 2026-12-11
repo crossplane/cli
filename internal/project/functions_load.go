@@ -56,6 +56,10 @@ type LoadFunctionsOptions struct {
 	// sources are symlinked. Without it the builder falls back to
 	// unwrapping projFS, which works only for an afero.BasePathFs.
 	BasePath string
+
+	// PipelineOCIReferences builds the project with pipeline OCI references
+	// enabled. See BuildWithPipelineOCIReferences.
+	PipelineOCIReferences bool
 }
 
 // LoadFunctions resolves a project's function dependencies with depMgr and
@@ -93,6 +97,7 @@ func LoadFunctions(ctx context.Context, proj *devv1alpha1.Project, projFS afero.
 			BuildWithDependencyManager(depMgr),
 			BuildWithTempDir(tempDir),
 			BuildWithBaseImageCacheDir(functions.DefaultBaseImageCacheDir()),
+			BuildWithPipelineOCIReferences(o.PipelineOCIReferences),
 		)
 
 		buildOpts := []BuildOption{

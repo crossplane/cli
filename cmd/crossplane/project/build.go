@@ -137,6 +137,7 @@ func (c *BuildCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter, cfg *c
 		project.BuildWithDependencyManager(depMgr),
 		project.BuildWithTempDir(tempDir),
 		project.BuildWithBaseImageCacheDir(functions.DefaultBaseImageCacheDir()),
+		project.BuildWithPipelineOCIReferences(cfg.Features.EnablePipelineOCIReferences),
 	)
 
 	var imgMap project.ImageTagMap

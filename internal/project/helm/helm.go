@@ -216,6 +216,20 @@ func (m *Manager) GetCurrentVersion() (string, error) {
 	return r.Chart.Metadata.Version, nil
 }
 
+// GetCurrentValues gets the values the chart's current release in the cluster
+// was installed with. It returns only the values supplied at install time, not
+// the chart's defaults.
+func (m *Manager) GetCurrentValues() (map[string]any, error) {
+	r, err := m.getClient.Run(m.chartName)
+	if err != nil {
+		return nil, errors.Wrapf(err, "could not identify installed release for %s in namespace %s", m.chartName, m.namespace)
+	}
+	if r == nil {
+		return nil, errors.New("could not identify current release")
+	}
+	return r.Config, nil
+}
+
 // Install installs the chart in the cluster.
 func (m *Manager) Install(version string, parameters map[string]any) error {
 	// Make sure no version is already installed.

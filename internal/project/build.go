@@ -125,6 +125,17 @@ func BuildWithTempDir(dir string) BuilderOption {
 	}
 }
 
+// BuildWithPipelineOCIReferences sets whether pipelines reference embedded
+// functions by OCI reference. When enabled, pipeline steps that reference an
+// embedded function by path (for example "function: ./functions/my-function")
+// are rewritten to the digest it was built as, and embedded functions aren't
+// dependencies of the built Configuration.
+func BuildWithPipelineOCIReferences(enabled bool) BuilderOption {
+	return func(b *Builder) {
+		b.pipelineOCIRefs = enabled
+	}
+}
+
 // BuildOption configures a build.
 type BuildOption func(o *buildOptions)
 
@@ -190,6 +201,7 @@ type Builder struct {
 	dependencyManager  *dependency.Manager
 	tempDir            string
 	baseImageCacheDir  string
+	pipelineOCIRefs    bool
 }
 
 // Build builds a project into a set of packages. It returns a map containing
@@ -224,6 +236,10 @@ func (b *Builder) Build(ctx context.Context, project *devv1alpha1.Project, proje
 	if cfg.Spec.Crossplane == nil || cfg.Spec.Crossplane.Version == "" {
 		cfg.Spec.Crossplane = &xpmetav1.CrossplaneConstraints{
 			Version: ">=v2.0.0-rc.0",
+		}
+		// If we're using OCI ref pipeline steps, require v2.5.0 or newer.
+		if b.pipelineOCIRefs {
+			cfg.Spec.Crossplane.Version = PipelineOCIReferencesMinCrossplaneVersion
 		}
 	}
 
@@ -264,6 +280,10 @@ func (b *Builder) Build(ctx context.Context, project *devv1alpha1.Project, proje
 	}
 	o.eventCh.SendEvent("Collecting resources", async.EventStatusSuccess)
 
+	if err := validatePipelineSteps(packageFS, project, fns, b.pipelineOCIRefs); err != nil {
+		return nil, nil, errors.Wrap(err, "failed to validate embedded function references")
+	}
+
 	// Generate schemas for declared dependencies. The dependency manager
 	// short-circuits sources whose recorded version still matches, so this is
 	// cheap on the steady-state path.
@@ -289,7 +309,16 @@ func (b *Builder) Build(ctx context.Context, project *devv1alpha1.Project, proje
 	if err != nil {
 		return nil, nil, err
 	}
-	cfg.Spec.DependsOn = append(cfg.Spec.DependsOn, deps...)
+
+	// With pipeline OCI references, pipelines reference embedded functions
+	// directly, so they aren't Configuration dependencies.
+	if b.pipelineOCIRefs {
+		if err := rewritePipelines(packageFS, project, fns, deps); err != nil {
+			return nil, nil, errors.Wrap(err, "failed to resolve embedded function references")
+		}
+	} else {
+		cfg.Spec.DependsOn = append(cfg.Spec.DependsOn, deps...)
+	}
 
 	// Build the configuration package.
 	o.log.Debug("Building configuration package")
@@ -390,7 +419,7 @@ func (b *Builder) buildFunctions(ctx context.Context, projectFS afero.Fs, projec
 			eventText := fmt.Sprintf("Building function %s", fnName)
 			eventCh.SendEvent(eventText, async.EventStatusStarted)
 
-			fnRepo := fmt.Sprintf("%s_%s", project.Spec.Repository, fnName)
+			fnRepo := EmbeddedFunctionRepository(project, fnName)
 			imgs, err := b.buildFunction(ctx, projectFS, project, fn, basePath, extraAnnotations)
 			if err != nil {
 				eventCh.SendEvent(eventText, async.EventStatusFailure)

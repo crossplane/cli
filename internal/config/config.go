@@ -71,6 +71,16 @@ type Features struct {
 	// Disabled by default; it's a breaking change for any consumer that
 	// constructs such a field as a pointer or nil-checks it.
 	GenerateGoRequiredObjectFields bool `json:"generateGoRequiredObjectFields,omitempty"`
+
+	// EnablePipelineOCIReferences is an alpha feature that makes project
+	// builds reference embedded functions by OCI reference in Composition and
+	// Operation pipelines, using the pipeline step's function field. Pipeline
+	// steps reference an embedded function by its path in the project, for
+	// example "function: ./functions/my-function". Embedded functions are no
+	// longer dependencies of the built Configuration, and local dev control
+	// planes run Crossplane with --enable-pipeline-oci-references. Requires
+	// Crossplane v2.5 or later.
+	EnablePipelineOCIReferences bool `json:"enablePipelineOCIReferences,omitempty"`
 }
 
 // Load reads a Config from path. A missing file is not an error; the zero

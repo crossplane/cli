@@ -222,6 +222,7 @@ type config struct {
 	registryDir       string
 	clusterAdmin      bool
 	defaultMRAP       bool
+	pipelineOCIRefs   bool
 	log               logging.Logger
 	kindConfig        *v1alpha4.Cluster
 	internal          bool
@@ -267,6 +268,15 @@ func WithClusterAdmin(enabled bool) Option {
 func WithDefaultMRAP(enabled bool) Option {
 	return func(c *config) {
 		c.defaultMRAP = enabled
+	}
+}
+
+// WithPipelineOCIReferences sets whether to enable Crossplane's alpha support for
+// referencing functions by OCI reference in Composition and Operation
+// pipelines.
+func WithPipelineOCIReferences(enabled bool) Option {
+	return func(c *config) {
+		c.pipelineOCIRefs = enabled
 	}
 }
 
@@ -673,6 +683,13 @@ func mountCustomCABundle(cfg *v1alpha4.Cluster, path string) {
 	}
 }
 
+// pipelineOCIRefsFlag enables Crossplane's alpha support for referencing
+// functions by OCI reference in pipelines.
+const pipelineOCIRefsFlag = "--enable-pipeline-oci-references"
+
+// ensureCrossplane installs Crossplane in the control plane if it isn't already
+// installed. It returns an error if an existing installation doesn't match cfg
+// closely enough to run the project.
 func ensureCrossplane(restConfig *rest.Config, cfg config, caConfigMap string) error {
 	dist := currentDistribution()
 
@@ -690,10 +707,21 @@ func ensureCrossplane(restConfig *rest.Config, cfg config, caConfigMap string) e
 		return errors.Wrap(err, "failed to build new helm manager")
 	}
 
-	// If the distribution is already installed, check the version.
+	// If the distribution is already installed, check the version and that it
+	// supports the features we need.
 	if v, err := mgr.GetCurrentVersion(); err == nil {
 		if cfg.crossplaneVersion != "" && v != cfg.crossplaneVersion {
 			return errors.Errorf("existing cluster has wrong crossplane version installed: got %s, want %s", v, cfg.crossplaneVersion)
+		}
+		if !cfg.pipelineOCIRefs {
+			return nil
+		}
+		values, err := mgr.GetCurrentValues()
+		if err != nil {
+			return errors.Wrap(err, "failed to get existing crossplane installation's values")
+		}
+		if installed, _ := values["args"].([]any); !slices.Contains(installed, any(pipelineOCIRefsFlag)) {
+			return errors.Errorf("existing cluster's crossplane installation isn't running with %s; delete it with \"crossplane project stop\" and try again", pipelineOCIRefsFlag)
 		}
 		return nil
 	}
@@ -738,7 +766,11 @@ func crossplaneHelmValues(dist Distribution, caConfigMap string, cfg config) (ma
 
 	mergeValues(values, cfg.extraHelmValues)
 
-	if len(cfg.extraFlags) > 0 {
+	flags := slices.Clone(cfg.extraFlags)
+	if cfg.pipelineOCIRefs {
+		flags = append(flags, pipelineOCIRefsFlag)
+	}
+	if len(flags) > 0 {
 		var args []any
 		switch a := values["args"].(type) {
 		case nil:
@@ -747,7 +779,7 @@ func crossplaneHelmValues(dist Distribution, caConfigMap string, cfg config) (ma
 		default:
 			return nil, errors.Errorf("helm value args must be a list, got %T", a)
 		}
-		for _, f := range cfg.extraFlags {
+		for _, f := range flags {
 			args = append(args, f)
 		}
 		values["args"] = args

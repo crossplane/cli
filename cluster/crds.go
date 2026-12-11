@@ -20,6 +20,8 @@ package cluster
 
 import (
 	"embed"
+	"slices"
+	"strings"
 
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"sigs.k8s.io/yaml"
@@ -56,6 +58,11 @@ func TestCRDs() ([]*extv1.CustomResourceDefinition, error) {
 
 		crds = append(crds, crd)
 	}
+
+	// By kind, so that the order does not depend on the files.
+	slices.SortFunc(crds, func(a, b *extv1.CustomResourceDefinition) int {
+		return strings.Compare(a.Spec.Names.Kind, b.Spec.Names.Kind)
+	})
 
 	return crds, nil
 }

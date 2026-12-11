@@ -1,0 +1,163 @@
+The `test lint` command validates Crossplane test suite files without running them. It runs offline, and needs no Docker or control plane.
+
+A test suite is a YAML file with a `CompositionTest` or an `OperationTest` of the `test.crossplane.io/v1alpha1` API. `test lint` validates each one against the CRDs of that API, in the same way that `crossplane resource validate` validates resources against CRDs. It finds mistakes such as a typo in a field name, a missing input, or a test case without a name, before you run the tests.
+
+## Test suite files
+
+A `CompositionTest` renders an XR through a Composition, and an `OperationTest` renders an Operation. Each lists test cases, and each test case gives the inputs of `crossplane composition render` or `crossplane operation render`, as a `path` to a file or as inline `raw` content. A relative `path` is relative to the test suite file. For example:
+
+```yaml
+apiVersion: test.crossplane.io/v1alpha1
+kind: CompositionTest
+metadata:
+  name: aws-infrastructure
+spec:
+  tests:
+  - name: with-team
+    inputs:
+      xr:
+        path: ../examples/xr.yaml
+      composition:
+        path: ../apis/composition.yaml
+      functions:
+        path: ../apis/functions.yaml
+```
+
+A file can hold more than one test suite, as separate YAML documents.
+
+### Validation rules
+
+A test suite follows these rules, and `test lint` reports a problem for each one that it breaks:
+
+- The test suite has a `spec`, and `spec.tests` is a list with at least one test case.
+- Each test case has a `name`, which isn't blank, and `inputs`.
+- Each test case has the mandatory inputs: `xr` and `composition` for a `CompositionTest`, and `operation` for an `OperationTest`.
+- Each input sets one of `raw` (inline content) or `path` (file location), and not both. A `path` isn't blank.
+- A single resource in `raw` has an `apiVersion` and a `kind`, which are strings.
+- A list in `raw` isn't empty, and each entry is an object.
+- The test suite has no field that the type doesn't define, so a typo such as `xrdz` is a problem.
+
+`test lint` validates the test suite files themselves. It doesn't verify that the files that the inputs refer to exist, so you can lint test suites before their fixtures exist, and it doesn't validate the content of the entries of a `raw` list, other than that they're objects.
+
+## Lint files and directories
+
+Each argument can be a file, a directory, or `-` for standard input. A file can have more than one YAML document, and `test lint` lints each document on its own. The results come in the order of the arguments.
+
+For a directory, `test lint` lints the files with the extension `.yaml` or `.yml` directly in it. A test directory often has the fixtures of the tests next to the test suites, in subdirectories, so `test lint` searches subdirectories only with `--recursive` / `-r`.
+
+A target that `test lint` can't read, such as one that doesn't exist, doesn't stop the command: it's a warning, and `test lint` still lints the other targets.
+
+## Read the results
+
+`test lint` prints a line for each document. The line starts with a symbol, names the file the document came from (as you gave it on the command line, or found in a directory you gave, or `-` for standard input), and has the `Kind/name` of the document. Under it, `test lint` lists the test cases of a test suite, and the problems and the reasons, which start with `-`, under what they're about. An empty line separates the documents. For example:
+
+```
+[✓] tests/suites.yaml: CompositionTest/first
+  [✓] first-case
+
+[x] tests/suites.yaml: CompositionTest/second
+  [x] second-case
+    - inputs.xr: Invalid value: exactly one of raw or path must be set
+  [x] (unnamed test case 2)
+    - name: Required value
+
+[x] tests/empty.yaml: CompositionTest/
+  - spec.tests: Invalid value: 0: spec.tests in body should have at least 1 items
+
+[?] tests/fixtures.yaml: ConfigMap/fixtures
+  - not a test suite
+
+[!] tests/typo.yaml: COmpositionTest/typo
+  - wrong kind: COmpositionTest
+  - possible test suite: has the line "apiVersion: test.crossplane.io/v1alpha1"
+  - possible test suite: has the line "kind: COmpositionTest"
+
+Documents:  5 total, 1 passed, 2 failed, 1 warning, 1 unknown
+Test cases: 3 total, 1 passed, 2 failed
+```
+
+A problem line is `<field>: <message>`. The field is relative to the test case, and the message is the one that validation gives, without rewording. `test lint` lists a problem of the test suite itself, such as having no test cases, under the test suite. A test suite that has no `metadata.name` appears as `Kind/`, and a test case that has no `name` appears as `(unnamed test case N)`, where N is its place in the list.
+
+- `[✓]` is a test suite, or a test case, that's valid. It never fails the command.
+- `[x]` is a test suite, or a test case, that has problems, which `test lint` lists. It always fails the command.
+- `[!]` is a warning: it looks like a test suite, but lint can't validate it, so it would go unchecked. It fails the command only with `--error-on-warnings`.
+- `[?]` is an unknown document: it isn't a test suite, so there's nothing to lint, such as a Deployment or a Helm template. It fails the command only with `--error-on-unknown`.
+
+The last two lines are a summary that counts the documents and the test cases, and the warnings and the unknown documents when there are some.
+
+## Warnings and unknown documents
+
+A directory of tests can hold anything, such as fixtures, CI workflows and Helm templates, and none of it stops the command. A document that isn't a test suite is unknown `[?]`: there's nothing to lint in it. If it looks like a test suite with a mistake in it, such as a typo in the kind, it's a warning `[!]` instead, because the mistake would go unchecked otherwise. Both list their reasons, and the other documents are still linted.
+
+### Warnings
+
+- A manifest with a valid `apiVersion` or `kind`, or one valid except for the case, that isn't a test suite. The valid values are `apiVersion: test.crossplane.io/v1alpha1`, and `kind: CompositionTest` or `OperationTest`. The reasons are a line for each field that's missing or wrong (`missing apiVersion`, `missing kind`, `wrong apiVersion: tests.example.org/v1alpha1`, `wrong kind: COmpositionTest`), then `possible test suite: has the line "kind: COmpositionTest"` for each field that matches.
+- YAML that the parser rejects, with a line that declares a test suite: `apiVersion: test.crossplane.io/...`, or `kind: CompositionTest` or `OperationTest` (the value in any case, the key as written). The reasons are `invalid YAML: <the error of the parser>`, and `possible test suite: has the line "kind: OperationTest"`.
+- A document that the decoder rejects, such as a `kind` that isn't a string, and that declares a test suite the same way. The reasons are `invalid manifest: <the error of the decoder>`, and a `possible test suite` line for each field that matches.
+- A target that the command can't read, such as one that doesn't exist, or a file it can't open or split into documents. The other targets are still linted. The reason is `cannot read: stat tests/typo.yaml: no such file or directory`, the error of the system, unchanged.
+
+### Unknown documents
+
+- Any other YAML that the parser rejects, such as a Helm template: `invalid YAML: <the error of the parser>`.
+- Any other document that the decoder rejects: `invalid manifest: <the error of the decoder>`.
+- A manifest with an `apiVersion` and a `kind`, and neither belongs to the API, such as a `Deployment`: `not a test suite`.
+- A list, or a single value: `not a Kubernetes manifest: a list or a single value`.
+- A mapping with no `apiVersion`, no `kind`, or neither, and the other doesn't belong to the API: `missing apiVersion` and `missing kind`, one on each line.
+- A directory with no YAML files: `no YAML files found`, and if `test lint` doesn't search its subdirectories, `subdirectories are searched only with --recursive`.
+- An empty file, or empty standard input: `empty file`, or `empty input`.
+
+A reason line is `<label>: <detail>`, or only a label when there is nothing to add. The label is one of those in the preceding lists. The detail of `invalid YAML` and `invalid manifest` is the error of the parser or of the decoder, unchanged, and the one of `invalid manifest` can include a dump of the document. A `possible test suite` line quotes the line of the document that matched, as in the example in Read the results.
+
+## Exit codes
+
+- `0`: `test lint` ran, and found nothing that fails it.
+- `1`: `test lint` couldn't run: an error.
+- `2`: `test lint` ran, and a test suite has problems: it's `[x]`.
+- `3`: `test lint` ran, and found something that isn't a test suite and fails it: with `--error-on-warnings`, a `[!]`, and with `--error-on-unknown`, a `[?]`.
+- `80`: the command line is wrong: a usage error.
+
+If a test suite has problems and a warning or an unknown document also fails the command, the exit code is `2`. The codes are those of `crossplane simulate`: `2` is an input that fails validation, and `3` is something that the command found.
+
+A warning isn't a test, so as with a missing schema in `crossplane resource validate`, it doesn't fail the command by default. In CI, set `--error-on-warnings` so that a test suite with a mistake in it, or a target that has a typo, doesn't pass unchecked.
+
+## Output formats
+
+With `--output text`, the default, the command prints the results as in Read the results. With `--output json` or `--output yaml` it prints structured data, with the names that `crossplane resource validate` uses: a `summary` with the same counts as the last lines, and the `resources`. Each resource has its `source`, `apiVersion`, `kind`, `name` and `status` (`valid`, `invalid`, `warning` or `unknown`), its `reasons` if it's a warning or unknown, its `errors`, and its `testCases`. Each test case has its `position`, `name` and `status`, and its `errors`. Each error has the same `type`, `field` (the full path), `message` and `value` as in `crossplane resource validate`.
+
+## Examples
+
+Lint a single test suite file:
+
+```shell
+crossplane test lint testcase.yaml
+```
+
+Lint several test suites at once:
+
+```shell
+crossplane test lint testcases/a.yaml testcases/b.yaml
+```
+
+Lint the test suites in a directory:
+
+```shell
+crossplane test lint tests/
+```
+
+Lint the test suites in a directory and all its subdirectories:
+
+```shell
+crossplane test lint -r tests/
+```
+
+In CI, also fail on documents that aren't test suites:
+
+```shell
+crossplane test lint --error-on-unknown tests/
+```
+
+In CI, also fail on what looks like a test suite but lint can't validate:
+
+```shell
+crossplane test lint --error-on-warnings tests/
+```

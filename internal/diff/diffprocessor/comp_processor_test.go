@@ -3711,16 +3711,16 @@ func TestDefaultCompDiffProcessor_DiffComposition_SuppliedComposites(t *testing.
 		return u
 	}
 
-	// manualBacking is a claim's Manual backing XR, at spec: only a LegacyCluster XRD offers claims.
-	manualBacking := func(u *un.Unstructured) *un.Unstructured {
+	// legacyManual sets Manual at spec, where a claim and its backing XR hold it: the XRD CRD allows
+	// claimNames only on a LegacyCluster XRD, whose composites use the legacy paths.
+	legacyManual := func(u *un.Unstructured) *un.Unstructured {
 		_ = un.SetNestedField(u.Object, "Manual", "spec", "compositionUpdatePolicy")
 		return u
 	}
 
-	// pinnedBacking is a claim's Manual backing XR pinned to a revision, at spec: only a LegacyCluster
-	// XRD offers claims.
-	pinnedBacking := func(u *un.Unstructured) *un.Unstructured {
-		_ = un.SetNestedField(manualBacking(u).Object, "test-comp-abc1234", "spec", "compositionRevisionRef", "name")
+	// legacyPinned is legacyManual pinned to a revision at spec.
+	legacyPinned := func(u *un.Unstructured) *un.Unstructured {
+		_ = un.SetNestedField(legacyManual(u).Object, "test-comp-abc1234", "spec", "compositionRevisionRef", "name")
 		return u
 	}
 
@@ -4062,12 +4062,12 @@ func TestDefaultCompDiffProcessor_DiffComposition_SuppliedComposites(t *testing.
 			reason: "A supplied net-new Manual claim renders through its backing XR with the predicted revision, as it adopts it.",
 			args: args{
 				find:     notFound,
-				supplied: map[string][]*un.Unstructured{"test-comp": {manual(claim())}},
+				supplied: map[string][]*un.Unstructured{"test-comp": {legacyManual(claim())}},
 				resolve: func(_ context.Context, u *un.Unstructured) (*un.Unstructured, error) {
 					if u.GetKind() != "Claim" {
 						return u, nil
 					}
-					return manualBacking(xr("claim-xyz", "file")), nil
+					return legacyManual(xr("claim-xyz", "file")), nil
 				},
 			},
 			want: want{rendered: []string{"claim/file"}, revisions: map[string]string{"claim": predicted}},
@@ -4084,7 +4084,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_SuppliedComposites(t *testing.
 			reason: "Under a skipped analysis, a supplied live Manual claim whose pin cannot be read reports that error, as a discovered one does, rather than rendering when a later resolve succeeds.",
 			args: args{
 				find:             found(),
-				supplied:         map[string][]*un.Unstructured{"test-comp": {manual(claim())}},
+				supplied:         map[string][]*un.Unstructured{"test-comp": {legacyManual(claim())}},
 				cluster:          []*apiextensionsv1.Composition{newComp("test-comp").Build()},
 				clusterComposite: self,
 				// The first resolve, the pin lookup, fails transiently; later ones succeed.
@@ -4137,7 +4137,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_SuppliedComposites(t *testing.
 					if u.GetKind() != "Claim" {
 						return u, nil
 					}
-					return pinnedBacking(xr("claim-xyz", "file")), nil
+					return legacyPinned(xr("claim-xyz", "file")), nil
 				},
 			},
 			want: want{rendered: nil, repointed: map[string]int{"test-comp": 0}, supplied: map[string][]string{"test-comp": {"claim"}}},
@@ -4146,14 +4146,14 @@ func TestDefaultCompDiffProcessor_DiffComposition_SuppliedComposites(t *testing.
 			reason: "A supplied Manual claim naming a revision whose backing XR is Automatic has the ref stripped by the claim syncer, so the effective XR is unpinned and re-points.",
 			args: args{
 				find:             found(),
-				supplied:         map[string][]*un.Unstructured{"test-comp": {pinned(manual(claim()))}},
+				supplied:         map[string][]*un.Unstructured{"test-comp": {legacyPinned(claim())}},
 				clusterComposite: self,
 				// The syncer propagates Manual but not the ref onto an Automatic backing XR.
 				resolve: func(_ context.Context, u *un.Unstructured) (*un.Unstructured, error) {
 					if u.GetKind() != "Claim" {
 						return u, nil
 					}
-					return manualBacking(xr("claim-xyz", "file")), nil
+					return legacyManual(xr("claim-xyz", "file")), nil
 				},
 			},
 			want: want{rendered: []string{"claim/file"}, repointed: map[string]int{"test-comp": 1}},
@@ -4162,13 +4162,13 @@ func TestDefaultCompDiffProcessor_DiffComposition_SuppliedComposites(t *testing.
 			reason: "A supplied Manual claim naming a revision whose backing XR is Manual has the ref propagated, so it stays pinned and is deferred.",
 			args: args{
 				find:             found(),
-				supplied:         map[string][]*un.Unstructured{"test-comp": {pinned(manual(claim()))}},
+				supplied:         map[string][]*un.Unstructured{"test-comp": {legacyPinned(claim())}},
 				clusterComposite: self,
 				resolve: func(_ context.Context, u *un.Unstructured) (*un.Unstructured, error) {
 					if u.GetKind() != "Claim" {
 						return u, nil
 					}
-					return pinnedBacking(xr("claim-xyz", "file")), nil
+					return legacyPinned(xr("claim-xyz", "file")), nil
 				},
 			},
 			want: want{rendered: nil, repointed: map[string]int{"test-comp": 0}},

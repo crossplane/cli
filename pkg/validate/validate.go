@@ -81,7 +81,7 @@ func newKubernetesResourceValidator() (*kubernetesResourceValidator, error) {
 // copy of each input, so the structural defaulting and unknown-field pruning
 // it performs internally are not visible after the call returns.
 func SchemaValidate(ctx context.Context, resources []*unstructured.Unstructured, crds []*extv1.CustomResourceDefinition) (*ValidationResult, error) {
-	return schemaValidate(ctx, resources, nil, crds)
+	return schemaValidate(ctx, resources, nil, crds, &options{})
 }
 
 // SchemaValidateSourced is SchemaValidate for resources that come with the file
@@ -97,17 +97,22 @@ func SchemaValidateSourced(ctx context.Context, resources []sourced.Resource, cr
 		sources[i] = r.Source
 	}
 
-	return schemaValidate(ctx, unstructureds, sources, crds)
+	return schemaValidate(ctx, unstructureds, sources, crds, &options{})
 }
 
-func schemaValidate(ctx context.Context, resources []*unstructured.Unstructured, sources []string, crds []*extv1.CustomResourceDefinition) (*ValidationResult, error) {
+func schemaValidate(ctx context.Context, resources []*unstructured.Unstructured, sources []string, crds []*extv1.CustomResourceDefinition, o *options) (*ValidationResult, error) {
 	schemaValidators, structurals, err := newValidatorsAndStructurals(crds)
 	if err != nil {
 		return nil, errors.Wrap(err, "cannot create schema validators")
 	}
-	kubernetesValidator, err := newKubernetesResourceValidator()
-	if err != nil {
-		return nil, errors.Wrap(err, "cannot create Kubernetes resource validator")
+
+	// Without the built-in schemas there is no validator of the Kubernetes types.
+	var kubernetesValidator *kubernetesResourceValidator
+	if !o.withoutBuiltInSchemas {
+		kubernetesValidator, err = newKubernetesResourceValidator()
+		if err != nil {
+			return nil, errors.Wrap(err, "cannot create Kubernetes resource validator")
+		}
 	}
 
 	result := &ValidationResult{
@@ -139,7 +144,7 @@ func validateResource(
 	schemaValidators map[runtimeschema.GroupVersionKind]*validation.SchemaValidator,
 	structurals map[runtimeschema.GroupVersionKind]*schema.Structural,
 	crds []*extv1.CustomResourceDefinition,
-	kubernetesValidator *kubernetesResourceValidator,
+	kubernetesValidator *kubernetesResourceValidator, // nil without the built-in schemas
 ) ResourceValidationResult {
 	gvk := in.GetObjectKind().GroupVersionKind()
 	rvr := ResourceValidationResult{
@@ -151,10 +156,12 @@ func validateResource(
 
 	sv, ok := schemaValidators[gvk]
 	if !ok {
-		if validationErrors, recognized := kubernetesValidator.validate(in); recognized {
-			rvr.Errors = validationErrors
-			rvr.Status = statusFromErrors(validationErrors)
-			return rvr
+		if kubernetesValidator != nil {
+			if validationErrors, recognized := kubernetesValidator.validate(in); recognized {
+				rvr.Errors = validationErrors
+				rvr.Status = statusFromErrors(validationErrors)
+				return rvr
+			}
 		}
 		rvr.Status = ValidationStatusMissingSchema
 		return rvr

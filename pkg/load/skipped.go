@@ -17,6 +17,8 @@ limitations under the License.
 package load
 
 import (
+	"regexp"
+
 	"sigs.k8s.io/yaml"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
@@ -30,9 +32,13 @@ const (
 	// SkipEmpty is a document with no content: it is empty, or has only comments.
 	SkipEmpty SkipReason = iota
 
-	// SkipNotManifest is a document that has no kind, such as a CI workflow, if it
+	// SkipNotManifest is a mapping that has no kind, such as a CI workflow, if it
 	// is valid YAML and can be converted to JSON.
 	SkipNotManifest
+
+	// SkipNotMapping is valid YAML that is not a mapping, such as a list or a
+	// single value: a playbook, a JSON patch.
+	SkipNotMapping
 
 	// SkipInvalidYAML is a document that cannot be parsed as YAML, or converted to
 	// JSON as the decoder does, with or without a kind. A Helm template cannot.
@@ -61,6 +67,15 @@ type Skipped struct {
 	// SkipUnreadable errors may also include in their message. For
 	// SkipUndecodable it can include a dump of the document.
 	Err error
+
+	// APIVersion and Kind are what the document declares, as far as can be told,
+	// and are empty if it does not declare them. For a document that can be parsed
+	// they are the values of its fields, if they are strings. For one that cannot
+	// (SkipInvalidYAML) they are the values of the first lines that start with
+	// apiVersion: and kind:, without the quotes and the comment. It is
+	// for a caller that looks at what a document claims to be, even if it is not
+	// one, as a linter does to tell a mistake from a file that is something else.
+	APIVersion, Kind string
 }
 
 // newSkipped returns the Skipped for a document that the decoder failed on,
@@ -74,17 +89,49 @@ func newSkipped(d Document, decodeErr error) *Skipped {
 	// YAML with a mapping as a key.
 	var content any
 	if err := yaml.Unmarshal(d.Raw, &content); err != nil {
-		return &Skipped{Document: d, Reason: SkipInvalidYAML, Err: errors.Cause(err)}
+		apiVersion, kind := declaredIn(d.Raw)
+
+		return &Skipped{Document: d, Reason: SkipInvalidYAML, Err: errors.Cause(err), APIVersion: apiVersion, Kind: kind}
 	}
 
 	fields, isMapping := content.(map[string]any)
+	apiVersion, _ := fields["apiVersion"].(string)
+	kind, _ := fields["kind"].(string)
+
+	s := &Skipped{Document: d, APIVersion: apiVersion, Kind: kind}
 
 	switch _, hasKind := fields["kind"]; {
 	case isMapping && len(fields) == 0:
-		return &Skipped{Document: d, Reason: SkipEmpty}
-	case !isMapping || !hasKind:
-		return &Skipped{Document: d, Reason: SkipNotManifest}
+		s.Reason = SkipEmpty
+	case !isMapping:
+		s.Reason = SkipNotMapping
+	case !hasKind:
+		s.Reason = SkipNotManifest
+	default:
+		s.Reason, s.Err = SkipUndecodable, decodeErr
 	}
 
-	return &Skipped{Document: d, Reason: SkipUndecodable, Err: decodeErr}
+	return s
+}
+
+var (
+	// The value may be empty, so that the first declaration is the one that
+	// counts even when it has no value, and a later one does not replace it.
+	apiVersionLine = regexp.MustCompile(`(?m)^apiVersion:[ \t]*(?:#[^\n]*|["']?([^\s"']*))`)
+	kindLine       = regexp.MustCompile(`(?m)^kind:[ \t]*(?:#[^\n]*|["']?([^\s"']*))`)
+)
+
+// declaredIn returns the apiVersion and the kind of a document that cannot be
+// parsed, from the first unindented lines that start with apiVersion: and kind:.
+// It is a best effort: it reads a value of one word, without quotes or comment.
+func declaredIn(raw []byte) (apiVersion, kind string) {
+	if m := apiVersionLine.FindSubmatch(raw); m != nil {
+		apiVersion = string(m[1])
+	}
+
+	if m := kindLine.FindSubmatch(raw); m != nil {
+		kind = string(m[1])
+	}
+
+	return apiVersion, kind
 }

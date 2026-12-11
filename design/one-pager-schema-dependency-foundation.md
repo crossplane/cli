@@ -29,8 +29,9 @@ changes; everything here moves layers at most:
 * Command signatures, flags, output and exit codes; no new commands.
 * The xpkg protocol, the global per-user package cache, and registry auth
   ([`xpkg/fetcher.go`][fetcher-go]).
-* `generator.Interface`, apart from the additive `schemaMerger` seam no
-  generator here implements.
+* `generator.Interface`, apart from the additive `schemaMerger` seam. JSON
+  and Rust implement it by moving their existing post-processing out of the
+  manager, and their output stays byte-for-byte the same.
 * Transitive resolution: `ResolveRef` and the dependency walk keep their
   semantics.
 * The project-file schema, apart from an additive `spec.schemas.mode`.
@@ -58,9 +59,7 @@ removes what a source no longer produces. The lock ([`lock.go`][lock-go])
 records only `map[sourceID]version`, so "the tree matches what the project
 declares" is indistinguishable from "the tree is whatever the last few runs
 left behind." Real projects (modelplane) now `rm -rf schemas/` before every
-build. It also blocks TypeScript ([#170][issue-170]) outright: that
-generator emits one package describing the whole run, which cannot coexist
-with last-writer-wins.
+build. Generators whose output describes the whole run already work around this. The manager rebuilds JSON's `index.schema.json` and Rust's `Cargo.toml`/module tree after every copy, in a per-language `switch` ([`postProcessForLanguage`][post-process]). The same constraint blocks TypeScript ([#170][issue-170]) outright, because it emits one package for the whole run.
 
 **#370** — `--git-token` / `--git-username` exist only on `update-cache`
 ([`cache.go:47`][cache-go]); every other row carries its own fetch path.
@@ -83,9 +82,7 @@ throughout:
    for existing users and CI on upgrade.
 2. **No second foundational rewrite.** This is the dependency-management
    architecture for the next several years, so it has to accommodate what is
-   already visible — run-level generators (TypeScript [#170][issue-170],
-   Rust [#374][issue-374]), resource-level filtering, and a future
-   `crossplane schema` surface — without being reshaped to fit them.
+   already visible — run-level generators (JSON's index and Rust's crate today, TypeScript [#170][issue-170] next), resource-level filtering, and a future `crossplane schema` surface — without being reshaped to fit them.
 
 Within those, the goals: one engine invoked once per run from a single
 resolved view of every source; one resolver answering "what does this
@@ -94,8 +91,7 @@ configuration surface consulted uniformly, `render` and `function generate`
 included; and git auth owned by the resolver.
 
 **Non-goals**: shipping a `crossplane schema` command group, and
-implementing TypeScript or Rust merge support — only the interface contract
-those need is fixed here.
+implementing TypeScript support. This document fixes the  contract TypeScript needs, and JSON and Rust move onto it.
 
 ## Proposal
 
@@ -116,18 +112,26 @@ Each layer calls only the one beneath it, and no layer below layer 3 knows which
 command invoked it.
 
 `Source` is kept exactly as it is today in
-[`internal/schemas/manager`][source-go]: its five constructors already cover
-every origin the CLI supports — xpkg, git, HTTP, k8s-OpenAPI, and the
-project's own filesystem — each reporting its origin through its `ID()`
-prefix. A `ResolvedSet` is those dependencies plus the one `apis/` directory
-`Spec.Paths.APIs` names. Because `Resources()` fetches on first call and
+[`internal/schemas/manager`][source-go]. Its constructors already cover every
+origin the CLI supports: xpkg, git, HTTP, k8s-OpenAPI, Crossplane core, local
+CRDs in the project ([PR #537][pr-537]), and the project's own `apis/`. Each
+source reports its origin through its `ID()` prefix. A `ResolvedSet` splits
+them into two groups:
+
+* **`dependencies`** are external sources. Each one has an upstream pin to
+  fetch.
+* **`local`** is everything inside the project: the `apis/` directory
+  `Spec.Paths.APIs` names, plus every `dependsOn[].local` dependency. Nothing
+  is fetched, and the pin is a content hash of the files.
+
+Because `Resources()` fetches on first call and
 memoizes ([`source.go:214`][source-go]), a `ResolvedSet` is pins and
 identities until the engine asks for a filesystem, and the engine generates
 one group at a time rather than materializing every source at once.
 
 **Nothing generates until a full `ResolvedSet` exists.** That one rule is
-the structural fix for #215 and #428: there is no "dependencies pass" and
-separate "apis pass" that only some commands run both halves of.
+the structural fix for #215 and #428. There is no longer a "dependencies
+pass" and a separate "apis pass" where only some commands run both.
 
 ### Where the code goes
 
@@ -142,10 +146,15 @@ internal/
       source.go                #   unchanged
       resolved_set.go          #   NEW: ResolvedSet
       lock.go                  #   REWRITTEN: exported, versioned, grouped (lockVersion 2)
+      manager.go               #   MOVED OUT: postProcessForLanguage, into the JSON and
+                               #     Rust generators' schemaMerger implementations
     engine/                   # NEW — Layer 0
       engine.go                #   Engine: Generate, Verify, Clean (the only exports)
-      group.go                 #   source groups, fingerprinting, lock comparison (unexported)
+      group.go                 #   source groups, output hashing, lock comparison (unexported)
       swap.go                  #   staging tree + atomic rename into schemas/ (unexported)
+    generator/
+      interface.go             #   + optional schemaMerger capability
+      json.go, rust.go         #   implement it (index.schema.json; Cargo.toml + module tree)
   dependency/                 # Layer 1 — today's Manager becomes Resolver
     resolver.go                #   NEW: Resolver, FromLock, ResolveConstraints
     manager.go                  #   kept: ResolveRef, transitive walk, Source construction
@@ -169,15 +178,16 @@ cmd/crossplane/**               # call-site changes only
 
 type Source interface {
     ID() string                                       // stable lock key, prefixed by origin:
-                                                      //   xpkg://, git://, http://, k8s://, fs://
-    Version(ctx context.Context) (string, error)      // the pin: an OCI digest, a commit SHA, or apis/'s content hash
+                                                      //   xpkg://, git://, http://, k8s://, crossplane://, fs://
+    Version(ctx context.Context) (string, error)      // the pin, identifying the input: an OCI digest,
+                                                      //   a commit SHA, or a local source's content hash
     Resources(ctx context.Context) (afero.Fs, error)  // the filesystem the generator reads from
     Type() SourceType                                 // crd or openapi — picks GenerateFromCRD vs GenerateFromOpenAPI
 }
 
 type ResolvedSet struct {
-    Dependencies []Source  // sorted by ID() — see Two groups, below
-    APIs         Source    // one directory: Spec.Paths.APIs is a single path
+    Dependencies []Source  // external sources, sorted by ID(); see Two groups, below
+    Local        []Source  // Spec.Paths.APIs plus every dependsOn[].local, sorted by ID()
 }
 
 // internal/dependency — Layer 1.
@@ -216,12 +226,16 @@ type Engine interface {
     Clean() error
 }
 
-// GroupDrift names one group ("dependencies" or "apis") and why Generate
-// would rewrite it: a changed source, a changed language set, a hand-edited file.
+// GroupDrift names one group ("dependencies" or "local") and why Generate
+// would rewrite it. Input drift (a changed pin or resource) names the
+// Resources involved. Output drift (a hand-edited file) names the Language
+// whose tree no longer matches its recorded hash. A changed Config is also drift.
 type Drift struct{ Groups []GroupDrift }
 type GroupDrift struct {
-    Group  string
-    Reason string
+    Group     string
+    Language  string   // set for output drift
+    Resources []string // GVKs, set for input drift when known
+    Reason    string
 }
 
 // internal/project — the one constructor every command calls. It bakes
@@ -261,7 +275,7 @@ signature:
 if err := manager.AddAll(ctx, declared); err != nil { ... }           // dependencies pass
 if err := schemaManager.Generate(ctx, apisSource); err != nil { ... }  // separate apis pass
 
-// project build, after:
+// project build, after (one pass over both the dependencies and local groups):
 resolver, engine, err := project.NewEngine(projFS, proj, auth)
 set, err := resolver.FromLock(ctx, declared, lock)
 lock, err = engine.Generate(ctx, set, cfg, lock)
@@ -284,11 +298,11 @@ re-resolves every semver constraint on *every* `project build`, so a
 provider matching `>=1.2.0` can silently become `1.5.0` on a build that
 touched nothing else.
 
-**Two groups, swapped atomically.** Dependencies and `apis/` are one group
+**Two groups, swapped atomically.** `dependencies` and `local` are one group
 each, and a group is always generated whole. The engine first compares the
-group's inputs against what the lock recorded — each source's pin and hash,
-the `Config`, the generator fingerprint. All unchanged: the tree on disk is
-current, skip the group. Otherwise regenerate it whole into
+group against what the lock recorded: each source's pin, the `Config`, and
+the hash of each language's output tree on disk. If all three match, the tree
+is current and the group is skipped. Otherwise the group is regenerated whole into
 `schemas/.staging/` and rename that over `schemas/<group>` (PR #430's swap
 mechanics). Staging exists only between generation and the rename, and sits
 next to its destination because a rename cannot cross filesystems; a crashed
@@ -301,6 +315,21 @@ renamed kind, or a dropped language used to produce is simply absent from
 the new tree, with no manual `clean-cache`. And because the last step is a
 rename, a run that fails halfway leaves `schemas/` as it was.
 
+**Run-level output through one seam.** Some generators write a file that
+describes the whole group, not a single source: JSON's `index.schema.json`,
+and Rust's `Cargo.toml` and module tree. Today the manager rebuilds these
+after every copy in a per-language `switch`
+([`postProcessForLanguage`][post-process]). The engine instead gives
+`generator.Interface` an optional `schemaMerger` capability (PR #430's
+`MergeGeneratedSchemas`). When a generator implements it, the engine passes it
+the group's per-source outputs and it returns the group's tree. Otherwise the
+engine copies the outputs as today. The JSON and Rust generators implement it
+in this PR by moving their existing post-processing, so their output does not
+change and the engine has no language `switch`. Python's `pyproject.toml` is
+the same for every run, so it can stay in the generator or move onto the seam
+later. TypeScript ([#170][issue-170]) becomes a feature PR against this seam
+instead of a reason to reshape the engine.
+
 ### The lock
 
 Replace [`lock.go`][lock-go]'s `map[string]string` with a versioned, grouped
@@ -310,28 +339,40 @@ lock, following PR #430's shape. This is what this PR writes:
 {
   "lockVersion": 2,
   "packages": {},
-  "generatorFingerprint": "<generator image refs + options>",
   "config": { "languages": ["go", "python"], "apiGroups": null },
   "groups": {
     "dependencies": {
       "sources": {
         "xpkg://provider-aws-s3": {
           "pin": "sha256:...",
-          "hash": "sha256:...",
           "resources": {
             "Bucket.v1beta1.s3.aws.crossplane.io": { "hash": "sha256:..." }
           }
         }
+      },
+      "outputs": {
+        "go":     { "hash": "sha256:..." },
+        "python": { "hash": "sha256:..." }
       }
     },
-    "apis": {
+    "local": {
       "sources": {
         "fs://apis": {
-          "hash": "sha256:...",
+          "pin": "sha256:...",
           "resources": {
             "XExample.v1alpha1.example.org": { "hash": "sha256:..." }
           }
+        },
+        "fs://vendor/crds": {
+          "pin": "sha256:...",
+          "resources": {
+            "Widget.v1.vendor.example.com": { "hash": "sha256:..." }
+          }
         }
+      },
+      "outputs": {
+        "go":     { "hash": "sha256:..." },
+        "python": { "hash": "sha256:..." }
       }
     }
   }
@@ -342,45 +383,57 @@ lock, following PR #430's shape. This is what this PR writes:
 |---|---|
 | `lockVersion` | Which shape is this file in? Lets a future format change be detected and migrated rather than silently misread. |
 | `packages` | Always empty. The downgrade shim — see Compatibility below. |
-| `generatorFingerprint` | Generator image references + options, deliberately **not** the CLI version. When *this* moves, every group is stale even though no source changed. |
 | `config` | Which `Config` was this generated with? A `languages` change is itself drift. Because the object mirrors the `Config` struct, a later predicate is a new field here — never a new top-level sibling, never a `lockVersion` bump, as long as its absence means "no filter". |
+| `sources[].pin` | Which input was this generated from? A content-based identity: an OCI digest or commit SHA for a dependency, which `FromLock` fetches and is never a constraint, or a hash of the files for a `local` source, as `Version()` computes today. A changed pin regenerates the group. |
+| `sources[].resources[].hash` | Which resources did that input contain? Each resource's *input* hash, of its CRD or OpenAPI document. |
+| `outputs[lang].hash` | Is the generated tree what was generated? A hash of the group's output for that language, compared against the tree on disk to catch a hand-edited file. |
 
-Keeping the CLI version out of the fingerprint is what stops a release from
-staling every group in every project. The tradeoff: the KCL and Python
-images are pinned in CLI source ([`kcl.go:54`][kcl-gen],
-[`python.go:51`][python-gen]), so bumping either moves the fingerprint,
-while a change to the in-process Go or JSON generator does not and surfaces
-only on the next source change.
+Hashes are kept at two levels, one for inputs and one for outputs:
 
-Each source carries both `pin` and `hash`: `pin` is what `FromLock` fetches
-(a digest or commit SHA, never a constraint), `hash` is what
-`Generate`/`Verify` compare against to catch a hand-edited file or a locally
-modified `apis/`. A dependency has both; `apis/` has only `hash`, having no
-upstream pin.
+* **Inputs, per source and per resource.** `pin` decides whether a group is
+  regenerated. Resource hashes never change that granularity, because a
+  changed resource always changes its source's pin, which regenerates the whole
+  group. They let `Verify` say which resource changed, for example which CRD
+  in `apis/` was edited. They also let a later `apiGroups` filter be checked
+  against the lock without fetching a source again to see what it contains.
+  They are keyed by GVK (`Kind.version.group`), not by output path, replacing
+  the per-file map PR #435 sketched. A GVK belongs to exactly one source in
+  every language, while file layout differs by language.
+* **Outputs, per group and per language.** Output is generated per language.
+  For merged output (JSON's index, Rust's crate) the files cannot be split
+  back by source, so a group-and-language tree is the smallest unit that can
+  be hashed honestly. `Verify` therefore reports output drift as "the Go tree
+  of `dependencies` was modified", not per resource.
 
-`resources` is keyed by GVK (`Kind.version.group`) rather than by output
-path, replacing the flat per-file map PR #435 sketched. Output file structure
-is a per-language implementation detail, whereas a GVK is the meaningful unit
-— and belongs to exactly one source, so attribution for merged run-level
-output (one npm package, one crate) falls out for free instead of needing
-separate "which sources fed this file" bookkeeping. Per-resource hashes
-don't change regeneration granularity, since a changed source's own `hash`
-still invalidates its whole group; they let `Verify` report *which* resource
-drifted, and let a later `apiGroups` filter be reasoned about straight from
-the lock without re-fetching a source to find out what it holds.
+Resource hashes are the lock's only size driver: a provider with a thousand
+resources adds a thousand entries. Granularity does not depend on them, so
+they can be made optional later as a field-level change.
 
-They are also the lock's only size driver — a thousand-resource provider
-adds a thousand entries. Because granularity does not depend on them, they
-can be made optional later as a field-level change, the same way `outputs`
-is added below.
+**No generator fingerprint.** A group is regenerated when a source's pin
+changes, its output hash no longer matches, the `Config` changes, or the user
+asks for it. A newer generator does not trigger it, and this is the same for
+every language. Some generators are images pinned in CLI source
+([`kcl.go:54`][kcl-gen], [`python.go:51`][python-gen]) and others run in
+process (Go, JSON, Rust). No single fingerprint can treat both kinds the same,
+and fingerprinting the CLI version would make every release stale every group
+in every project. Until Roadmap step 5, the explicit request is
+`dependency clean-cache` followed by any build. After step 5 it is
+`crossplane schema update`. When a release changes a generator's output,
+its release notes say that regenerating is recommended. Automatic
+regeneration can come later without a format change. One way is to hash each
+built-in generator's output for a fixed example source at build time, checked
+in CI. That hash would be an additive top-level field, and its absence would
+mean "not checked".
 
-**Room to grow.** Each resource later gains an `outputs` map naming the file
-that GVK landed in per language — `"outputs": { "go":
-"schemas/go/provider-aws-s3/bucket_types.go" }` alongside its `hash`.
-A new field in an existing object: no `lockVersion` bump, no change for
-existing readers. Deliberately **not** in this PR — `generator.Interface`
-takes and returns a whole filesystem ([`interface.go:32`][generator-go]), so
-no GVK goes in and no mapping comes back.
+**Room to grow.** Each resource later gains an `outputs` map, giving per
+language the file that GVK was written to and that file's hash:
+`"outputs": { "go": { "path": "schemas/go/provider-aws-s3/bucket_types.go",
+"hash": "sha256:..." } }`. That is what lets `Verify` report output drift per
+resource. It is a new field in an existing object, so there is no
+`lockVersion` bump and no change for existing readers. It is deliberately
+**not** in this PR, because `generator.Interface` takes and returns a whole
+filesystem ([`interface.go:32`][generator-go]). No GVK goes in and no mapping
+comes back.
 
 **Compatibility, in both directions.**
 
@@ -419,26 +472,20 @@ needs no further architectural change to support it.
 
 | # | Step | Why the foundation already fits it |
 |---|---|---|
-| 1 | **This document** — engine, resolver, lock v2, all seven commands remapped, `legacy` only | — |
+| 1 | **This document** — engine, resolver, lock v2, all seven commands remapped, JSON and Rust on `schemaMerger`, `legacy` only | — |
 | 2 | **Git auth per command**: embed `git.HTTPSAuthFlags` into `dependency add`, then `build`, `run`, `render` | Closes #370 one independently revertable command at a time |
 | 3 | **`strict` mode, opt-in**: `build`/`run` call `Verify` and fail closed | `Verify` already exists; `legacy` stays the default |
 | 4 | **Resource-level filtering**: `spec.schemas.apiGroups` as a second `Config` predicate | The lock's `config` mirrors `Config`, so this is a new field in an existing object |
-| 5 | **A `crossplane schema update\|generate\|status\|clean` group** | A thin surface over an engine already running underneath everything. Its `status` is the first consumer of per-resource data, so this PR also populates `resources[].outputs` |
+| 5 | **A `crossplane schema update\|generate\|status\|clean` group** | A thin surface over an engine already running underneath everything. `update` is the explicit regeneration request that stands in for a generator fingerprint. `status` is the first consumer of per-resource output data, so this PR also populates `resources[].outputs` |
 | 6 | **Default `strict` for new projects** (project-file schema version bump) | `legacy` and step 5's deprecated side effects stay through a stated window |
 | 7 | **Remove `legacy`, the deprecated side effects, and the vestigial `packages` key** | The only step allowed to break anyone — by then scheduled and documented, not bundled into a foundation |
 
 Steps 2–4, 6 and 7 are Layer-3 changes only: a command calls `Verify` where
 it called `Generate`, or a new file under `cmd/crossplane/schema/` calls the
 same five methods under a new name. Step 5 is the one exception, changing
-`generator.Interface` for the reason given under The lock.
-
-**The one seam none of them needs.** The engine's group-assembly step
-accepts a `schemaMerger` capability (PR #430's `MergeGeneratedSchemas`): a
-generator whose output describes an entire run — TypeScript's npm package,
-Rust's crate — implements it, and the engine merges parts instead of letting
-the last source win. No generator here implements it; the seam exists so
-that #170 and #374 become feature PRs against this engine rather than
-reasons to reshape it.
+`generator.Interface` for the reason given under The lock. TypeScript
+([#170][issue-170]) is not a step here: it is a new generator that implements
+the `schemaMerger` seam JSON and Rust already use.
 
 ## Alternatives Considered
 
@@ -477,9 +524,10 @@ in an eighth place.
 [issue-242]: https://github.com/crossplane/cli/issues/242
 [issue-370]: https://github.com/crossplane/cli/issues/370
 [issue-170]: https://github.com/crossplane/cli/issues/170
-[issue-374]: https://github.com/crossplane/cli/issues/374
 [pr-435]: https://github.com/crossplane/cli/pull/435
 [pr-430]: https://github.com/crossplane/cli/pull/430
+[pr-537]: https://github.com/crossplane/cli/pull/537
+[post-process]: https://github.com/crossplane/cli/blob/main/internal/schemas/manager/manager.go
 [dep-manager]: https://github.com/crossplane/cli/blob/main/internal/dependency/manager.go
 [build-go]: https://github.com/crossplane/cli/blob/main/internal/project/build.go
 [schema-manager]: https://github.com/crossplane/cli/blob/main/internal/schemas/manager/manager.go

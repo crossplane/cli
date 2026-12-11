@@ -1042,6 +1042,45 @@ func TestDefaultCompDiffProcessor_partitionXRsByUpdatePolicy(t *testing.T) {
 			},
 			wantDropped: []droppedWant{{name: "my-claim", reason: dt.FilterReasonManualPolicy}},
 		},
+		"ManualClaimBackingXRBusinessPinIsIgnored": {
+			reason: "A Manual claim's backing XR holds its pin at spec, so a business spec.crossplane.compositionRevisionRef does not pin it: it is kept and re-points.",
+			xrs: []*un.Unstructured{
+				tu.NewResource("example.org/v1", "Resource", "my-claim").WithNamespace("default").
+					WithNestedField("Manual", "spec", "compositionUpdatePolicy").Build(),
+			},
+			resolve: func(context.Context, *un.Unstructured) (*un.Unstructured, error) {
+				return tu.NewResource("example.org/v1", "XResource", "my-claim-x7k2p").
+					WithNestedField("Manual", "spec", "compositionUpdatePolicy").
+					WithNestedField(map[string]any{"name": "business"}, "spec", "crossplane", "compositionRevisionRef").Build(), nil
+			},
+			wantKept:       []string{"my-claim"},
+			wantRepointing: []string{"my-claim"},
+		},
+		"LegacyLiveSuppliedXRReadsSpecPolicy": {
+			reason:       "A v1 XRD's live supplied XR naming Automatic at spec settles its pin without a cluster read, and a business spec.crossplane.compositionUpdatePolicy does not fail it.",
+			legacyXRD:    true,
+			liveSupplied: []string{"file-xr"},
+			xrs: []*un.Unstructured{
+				tu.NewResource("example.org/v1", "XResource", "file-xr").WithNamespace("default").
+					WithNestedField("Automatic", "spec", "compositionUpdatePolicy").
+					WithNestedField(int64(3), "spec", "crossplane", "compositionUpdatePolicy").Build(),
+			},
+			resolve: func(context.Context, *un.Unstructured) (*un.Unstructured, error) {
+				return nil, errBackingXRGone
+			},
+			wantKept:       []string{"file-xr"},
+			wantRepointing: []string{"file-xr"},
+		},
+		"ClaimReadsSpecWhateverTheXRDSays": {
+			reason: "A claim holds its policy and pin at spec even when the XRD's composites use spec.crossplane, so a business spec.crossplane.compositionUpdatePolicy neither fails it nor unpins it.",
+			xrs: []*un.Unstructured{
+				tu.NewResource("example.org/v1", "Resource", "my-claim").WithNamespace("default").
+					WithNestedField("Manual", "spec", "compositionUpdatePolicy").
+					WithNestedField(map[string]any{"name": "test-comp-0ld0001"}, "spec", "compositionRevisionRef").
+					WithNestedField(int64(3), "spec", "crossplane", "compositionUpdatePolicy").Build(),
+			},
+			wantDropped: []droppedWant{{name: "my-claim", reason: dt.FilterReasonManualPolicy}},
+		},
 		"LiveSuppliedXRResolveFailureIsKeptAsError": {
 			reason:       "Whether a live supplied XR naming no policy is pinned is unknown when its effective composite cannot be resolved, so it is kept as its own error, not re-pointing.",
 			liveSupplied: []string{"file-xr"},

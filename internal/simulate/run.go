@@ -743,7 +743,7 @@ func (c *Runner) Run(sigCtx context.Context, k *kong.Context, logger logging.Log
 	if err != nil {
 		return interruptedOr(sigCtx, err)
 	}
-	proc := dp.NewCompDiffProcessor(xrProc, clients.XpClients.Composition, append(opts, dp.WithSuppliedComposites(supplied))...)
+	proc := dp.NewCompDiffProcessor(xrProc, clients.XpClients.Composition, clients.XpClients.Definition, append(opts, dp.WithSuppliedComposites(supplied))...)
 	return c.simulate(sigCtx, logger, proc, c.diffCompositions(k, logger, sp, progress, proc, comps, msg))
 }
 

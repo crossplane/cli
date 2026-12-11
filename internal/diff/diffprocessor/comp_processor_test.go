@@ -129,6 +129,7 @@ func TestDefaultCompDiffProcessor_findResourcesUsingComposition(t *testing.T) {
 			// Create processor
 			mocks := tt.setupMocks()
 			processor := &DefaultCompDiffProcessor{
+				definitionClient:  tu.NewMockDefinitionClient().WithV2XRDForXR().Build(),
 				compositionClient: mocks.Composition,
 				config: ProcessorConfig{
 					Logger: tu.TestLogger(t, false),
@@ -189,7 +190,7 @@ func TestDefaultCompDiffProcessor_DiffComposition(t *testing.T) {
 				WithSuccessfulCompositionFetch(testComp).
 				WithResourcesForComposition("test-composition", "default", []*un.Unstructured{testXR}).
 				Build(),
-			Definition:   tu.NewMockDefinitionClient().Build(),
+			Definition:   tu.NewMockDefinitionClient().WithV2XRDForXR().Build(),
 			Function:     tu.NewMockFunctionClient().Build(),
 			ResourceTree: tu.NewMockResourceTreeClient().Build(),
 		}
@@ -255,7 +256,7 @@ func TestDefaultCompDiffProcessor_DiffComposition(t *testing.T) {
 
 				return xp.Clients{
 					Composition:  comp,
-					Definition:   tu.NewMockDefinitionClient().Build(),
+					Definition:   tu.NewMockDefinitionClient().WithV2XRDForXR().Build(),
 					Function:     tu.NewMockFunctionClient().Build(),
 					ResourceTree: tu.NewMockResourceTreeClient().Build(),
 				}
@@ -277,7 +278,7 @@ func TestDefaultCompDiffProcessor_DiffComposition(t *testing.T) {
 
 				return xp.Clients{
 					Composition:  comp,
-					Definition:   tu.NewMockDefinitionClient().Build(),
+					Definition:   tu.NewMockDefinitionClient().WithV2XRDForXR().Build(),
 					Function:     tu.NewMockFunctionClient().Build(),
 					ResourceTree: tu.NewMockResourceTreeClient().Build(),
 				}
@@ -398,7 +399,7 @@ func TestDefaultCompDiffProcessor_DiffComposition(t *testing.T) {
 						WithSuccessfulCompositionFetch(testComp).
 						WithResourcesForComposition("test-composition", "default", []*un.Unstructured{testXR, deletingXR}).
 						Build(),
-					Definition:   tu.NewMockDefinitionClient().Build(),
+					Definition:   tu.NewMockDefinitionClient().WithV2XRDForXR().Build(),
 					Function:     tu.NewMockFunctionClient().Build(),
 					ResourceTree: tu.NewMockResourceTreeClient().Build(),
 				}
@@ -474,7 +475,7 @@ func TestDefaultCompDiffProcessor_DiffComposition(t *testing.T) {
 						WithResourcesForComposition("test-composition-1", "default", []*un.Unstructured{xr1}).
 						WithResourcesForComposition("test-composition-2", "default", []*un.Unstructured{xr2}).
 						Build(),
-					Definition:   tu.NewMockDefinitionClient().Build(),
+					Definition:   tu.NewMockDefinitionClient().WithV2XRDForXR().Build(),
 					Function:     tu.NewMockFunctionClient().Build(),
 					ResourceTree: tu.NewMockResourceTreeClient().Build(),
 				}
@@ -536,6 +537,7 @@ func TestDefaultCompDiffProcessor_DiffComposition(t *testing.T) {
 			config.SetDefaultFactories()
 
 			processor := &DefaultCompDiffProcessor{
+				definitionClient:  tu.NewMockDefinitionClient().WithV2XRDForXR().Build(),
 				compositionClient: xpClients.Composition,
 				xrProc:            mockXRProc,
 				config:            config,
@@ -737,6 +739,7 @@ func TestDefaultCompDiffProcessor_calculateCompositionDiff(t *testing.T) {
 				Build()
 
 			processor := &DefaultCompDiffProcessor{
+				definitionClient: tu.NewMockDefinitionClient().WithV2XRDForXR().Build(),
 				compositionClient: tu.NewMockCompositionClient().
 					WithSuccessfulCompositionFetch(clusterComp).
 					Build(),
@@ -843,8 +846,68 @@ func TestDefaultCompDiffProcessor_partitionXRsByUpdatePolicy(t *testing.T) {
 		wantUnresolvedClaim map[string]bool
 		// liveSupplied names each composite supplied by --resource-file that the cluster has.
 		liveSupplied []string
-		wantErr      bool
+		// legacyXRD makes the composition's XRD a v1 XRD, whose composites hold their policy, pin and
+		// revision selector at spec; a Namespaced v2 XRD otherwise.
+		legacyXRD bool
+		// xrdErr, when set, is the error getting the composition's XRD returns.
+		xrdErr  error
+		wantErr bool
+		// wantErrIs, when set, is an error the returned one must wrap.
+		wantErrIs error
 	}{
+		"LegacyXRReadsSpecUpdatePolicy": {
+			reason:    "A v1 XRD's XR reads its policy and pin at spec, so a business spec.crossplane.compositionUpdatePolicy neither fails it nor unpins it.",
+			legacyXRD: true,
+			xrs: []*un.Unstructured{
+				tu.NewResource("example.org/v1", "XResource", "legacy-xr").
+					WithNestedField("Manual", "spec", "compositionUpdatePolicy").
+					WithNestedField(map[string]any{"name": "test-comp-0ld0001"}, "spec", "compositionRevisionRef").
+					WithNestedField(int64(3), "spec", "crossplane", "compositionUpdatePolicy").Build(),
+			},
+			wantDropped: []droppedWant{{name: "legacy-xr", reason: dt.FilterReasonManualPolicy}},
+		},
+		"LegacyXRIgnoresSpecCrossplanePin": {
+			reason:    "A v1 XRD's Manual XR naming no revision at spec is not pinned by a business spec.crossplane.compositionRevisionRef, so it re-points.",
+			legacyXRD: true,
+			xrs: []*un.Unstructured{
+				tu.NewResource("example.org/v1", "XResource", "legacy-xr").
+					WithNestedField("Manual", "spec", "compositionUpdatePolicy").
+					WithNestedField(map[string]any{"name": "business"}, "spec", "crossplane", "compositionRevisionRef").Build(),
+			},
+			wantKept:       []string{"legacy-xr"},
+			wantRepointing: []string{"legacy-xr"},
+		},
+		"LegacyXRReadsSpecRevisionSelector": {
+			reason:     "A v1 XRD's XR matches the revision selector at spec, not a business spec.crossplane.compositionRevisionSelector.",
+			legacyXRD:  true,
+			compLabels: map[string]string{"channel": "stable"},
+			xrs: []*un.Unstructured{
+				tu.NewResource("example.org/v1", "XResource", "legacy-xr").
+					WithCompositionRevisionSelector(xp.CrossplaneAPIExtGroupV1, map[string]string{"channel": "stable"}, nil).
+					WithNestedField(map[string]any{"matchLabels": map[string]any{"channel": "beta"}}, "spec", "crossplane", "compositionRevisionSelector").Build(),
+			},
+			wantKept:       []string{"legacy-xr"},
+			wantRepointing: []string{"legacy-xr"},
+		},
+		"NamespacedXRReadsSpecCrossplane": {
+			reason:     "A Namespaced v2 XRD's XR still prefers spec.crossplane, so its Automatic policy there wins over a spec Manual pin and its selector is honored.",
+			compLabels: map[string]string{"channel": "stable"},
+			xrs: []*un.Unstructured{
+				tu.NewResource("example.org/v1", "XResource", "v2-xr").
+					WithNestedField("Manual", "spec", "compositionUpdatePolicy").
+					WithNestedField(map[string]any{"name": "test-comp-0ld0001"}, "spec", "compositionRevisionRef").
+					WithNestedField("Automatic", "spec", "crossplane", "compositionUpdatePolicy").
+					WithCompositionRevisionSelector(xp.CrossplaneAPIExtGroupV2, map[string]string{"channel": "beta"}, nil).Build(),
+			},
+			wantDropped: []droppedWant{{name: "v2-xr", reason: dt.FilterReasonRevisionSelectorMismatch}},
+		},
+		"XRDLookupErrorIsAnError": {
+			reason:    "Without the XRD the paths are unknown, so classifying fails rather than guess.",
+			xrdErr:    errBackingXRGone,
+			xrs:       []*un.Unstructured{tu.NewResource("example.org/v1", "XResource", "xr").Build()},
+			wantErr:   true,
+			wantErrIs: errBackingXRGone,
+		},
 		// Crossplane pins a Manual composite only once it names a revision (crossplane v2.4.3
 		// internal/controller/apiextensions/composite/api.go:163); one that names none gets the latest
 		// revision, so it re-points like an Automatic one. Both the v2 and the legacy field paths count.
@@ -918,8 +981,8 @@ func TestDefaultCompDiffProcessor_partitionXRsByUpdatePolicy(t *testing.T) {
 			},
 			resolve: func(context.Context, *un.Unstructured) (*un.Unstructured, error) {
 				return tu.NewResource("example.org/v1", "XResource", "my-claim-x7k2p").
-					WithNestedField("Manual", "spec", "crossplane", "compositionUpdatePolicy").
-					WithNestedField(map[string]any{"name": "test-comp-0ld0001"}, "spec", "crossplane", "compositionRevisionRef").Build(), nil
+					WithNestedField("Manual", "spec", "compositionUpdatePolicy").
+					WithNestedField(map[string]any{"name": "test-comp-0ld0001"}, "spec", "compositionRevisionRef").Build(), nil
 			},
 			wantDropped: []droppedWant{{name: "my-claim", reason: dt.FilterReasonManualPolicy}},
 		},
@@ -931,7 +994,7 @@ func TestDefaultCompDiffProcessor_partitionXRsByUpdatePolicy(t *testing.T) {
 			},
 			resolve: func(context.Context, *un.Unstructured) (*un.Unstructured, error) {
 				return tu.NewResource("example.org/v1", "XResource", "my-claim").
-					WithNestedField("Manual", "spec", "crossplane", "compositionUpdatePolicy").Build(), nil
+					WithNestedField("Manual", "spec", "compositionUpdatePolicy").Build(), nil
 			},
 			wantKept:       []string{"my-claim"},
 			wantRepointing: []string{"my-claim"},
@@ -976,6 +1039,45 @@ func TestDefaultCompDiffProcessor_partitionXRsByUpdatePolicy(t *testing.T) {
 			},
 			resolve: func(context.Context, *un.Unstructured) (*un.Unstructured, error) {
 				return nil, errors.New("resolved a claim that names its revision")
+			},
+			wantDropped: []droppedWant{{name: "my-claim", reason: dt.FilterReasonManualPolicy}},
+		},
+		"ManualClaimBackingXRBusinessPinIsIgnored": {
+			reason: "A Manual claim's backing XR holds its pin at spec, so a business spec.crossplane.compositionRevisionRef does not pin it: it is kept and re-points.",
+			xrs: []*un.Unstructured{
+				tu.NewResource("example.org/v1", "Resource", "my-claim").WithNamespace("default").
+					WithNestedField("Manual", "spec", "compositionUpdatePolicy").Build(),
+			},
+			resolve: func(context.Context, *un.Unstructured) (*un.Unstructured, error) {
+				return tu.NewResource("example.org/v1", "XResource", "my-claim-x7k2p").
+					WithNestedField("Manual", "spec", "compositionUpdatePolicy").
+					WithNestedField(map[string]any{"name": "business"}, "spec", "crossplane", "compositionRevisionRef").Build(), nil
+			},
+			wantKept:       []string{"my-claim"},
+			wantRepointing: []string{"my-claim"},
+		},
+		"LegacyLiveSuppliedXRReadsSpecPolicy": {
+			reason:       "A v1 XRD's live supplied XR naming Automatic at spec settles its pin without a cluster read, and a business spec.crossplane.compositionUpdatePolicy does not fail it.",
+			legacyXRD:    true,
+			liveSupplied: []string{"file-xr"},
+			xrs: []*un.Unstructured{
+				tu.NewResource("example.org/v1", "XResource", "file-xr").WithNamespace("default").
+					WithNestedField("Automatic", "spec", "compositionUpdatePolicy").
+					WithNestedField(int64(3), "spec", "crossplane", "compositionUpdatePolicy").Build(),
+			},
+			resolve: func(context.Context, *un.Unstructured) (*un.Unstructured, error) {
+				return nil, errBackingXRGone
+			},
+			wantKept:       []string{"file-xr"},
+			wantRepointing: []string{"file-xr"},
+		},
+		"ClaimReadsSpecWhateverTheXRDSays": {
+			reason: "A claim holds its policy and pin at spec even when the XRD's composites use spec.crossplane, so a business spec.crossplane.compositionUpdatePolicy neither fails it nor unpins it.",
+			xrs: []*un.Unstructured{
+				tu.NewResource("example.org/v1", "Resource", "my-claim").WithNamespace("default").
+					WithNestedField("Manual", "spec", "compositionUpdatePolicy").
+					WithNestedField(map[string]any{"name": "test-comp-0ld0001"}, "spec", "compositionRevisionRef").
+					WithNestedField(int64(3), "spec", "crossplane", "compositionUpdatePolicy").Build(),
 			},
 			wantDropped: []droppedWant{{name: "my-claim", reason: dt.FilterReasonManualPolicy}},
 		},
@@ -1285,7 +1387,16 @@ func TestDefaultCompDiffProcessor_partitionXRsByUpdatePolicy(t *testing.T) {
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
+			defs := tu.NewMockDefinitionClient().WithV2XRDForXR()
+			switch {
+			case tt.xrdErr != nil:
+				defs = defs.WithXRDForXRError(tt.xrdErr)
+			case tt.legacyXRD:
+				defs = defs.WithV1XRDForXR()
+			}
+
 			processor := &DefaultCompDiffProcessor{
+				definitionClient: defs.Build(),
 				config: ProcessorConfig{
 					IncludeManual: tt.includeManual,
 					XRTimeout:     tt.xrTimeout,
@@ -1323,6 +1434,12 @@ func TestDefaultCompDiffProcessor_partitionXRsByUpdatePolicy(t *testing.T) {
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("partitionXRsByUpdatePolicy() expected error, got nil")
+				}
+
+				if tt.wantErrIs != nil {
+					if diff := gcmp.Diff(tt.wantErrIs, err, cmpopts.EquateErrors()); diff != "" {
+						t.Errorf("%s\npartitionXRsByUpdatePolicy() error (-want +got):\n%s", tt.reason, diff)
+					}
 				}
 
 				return
@@ -1571,6 +1688,7 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_RevisionName(t *testing.T) {
 			var got types.ResolvedComposition
 
 			processor := &DefaultCompDiffProcessor{
+				definitionClient: tu.NewMockDefinitionClient().WithV2XRDForXR().Build(),
 				xrProc: &tu.MockDiffProcessor{
 					DiffSingleResourceFn: func(ctx context.Context, _ *un.Unstructured, provider types.CompositionProvider) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
 						var err error
@@ -1616,6 +1734,7 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_PerXR(t *testing.T) {
 
 	var hooked []string
 	processor := &DefaultCompDiffProcessor{
+		definitionClient: tu.NewMockDefinitionClient().WithV2XRDForXR().Build(),
 		xrProc: &tu.MockDiffProcessor{
 			DiffSingleResourceFn: func(ctx context.Context, xr *un.Unstructured, _ types.CompositionProvider) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
 				if xr.GetName() == "slow" {
@@ -1958,6 +2077,7 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRCompositionLookup(t *te
 
 			processor := &DefaultCompDiffProcessor{
 				compositionClient: mockCompClient,
+				definitionClient:  tu.NewMockDefinitionClient().WithV1XRDForXR().Build(),
 				xrProc:            mockXRProc,
 				config: ProcessorConfig{
 					Logger: tu.TestLogger(t, false),
@@ -2022,6 +2142,12 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 		runComps []*un.Unstructured
 		// run, when set, replaces the run built from runComps.
 		run map[string]runComposition
+		// enforced is the nested XR's XRD's enforcedCompositionRef.
+		enforced string
+		// xrdAPIVersion is the nested XR's XRD's apiVersion; v2 when unset.
+		xrdAPIVersion string
+		// xrdErr, when set, is the error getting the nested XR's XRD returns.
+		xrdErr error
 	}
 
 	// errBoom is the error a run Composition that could not be read carries.
@@ -2045,8 +2171,33 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 	}{
 		"RefToRunCompositionGetsIt": {
 			reason: "A nested XR naming a Composition in the run renders with the run's copy and its predicted revision.",
-			args:   args{nested: nested("child").Build(), cluster: types.ResolvedComposition{Composition: clusterChild, RevisionName: "child-0ld0001"}},
+			args:   args{nested: nested("child").Build(), cluster: types.ResolvedComposition{Composition: otherChild, RevisionName: "other-child-0ld0001"}},
 			want:   want{Composition: "child", Labels: runChild.Build().GetLabels(), Revision: childRevision},
+		},
+		"EnforcedRunCompositionOverridesRef": {
+			reason: "A nested XR whose XRD enforces a Composition in the run renders with the run's copy, whatever its compositionRef names.",
+			args:   args{nested: nested("other-child").Build(), enforced: "child", cluster: types.ResolvedComposition{Composition: otherChild, RevisionName: "other-child-0ld0001"}},
+			want:   want{Composition: "child", Labels: runChild.Build().GetLabels(), Revision: childRevision},
+		},
+		"LegacyNestedXRReadsSpecCompositionRef": {
+			reason: "A nested XR of a v1 XRD with both compositionRefs set reads spec.compositionRef, not spec.crossplane.compositionRef, as the cluster path reads it.",
+			args: args{
+				nested:        nested("other-child").WithNestedField(map[string]any{"name": "child"}, "spec", "compositionRef").Build(),
+				xrdAPIVersion: xp.CrossplaneAPIExtGroupV1,
+				cluster:       types.ResolvedComposition{Composition: otherChild, RevisionName: "other-child-0ld0001"},
+			},
+			want: want{Composition: "child", Labels: runChild.Build().GetLabels(), Revision: childRevision},
+		},
+		"LegacyNestedXRReadsSpecUpdatePolicy": {
+			reason: "A nested XR of a v1 XRD reads its policy at spec, so a business spec.crossplane.compositionUpdatePolicy neither fails it nor keeps it off the run's revision.",
+			args: args{
+				nested: nested("").WithNestedField(map[string]any{"name": "child"}, "spec", "compositionRef").
+					WithNestedField("Automatic", "spec", "compositionUpdatePolicy").
+					WithNestedField(int64(3), "spec", "crossplane", "compositionUpdatePolicy").Build(),
+				xrdAPIVersion: xp.CrossplaneAPIExtGroupV1,
+				cluster:       types.ResolvedComposition{Composition: otherChild, RevisionName: "other-child-0ld0001"},
+			},
+			want: want{Composition: "child", Labels: runChild.Build().GetLabels(), Revision: childRevision},
 		},
 		"ClusterSelectedRunCompositionGetsIt": {
 			reason: "A nested XR naming no Composition renders with the run's copy of the one the cluster selects for it.",
@@ -2099,17 +2250,23 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 			reason: "A nested XR naming a run Composition that could not be read fails, rather than silently rendering with the cluster's.",
 			args: args{
 				nested:  nested("child").Build(),
-				cluster: types.ResolvedComposition{Composition: clusterChild, RevisionName: "child-0ld0001"},
+				cluster: types.ResolvedComposition{Composition: otherChild, RevisionName: "other-child-0ld0001"},
 				run:     map[string]runComposition{"child": {err: errBoom}},
 			},
 			want:      want{Err: `cannot use composition "child" from the run: boom`},
+			wantErrIs: errBoom,
+		},
+		"XRDLookupErrorIsAnError": {
+			reason:    "A nested XR whose XRD cannot be read fails, rather than ignoring an enforced Composition the XRD may define.",
+			args:      args{nested: nested("child").Build(), xrdErr: errBoom},
+			want:      want{Err: "cannot get the XRD of XChild/nested: boom"},
 			wantErrIs: errBoom,
 		},
 		"IncompatibleRunCompositionIsAnError": {
 			reason: "A nested XR naming a run Composition of another composite type fails.",
 			args: args{
 				nested:   nested("child").Build(),
-				cluster:  types.ResolvedComposition{Composition: clusterChild, RevisionName: "child-0ld0001"},
+				cluster:  types.ResolvedComposition{Composition: otherChild, RevisionName: "other-child-0ld0001"},
 				runComps: []*un.Unstructured{tu.NewComposition("child").WithCompositeTypeRef("child.example.org/v1", "XOther").WithPipelineMode().BuildAsUnstructured()},
 			},
 			want: want{Err: `composition "child" in the run composes child.example.org/v1 XOther, but nested XR "nested" is a child.example.org/v1 XChild`},
@@ -2128,6 +2285,28 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 					WithSuccessfulCompositionFetches([]*apiextensionsv1.Composition{parentComp, clusterChild}).
 					WithFindMatchingComposition(func(context.Context, *un.Unstructured) (types.ResolvedComposition, error) {
 						return tc.args.cluster, nil
+					}).
+					Build(),
+				definitionClient: tu.NewMockDefinitionClient().
+					WithGetXRDForXR(func(context.Context, schema.GroupVersionKind) (*un.Unstructured, error) {
+						if tc.args.xrdErr != nil {
+							return nil, tc.args.xrdErr
+						}
+
+						xrdAPIVersion := xp.CrossplaneAPIExtGroupV2
+						if tc.args.xrdAPIVersion != "" {
+							xrdAPIVersion = tc.args.xrdAPIVersion
+						}
+
+						xrd := tu.NewResource(xrdAPIVersion, "CompositeResourceDefinition", "xchildren.child.example.org").Build()
+						if xrdAPIVersion == xp.CrossplaneAPIExtGroupV2 {
+							_ = un.SetNestedField(xrd.Object, "Namespaced", "spec", "scope")
+						}
+						if tc.args.enforced != "" {
+							_ = un.SetNestedField(xrd.Object, tc.args.enforced, "spec", "enforcedCompositionRef", "name")
+						}
+
+						return xrd, nil
 					}).
 					Build(),
 				xrProc: &tu.MockDiffProcessor{
@@ -2197,7 +2376,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_ReportErrorOutput(t *testing.T
 			WithSuccessfulCompositionFetch(testComp).
 			WithResourcesForComposition("test-composition", "default", []*un.Unstructured{successXR, failXR}).
 			Build(),
-		Definition:   tu.NewMockDefinitionClient().Build(),
+		Definition:   tu.NewMockDefinitionClient().WithV2XRDForXR().Build(),
 		Function:     tu.NewMockFunctionClient().Build(),
 		ResourceTree: tu.NewMockResourceTreeClient().Build(),
 	}
@@ -2217,6 +2396,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_ReportErrorOutput(t *testing.T
 	processor := NewCompDiffProcessor(
 		mockXRProc,
 		xpClients.Composition,
+		xpClients.Definition,
 		WithLogger(logger),
 	)
 
@@ -2292,7 +2472,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_LateWarningsReachStructuredOut
 		},
 	}
 
-	processor := NewCompDiffProcessor(mockXRProc, compClient,
+	processor := NewCompDiffProcessor(mockXRProc, compClient, tu.NewMockDefinitionClient().WithV2XRDForXR().Build(),
 		WithLogger(tu.TestLogger(t, false)),
 		WithAdvisories(advisories),
 	)
@@ -2344,6 +2524,7 @@ func newCompProcessorForTest(t *testing.T, compClient xp.CompositionClient, incl
 	}
 
 	return &DefaultCompDiffProcessor{
+		definitionClient:  tu.NewMockDefinitionClient().WithV2XRDForXR().Build(),
 		compositionClient: compClient,
 		config:            config,
 		xrProc:            mockXR,
@@ -2545,7 +2726,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_ResourceMode(t *testing.T) {
 		// A Manual claim naming no revision itself, whose pin is read from its backing XR.
 		claimWithoutRef := tu.NewResource("example.org/v1", "Claim", "unresolved-claim").
 			InNamespace("ns").
-			WithSpecField("crossplane", map[string]any{"compositionUpdatePolicy": "Manual"}).
+			WithSpecField("compositionUpdatePolicy", "Manual").
 			Build()
 
 		cases := map[string]struct {
@@ -2858,23 +3039,30 @@ func TestDefaultCompDiffProcessor_processSingleComposition_PinnedXRWithChangedFu
 			Build()
 	}
 
+	// pinnedBackingXR is pinnedXR as a claim's backing XR, which holds its policy and pin at spec: only a
+	// LegacyCluster XRD offers claims.
+	pinnedBackingXR := tu.NewResource("example.org/v1", "XR", "pinned-xyz").
+		InNamespace("ns").
+		WithSpecField("compositionRef", map[string]any{"name": "test-comp"}).
+		WithSpecField("compositionUpdatePolicy", "Manual").
+		WithSpecField("compositionRevisionRef", map[string]any{"name": "test-comp-rev1"}).
+		Build()
+
 	// A Manual claim, whose render resolves the composition for its backing XR (see
 	// CompositeDiffer.ResolveComposite): the revision's compositeTypeRef names the XR's kind, not the claim's.
 	claim := tu.NewResource("example.org/v1", "Claim", "pinned").InNamespace("ns").
-		WithSpecField("crossplane", map[string]any{
-			"compositionUpdatePolicy": "Manual",
-			"compositionRevisionRef":  map[string]any{"name": "test-comp-rev1"},
-		}).
+		WithSpecField("compositionUpdatePolicy", "Manual").
+		WithSpecField("compositionRevisionRef", map[string]any{"name": "test-comp-rev1"}).
 		Build()
 	// A Manual claim naming no revision itself, as Crossplane leaves one: the pin is on its backing XR.
 	claimWithoutRef := tu.NewResource("example.org/v1", "Claim", "pinned").InNamespace("ns").
-		WithSpecField("crossplane", map[string]any{"compositionUpdatePolicy": "Manual"}).
+		WithSpecField("compositionUpdatePolicy", "Manual").
 		Build()
 	// The backing XR of a claim not bound to a revision yet, which Crossplane gives the latest one.
 	unpinnedXR := tu.NewResource("example.org/v1", "XR", "pinned-xyz").
 		InNamespace("ns").
 		WithSpecField("compositionRef", map[string]any{"name": "test-comp"}).
-		WithSpecField("crossplane", map[string]any{"compositionUpdatePolicy": "Manual"}).
+		WithSpecField("compositionUpdatePolicy", "Manual").
 		Build()
 
 	// The pinned revision's pipeline has a step the CLI composition lacks, so a render that saw the
@@ -2904,7 +3092,7 @@ func TestDefaultCompDiffProcessor_processSingleComposition_PinnedXRWithChangedFu
 		includeManual bool
 		unrelated     bool
 		// claim is the composite diffed instead of a pinned XR, and backing its effective composite
-		// (pinnedXR("pinned-xyz") when nil).
+		// (pinnedBackingXR when nil).
 		claim   *un.Unstructured
 		backing *un.Unstructured
 		// resolveErr fails resolving the claim's effective composite.
@@ -3006,7 +3194,7 @@ func TestDefaultCompDiffProcessor_processSingleComposition_PinnedXRWithChangedFu
 
 			backing := tt.backing
 			if backing == nil {
-				backing = pinnedXR("pinned-xyz")
+				backing = pinnedBackingXR
 			}
 
 			resolveComposite := func(_ context.Context, res *un.Unstructured) (*un.Unstructured, error) {
@@ -3087,12 +3275,14 @@ func TestDefaultCompDiffProcessor_processSingleComposition_PinnedBackingXROfFilt
 		WithPipelineMode().
 		WithPipelineStep("step-a", "function-a", nil)
 
-	manual := map[string]any{"compositionUpdatePolicy": "Manual", "compositionRevisionRef": map[string]any{"name": "test-comp-rev1"}}
+	// A claim and its backing XR hold these at spec: only a LegacyCluster XRD offers claims.
 	claim := tu.NewResource("example.org/v1", "Claim", "my-claim").InNamespace("ns").
-		WithSpecField("crossplane", map[string]any{"compositionUpdatePolicy": "Manual", "compositionRevisionRef": map[string]any{"name": "test-comp-rev0"}}).Build()
+		WithSpecField("compositionUpdatePolicy", "Manual").
+		WithSpecField("compositionRevisionRef", map[string]any{"name": "test-comp-rev0"}).Build()
 	backing := tu.NewResource("example.org/v1", "XR", "my-claim-xyz").
 		WithSpecField("compositionRef", map[string]any{"name": "test-comp"}).
-		WithSpecField("crossplane", manual).
+		WithSpecField("compositionUpdatePolicy", "Manual").
+		WithSpecField("compositionRevisionRef", map[string]any{"name": "test-comp-rev1"}).
 		WithSpecField("claimRef", map[string]any{"apiVersion": "example.org/v1", "kind": "Claim", "name": "my-claim", "namespace": "ns"}).
 		Build()
 
@@ -3107,7 +3297,7 @@ func TestDefaultCompDiffProcessor_processSingleComposition_PinnedBackingXROfFilt
 	client := tu.NewMockCompositionClient().
 		WithSuccessfulCompositionFetch(cliComp.Build()).
 		WithFindMatchingComposition(func(_ context.Context, res *un.Unstructured) (types.ResolvedComposition, error) {
-			name, _, _ := un.NestedString(res.Object, "spec", "crossplane", "compositionRevisionRef", "name")
+			name, _, _ := un.NestedString(res.Object, "spec", "compositionRevisionRef", "name")
 			return types.ResolvedComposition{Composition: revisions[name], RevisionName: name}, nil
 		}).
 		Build()
@@ -3124,7 +3314,7 @@ func TestDefaultCompDiffProcessor_processSingleComposition_PinnedBackingXROfFilt
 			}
 
 			synced := backing.DeepCopy()
-			_ = un.SetNestedField(synced.Object, "test-comp-rev0", "spec", "crossplane", "compositionRevisionRef", "name")
+			_ = un.SetNestedField(synced.Object, "test-comp-rev0", "spec", "compositionRevisionRef", "name")
 
 			return synced, nil
 		},
@@ -3342,7 +3532,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_RenderOverlaps(t *testing.T) {
 			}, tu.NewMockCompositionClient().
 				WithSuccessfulCompositionFetch(comp).
 				WithResourcesForComposition("test-composition", "default", tc.xrs).
-				Build(), WithLogger(tu.TestLogger(t, false)))
+				Build(), tu.NewMockDefinitionClient().WithV2XRDForXR().Build(), WithLogger(tu.TestLogger(t, false)))
 
 			// The input differs from the cluster's composition (the label), so impact analysis runs.
 			out, err := proc.DiffComposition(t.Context(), []*un.Unstructured{
@@ -3440,7 +3630,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_Health(t *testing.T) {
 			}, tu.NewMockCompositionClient().
 				WithSuccessfulCompositionFetch(comp).
 				WithResourcesForComposition("test-composition", "default", []*un.Unstructured{xr("a")}).
-				Build(), WithLogger(tu.TestLogger(t, false)))
+				Build(), tu.NewMockDefinitionClient().WithV2XRDForXR().Build(), WithLogger(tu.TestLogger(t, false)))
 
 			// The input differs from the cluster's composition (the label), so impact analysis runs.
 			out, _ := proc.DiffComposition(t.Context(), []*un.Unstructured{
@@ -3479,6 +3669,7 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_ReportsProgress(t *testing.T) {
 	})
 
 	processor := &DefaultCompDiffProcessor{
+		definitionClient: tu.NewMockDefinitionClient().WithV2XRDForXR().Build(),
 		xrProc: &tu.MockDiffProcessor{
 			DiffSingleResourceFn: func(_ context.Context, xr *un.Unstructured, _ types.CompositionProvider) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
 				return map[string]*dt.ResourceDiff{xr.GetName(): {ResourceName: xr.GetName(), DiffType: dt.DiffTypeAdded}}, types.RenderedResources{}, nil
@@ -3556,6 +3747,19 @@ func TestDefaultCompDiffProcessor_DiffComposition_SuppliedComposites(t *testing.
 
 	pinned := func(u *un.Unstructured) *un.Unstructured {
 		_ = un.SetNestedField(u.Object, "test-comp-abc1234", "spec", "crossplane", "compositionRevisionRef", "name")
+		return u
+	}
+
+	// legacyManual sets Manual at spec, where a claim and its backing XR hold it: the XRD CRD allows
+	// claimNames only on a LegacyCluster XRD, whose composites use the legacy paths.
+	legacyManual := func(u *un.Unstructured) *un.Unstructured {
+		_ = un.SetNestedField(u.Object, "Manual", "spec", "compositionUpdatePolicy")
+		return u
+	}
+
+	// legacyPinned is legacyManual pinned to a revision at spec.
+	legacyPinned := func(u *un.Unstructured) *un.Unstructured {
+		_ = un.SetNestedField(legacyManual(u).Object, "test-comp-abc1234", "spec", "compositionRevisionRef", "name")
 		return u
 	}
 
@@ -3897,12 +4101,12 @@ func TestDefaultCompDiffProcessor_DiffComposition_SuppliedComposites(t *testing.
 			reason: "A supplied net-new Manual claim renders through its backing XR with the predicted revision, as it adopts it.",
 			args: args{
 				find:     notFound,
-				supplied: map[string][]*un.Unstructured{"test-comp": {manual(claim())}},
+				supplied: map[string][]*un.Unstructured{"test-comp": {legacyManual(claim())}},
 				resolve: func(_ context.Context, u *un.Unstructured) (*un.Unstructured, error) {
 					if u.GetKind() != "Claim" {
 						return u, nil
 					}
-					return manual(xr("claim-xyz", "file")), nil
+					return legacyManual(xr("claim-xyz", "file")), nil
 				},
 			},
 			want: want{rendered: []string{"claim/file"}, revisions: map[string]string{"claim": predicted}},
@@ -3919,7 +4123,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_SuppliedComposites(t *testing.
 			reason: "Under a skipped analysis, a supplied live Manual claim whose pin cannot be read reports that error, as a discovered one does, rather than rendering when a later resolve succeeds.",
 			args: args{
 				find:             found(),
-				supplied:         map[string][]*un.Unstructured{"test-comp": {manual(claim())}},
+				supplied:         map[string][]*un.Unstructured{"test-comp": {legacyManual(claim())}},
 				cluster:          []*apiextensionsv1.Composition{newComp("test-comp").Build()},
 				clusterComposite: self,
 				// The first resolve, the pin lookup, fails transiently; later ones succeed.
@@ -3972,7 +4176,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_SuppliedComposites(t *testing.
 					if u.GetKind() != "Claim" {
 						return u, nil
 					}
-					return pinned(manual(xr("claim-xyz", "file"))), nil
+					return legacyPinned(xr("claim-xyz", "file")), nil
 				},
 			},
 			want: want{rendered: nil, repointed: map[string]int{"test-comp": 0}, supplied: map[string][]string{"test-comp": {"claim"}}},
@@ -3981,14 +4185,14 @@ func TestDefaultCompDiffProcessor_DiffComposition_SuppliedComposites(t *testing.
 			reason: "A supplied Manual claim naming a revision whose backing XR is Automatic has the ref stripped by the claim syncer, so the effective XR is unpinned and re-points.",
 			args: args{
 				find:             found(),
-				supplied:         map[string][]*un.Unstructured{"test-comp": {pinned(manual(claim()))}},
+				supplied:         map[string][]*un.Unstructured{"test-comp": {legacyPinned(claim())}},
 				clusterComposite: self,
 				// The syncer propagates Manual but not the ref onto an Automatic backing XR.
 				resolve: func(_ context.Context, u *un.Unstructured) (*un.Unstructured, error) {
 					if u.GetKind() != "Claim" {
 						return u, nil
 					}
-					return manual(xr("claim-xyz", "file")), nil
+					return legacyManual(xr("claim-xyz", "file")), nil
 				},
 			},
 			want: want{rendered: []string{"claim/file"}, repointed: map[string]int{"test-comp": 1}},
@@ -3997,13 +4201,13 @@ func TestDefaultCompDiffProcessor_DiffComposition_SuppliedComposites(t *testing.
 			reason: "A supplied Manual claim naming a revision whose backing XR is Manual has the ref propagated, so it stays pinned and is deferred.",
 			args: args{
 				find:             found(),
-				supplied:         map[string][]*un.Unstructured{"test-comp": {pinned(manual(claim()))}},
+				supplied:         map[string][]*un.Unstructured{"test-comp": {legacyPinned(claim())}},
 				clusterComposite: self,
 				resolve: func(_ context.Context, u *un.Unstructured) (*un.Unstructured, error) {
 					if u.GetKind() != "Claim" {
 						return u, nil
 					}
-					return pinned(manual(xr("claim-xyz", "file"))), nil
+					return legacyPinned(xr("claim-xyz", "file")), nil
 				},
 			},
 			want: want{rendered: nil, repointed: map[string]int{"test-comp": 0}},

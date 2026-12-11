@@ -96,6 +96,18 @@ func TestCompositeResolver_Resolve(t *testing.T) {
 		WithSpecField("resourceRefs", []any{map[string]any{"apiVersion": "nop/v1", "kind": "Nop", "name": "nop"}}).
 		Build()
 
+	// manualBackingXR is backingXR under Manual, with a business field at spec.crossplane.
+	manualBackingXR := tu.NewResource(claimAPIVersion, "XR", "my-claim-abc12").WithUID("backing-uid").
+		WithLabels(map[string]string{LabelClaimName: "my-claim", LabelClaimNamespace: "ns"}).
+		WithSpecField("field", "in-cluster").
+		WithSpecField("claimRef", claimRef).
+		WithSpecField("compositionRef", map[string]any{"name": "comp"}).
+		WithSpecField("compositionRevisionRef", map[string]any{"name": "comp-abc1234"}).
+		WithSpecField("compositionUpdatePolicy", "Manual").
+		WithNestedField(int64(3), "spec", "crossplane", "compositionUpdatePolicy").
+		WithSpecField("resourceRefs", []any{map[string]any{"apiVersion": "nop/v1", "kind": "Nop", "name": "nop"}}).
+		Build()
+
 	// synthesized is the backing XR ConvertClaimToXR gives authoredClaim under name.
 	synthesized := func(name string) *un.Unstructured {
 		return tu.NewResource(claimAPIVersion, "XR", name).WithUID(generatedUID).
@@ -179,6 +191,30 @@ func TestCompositeResolver_Resolve(t *testing.T) {
 					WithSpecField("compositionRef", map[string]any{"name": "comp"}).
 					WithSpecField("compositionRevisionRef", map[string]any{"name": "comp-abc1234"}).
 					WithSpecField("compositionUpdatePolicy", "Automatic").
+					WithSpecField("resourceRefs", []any{map[string]any{"apiVersion": "nop/v1", "kind": "Nop", "name": "nop"}}).
+					Build(),
+				IsClaim: true,
+			},
+		},
+		"BackingXRPolicyIsReadAtSpec": {
+			reason: "Only a LegacyCluster XRD offers claims, so a backing XR's policy is at spec and a " +
+				"spec.crossplane.compositionUpdatePolicy is a business field: the backing XR is Manual and keeps its pin.",
+			authored: authoredClaim,
+			resources: &fakeClusterResources{objects: map[string]*un.Unstructured{
+				"Claim/my-claim":    clusterClaim,
+				"XR/my-claim-abc12": manualBackingXR,
+			}},
+			want: EffectiveComposite{
+				Authored: authoredClaim,
+				Cluster:  clusterClaim,
+				Backing:  manualBackingXR,
+				Effective: tu.NewResource(claimAPIVersion, "XR", "my-claim-abc12").WithUID("backing-uid").
+					WithLabels(map[string]string{LabelClaimName: "my-claim", LabelClaimNamespace: "ns"}).
+					WithSpecField("field", "authored").
+					WithSpecField("claimRef", claimRef).
+					WithSpecField("compositionRef", map[string]any{"name": "comp"}).
+					WithSpecField("compositionRevisionRef", map[string]any{"name": "comp-abc1234"}).
+					WithSpecField("compositionUpdatePolicy", "Manual").
 					WithSpecField("resourceRefs", []any{map[string]any{"apiVersion": "nop/v1", "kind": "Nop", "name": "nop"}}).
 					Build(),
 				IsClaim: true,

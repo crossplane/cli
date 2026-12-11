@@ -41,6 +41,10 @@ const (
 	// SkipUndecodable is a document that has a kind but cannot be decoded as a
 	// manifest.
 	SkipUndecodable
+
+	// SkipUnreadable is a source that could not be read, or has nothing to read:
+	// the document with an Err of a loader created with ReportUnreadable.
+	SkipUnreadable
 )
 
 // Skipped is a document that DecodeDocument, or DecodeDocuments, did not turn
@@ -52,8 +56,9 @@ type Skipped struct {
 	// Reason is why it was skipped.
 	Reason SkipReason
 
-	// Err is the underlying error, for SkipInvalidYAML and SkipUndecodable, and
-	// nil otherwise. It does not say which file it is about: Document does. For
+	// Err is the underlying error, for SkipInvalidYAML, SkipUndecodable and
+	// SkipUnreadable, and nil otherwise. Document identifies the source, which
+	// SkipUnreadable errors may also include in their message. For
 	// SkipUndecodable it can include a dump of the document.
 	Err error
 }

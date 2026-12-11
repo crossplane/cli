@@ -227,9 +227,13 @@ func streamToUnstructured(stream [][]byte, skipPipelineInputs bool) ([]*unstruct
 // each manifest keeps the file of the document, and unless skipPipelineInputs is
 // set, each Composition pipeline step input is also returned as a manifest of its
 // own, with the file of its Composition. It does not fail on a document that the
-// loaders cannot decode, or that is not a manifest: it returns no manifests, and
-// a Skipped that says why.
+// loaders cannot decode, that is not a manifest, or that could not be read (see
+// ReportUnreadable): it returns no manifests, and a Skipped that says why.
 func DecodeDocument(d Document, skipPipelineInputs bool) ([]sourced.Resource, *Skipped) {
+	if d.Err != nil {
+		return nil, &Skipped{Document: d, Reason: SkipUnreadable, Err: d.Err}
+	}
+
 	manifests, err := streamToUnstructured([][]byte{d.Raw}, skipPipelineInputs)
 	if err != nil {
 		return nil, newSkipped(d, err)

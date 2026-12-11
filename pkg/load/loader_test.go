@@ -18,6 +18,7 @@ package load
 
 import (
 	"fmt"
+	"io/fs"
 	"strings"
 	"testing"
 
@@ -710,6 +711,11 @@ spec:
 			args:   args{doc: Document{Source: "a.yaml", Raw: []byte("kind: 5\n")}},
 			want:   want{skipped: &skip{reason: SkipUndecodable, hasErr: true}},
 		},
+		"Unreadable": {
+			reason: "A source that could not be read is skipped, with the error that says why.",
+			args:   args{doc: Document{Source: "a.yaml", Err: fs.ErrPermission}},
+			want:   want{skipped: &skip{reason: SkipUnreadable, hasErr: true}},
+		},
 	}
 
 	for name, tc := range cases {
@@ -743,7 +749,7 @@ spec:
 			}
 
 			// The document says where it was, so that the caller can.
-			if diff := cmp.Diff(tc.args.doc, skipped.Document); diff != "" {
+			if diff := cmp.Diff(tc.args.doc, skipped.Document, cmpopts.EquateErrors()); diff != "" {
 				t.Errorf("%s\nDecodeDocument(...): -want document, +got document:\n%s", tc.reason, diff)
 			}
 		})

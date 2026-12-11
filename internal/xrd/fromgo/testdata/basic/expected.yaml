@@ -1,0 +1,62 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  labels:
+    app.kubernetes.io/part-of: mydb
+  name: xmydbs.example.crossplane.io
+spec:
+  defaultCompositionRef:
+    name: xmydb-aws
+  defaultCompositionUpdatePolicy: Automatic
+  group: example.crossplane.io
+  names:
+    categories:
+    - crossplane
+    kind: XMyDB
+    listKind: XMyDBList
+    plural: xmydbs
+    shortNames:
+    - mydb
+    singular: xmydb
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.version
+      name: VERSION
+      type: string
+    name: v1alpha1
+    referenceable: true
+    schema:
+      openAPIV3Schema:
+        description: XMyDB is a database cluster.
+        properties:
+          spec:
+            description: XMyDBSpec is the desired state of an XMyDB.
+            properties:
+              replicas:
+                description: Replicas the database cluster runs.
+                format: int32
+                maximum: 10
+                minimum: 1
+                type: integer
+              version:
+                default: "17.2"
+                description: Version of the database engine.
+                type: string
+                x-kubernetes-validations:
+                - message: version is immutable
+                  rule: self == oldSelf
+            required:
+            - version
+            type: object
+          status:
+            description: XMyDBStatus is the observed state of an XMyDB.
+            properties:
+              address:
+                description: Address clients connect to.
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true

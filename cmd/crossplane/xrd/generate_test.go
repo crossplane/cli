@@ -17,6 +17,7 @@ limitations under the License.
 package xrd
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -890,6 +891,324 @@ spec:
 			}
 			if diff := cmp.Diff("xekses.aws.u5d.io", xrdObj.Name); diff != "" {
 				t.Errorf("XRD name mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// fakeGoXRD returns a minimal valid XRD like fromgo.Generate would produce.
+func fakeGoXRD(kind, plural string) *v2.CompositeResourceDefinition {
+	return &v2.CompositeResourceDefinition{
+		APIVersion: "apiextensions.crossplane.io/v2",
+		Kind:       "CompositeResourceDefinition",
+		Name:       plural + ".example.crossplane.io",
+		Spec: v2.CompositeResourceDefinitionSpec{
+			Group: "example.crossplane.io",
+			Scope: v2.CompositeResourceScopeNamespaced,
+			Names: extv1.CustomResourceDefinitionNames{
+				Kind:   kind,
+				Plural: plural,
+			},
+			Versions: []v2.CompositeResourceDefinitionVersion{
+				{Name: "v1alpha1", Served: true, Referenceable: true},
+			},
+		},
+	}
+}
+
+func TestGenerateCmdRunFromGo(t *testing.T) {
+	type args struct {
+		xrds        []*v2.CompositeResourceDefinition
+		path        string
+		plural      string
+		preExisting map[string]string
+		replace     bool
+	}
+
+	type want struct {
+		files        []string
+		errSubstring string
+	}
+
+	cases := map[string]struct {
+		args args
+		want want
+	}{
+		"WritesOneFilePerXRD": {
+			args: args{
+				xrds: []*v2.CompositeResourceDefinition{
+					fakeGoXRD("XMyDB", "xmydbs"),
+					fakeGoXRD("XCluster", "xclusters"),
+				},
+			},
+			want: want{
+				files: []string{"xmydbs/definition.yaml", "xclusters/definition.yaml"},
+			},
+		},
+		"PathWithMultipleXRDsErrors": {
+			args: args{
+				xrds: []*v2.CompositeResourceDefinition{
+					fakeGoXRD("XMyDB", "xmydbs"),
+					fakeGoXRD("XCluster", "xclusters"),
+				},
+				path: "custom/definition.yaml",
+			},
+			want: want{
+				errSubstring: "--path can only be used when exactly one XRD is generated",
+			},
+		},
+		"PluralWithMultipleXRDsErrors": {
+			args: args{
+				xrds: []*v2.CompositeResourceDefinition{
+					fakeGoXRD("XMyDB", "xmydbs"),
+					fakeGoXRD("XCluster", "xclusters"),
+				},
+				plural: "databases",
+			},
+			want: want{
+				errSubstring: "--plural can only be used when exactly one XRD is generated",
+			},
+		},
+		"PluralOverridesNameAndPath": {
+			args: args{
+				xrds:   []*v2.CompositeResourceDefinition{fakeGoXRD("Postgres", "postgres")},
+				plural: "postgreses",
+			},
+			want: want{
+				files: []string{"postgreses/definition.yaml"},
+			},
+		},
+		"ExistingFileWithoutReplaceWritesNothing": {
+			args: args{
+				xrds: []*v2.CompositeResourceDefinition{
+					fakeGoXRD("XMyDB", "xmydbs"),
+					fakeGoXRD("XCluster", "xclusters"),
+				},
+				preExisting: map[string]string{"xclusters/definition.yaml": "old content"},
+			},
+			want: want{
+				errSubstring: "already exists",
+			},
+		},
+		"ExistingFileWithReplaceOverwrites": {
+			args: args{
+				xrds:        []*v2.CompositeResourceDefinition{fakeGoXRD("XMyDB", "xmydbs")},
+				preExisting: map[string]string{"xmydbs/definition.yaml": "old content"},
+				replace:     true,
+			},
+			want: want{
+				files: []string{"xmydbs/definition.yaml"},
+			},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			projFS := afero.NewMemMapFs()
+			apisFS := afero.NewBasePathFs(projFS, "apis")
+			for path, content := range tc.args.preExisting {
+				if err := afero.WriteFile(apisFS, path, []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			cmd := &GenerateCmd{
+				File:    "apis/go",
+				From:    "go",
+				Path:    tc.args.path,
+				Plural:  tc.args.plural,
+				Replace: tc.args.replace,
+				projFS:  projFS,
+				apisFS:  apisFS,
+				relFile: "apis/go",
+				generateFromGo: func(_ string, _ bool) ([]*v2.CompositeResourceDefinition, []string, error) {
+					return tc.args.xrds, nil, nil
+				},
+			}
+
+			err := cmd.Run(newKongContext(t))
+
+			if tc.want.errSubstring != "" {
+				if err == nil {
+					t.Fatalf("expected error containing %q, got nil", tc.want.errSubstring)
+				}
+				if !strings.Contains(err.Error(), tc.want.errSubstring) {
+					t.Fatalf("error = %q, want substring %q", err.Error(), tc.want.errSubstring)
+				}
+
+				// Nothing may have been written or changed.
+				for path, content := range tc.args.preExisting {
+					data, err := afero.ReadFile(apisFS, path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if string(data) != content {
+						t.Errorf("pre-existing file %s changed unexpectedly", path)
+					}
+				}
+				files, err := afero.Glob(apisFS, "*/definition.yaml")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(files) != len(tc.args.preExisting) {
+					t.Errorf("expected no new files, found %v", files)
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			for _, path := range tc.want.files {
+				data, err := afero.ReadFile(apisFS, path)
+				if err != nil {
+					t.Fatalf("expected file %s: %v", path, err)
+				}
+
+				var xrdObj v2.CompositeResourceDefinition
+				if err := yaml.Unmarshal(data, &xrdObj); err != nil {
+					t.Fatalf("failed to unmarshal %s: %v", path, err)
+				}
+				if got := xrdObj.Annotations["xrd.crossplane.io/generated-from"]; got != "apis/go" {
+					t.Errorf("%s: generated-from annotation = %q, want %q", path, got, "apis/go")
+				}
+				if tc.args.plural != "" && xrdObj.Spec.Names.Plural != tc.args.plural {
+					t.Errorf("%s: plural = %q, want %q", path, xrdObj.Spec.Names.Plural, tc.args.plural)
+				}
+			}
+		})
+	}
+}
+
+func TestGenerateCmdCheckFromGo(t *testing.T) {
+	// marshalFakeXRD renders an XRD the way runFromGo writes it to disk,
+	// including the provenance annotation.
+	marshalFakeXRD := func(t *testing.T, xrdObj *v2.CompositeResourceDefinition, source string) []byte {
+		t.Helper()
+		xrdObj.Annotations = map[string]string{"xrd.crossplane.io/generated-from": source}
+		data, err := marshalXRD(xrdObj)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+
+	type args struct {
+		onDisk func(t *testing.T) map[string][]byte
+	}
+
+	type want struct {
+		errSubstring string
+		stdoutSubstr string
+	}
+
+	cases := map[string]struct {
+		args args
+		want want
+	}{
+		"UpToDate": {
+			args: args{
+				onDisk: func(t *testing.T) map[string][]byte {
+					t.Helper()
+					return map[string][]byte{
+						"xmydbs/definition.yaml": marshalFakeXRD(t, fakeGoXRD("XMyDB", "xmydbs"), "apis/go"),
+					}
+				},
+			},
+			want: want{
+				stdoutSubstr: "up to date",
+			},
+		},
+		"Drifted": {
+			args: args{
+				onDisk: func(t *testing.T) map[string][]byte {
+					t.Helper()
+					stale := fakeGoXRD("XMyDB", "xmydbs")
+					stale.Spec.Group = "old.crossplane.io"
+					return map[string][]byte{
+						"xmydbs/definition.yaml": marshalFakeXRD(t, stale, "apis/go"),
+					}
+				},
+			},
+			want: want{
+				errSubstring: "out of date",
+				stdoutSubstr: "xmydbs/definition.yaml is out of date",
+			},
+		},
+		"Missing": {
+			args: args{
+				onDisk: func(_ *testing.T) map[string][]byte { return nil },
+			},
+			want: want{
+				errSubstring: "out of date",
+				stdoutSubstr: "xmydbs/definition.yaml: missing",
+			},
+		},
+		"Orphaned": {
+			args: args{
+				onDisk: func(t *testing.T) map[string][]byte {
+					t.Helper()
+					return map[string][]byte{
+						"xmydbs/definition.yaml": marshalFakeXRD(t, fakeGoXRD("XMyDB", "xmydbs"), "apis/go"),
+						"xolds/definition.yaml":  marshalFakeXRD(t, fakeGoXRD("XOld", "xolds"), "apis/go"),
+					}
+				},
+			},
+			want: want{
+				errSubstring: "out of date",
+				stdoutSubstr: "xolds/definition.yaml: orphaned",
+			},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			projFS := afero.NewMemMapFs()
+			apisFS := afero.NewBasePathFs(projFS, "apis")
+			for path, data := range tc.args.onDisk(t) {
+				if err := afero.WriteFile(apisFS, path, data, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			cmd := &GenerateCmd{
+				File:    "apis/go",
+				From:    "go",
+				Check:   true,
+				projFS:  projFS,
+				apisFS:  apisFS,
+				relFile: "apis/go",
+				generateFromGo: func(_ string, _ bool) ([]*v2.CompositeResourceDefinition, []string, error) {
+					return []*v2.CompositeResourceDefinition{fakeGoXRD("XMyDB", "xmydbs")}, nil, nil
+				},
+			}
+
+			k := newKongContext(t)
+			err := cmd.Run(k)
+
+			stdout := k.Stdout.(*bytes.Buffer).String()
+			if !strings.Contains(stdout, tc.want.stdoutSubstr) {
+				t.Errorf("stdout = %q, want substring %q", stdout, tc.want.stdoutSubstr)
+			}
+
+			if tc.want.errSubstring == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want.errSubstring) {
+				t.Fatalf("error = %v, want substring %q", err, tc.want.errSubstring)
+			}
+
+			// --check must never write anything.
+			files, globErr := afero.Glob(apisFS, "*/definition.yaml")
+			if globErr != nil {
+				t.Fatal(globErr)
+			}
+			if len(files) != len(tc.args.onDisk(t)) {
+				t.Errorf("--check changed the filesystem: %v", files)
 			}
 		})
 	}

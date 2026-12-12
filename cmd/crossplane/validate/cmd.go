@@ -29,6 +29,7 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 
+	"github.com/crossplane/cli/v2/cmd/crossplane/common"
 	"github.com/crossplane/cli/v2/pkg/load"
 	pkgvalidate "github.com/crossplane/cli/v2/pkg/validate"
 	"github.com/crossplane/cli/v2/pkg/validate/output"
@@ -71,6 +72,8 @@ func (f *rendererFlag) Decode(ctx *kong.DecodeContext) error {
 
 // Cmd arguments and flags for render subcommand.
 type Cmd struct {
+	common.GitFlags
+
 	// Arguments.
 	Extensions string `arg:"" help:"Extension sources as a comma-separated list of files, directories, or '-' for standard input."`
 	Resources  string `arg:"" help:"Resource sources as a comma-separated list of files, directories, or '-' for standard input."`
@@ -84,9 +87,10 @@ type Cmd struct {
 	// "enum" tag would normally enforce — but enum doesn't apply to
 	// MapperValue-backed fields. The help text is the user-facing list
 	// of valid values.
-	Output             rendererFlag `default:"text"                        help:"Output format for validation results (text, json, or yaml)."                                                                                                                                                                                                  short:"o"`
+	Output             rendererFlag `default:"text"                                                                                                                                                              help:"Output format for validation results (text, json, or yaml)."                                                                                                                                                                                                  short:"o"`
+	ProjectFile        string       `help:"Path to a project file or package metadata file (crossplane.yaml) whose dependencies provide additional schemas. Autodetected in the working directory when omitted." optional:""                                                                                                                                                                                                                                                         predictor:"yaml_file" short:"f" type:"path"`
 	SkipSuccessResults bool         `help:"Skip printing success results."`
-	UpdateCache        bool         `default:"false"                       help:"Update cached schemas by downloading the latest version that satisfies a constraint. May be useful if you are using semantic version constraints and want to get the latest version, but this slows down the cache lookup due to the required network calls."`
+	UpdateCache        bool         `default:"false"                                                                                                                                                             help:"Update cached schemas by downloading the latest version that satisfies a constraint. May be useful if you are using semantic version constraints and want to get the latest version, but this slows down the cache lookup due to the required network calls."`
 
 	fs afero.Fs
 }
@@ -120,6 +124,16 @@ func (c *Cmd) Run(k *kong.Context, _ logging.Logger) error {
 	if err != nil {
 		return errors.Wrapf(err, "cannot load extensions from %q", c.Extensions)
 	}
+
+	// Honor the dependencies of the enclosing project or configuration, so
+	// schemas added with `crossplane dependency add` don't have to be
+	// copied in as extensions by hand.
+	projectExtensions, err := c.loadProjectExtensions(context.Background())
+	if err != nil {
+		return errors.Wrap(err, "cannot load project dependencies")
+	}
+
+	extensions = append(extensions, projectExtensions...)
 
 	// Load all resources
 	resourceLoader, err := load.NewLoader(c.Resources)

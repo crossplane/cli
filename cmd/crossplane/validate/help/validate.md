@@ -109,6 +109,33 @@ schemas/
 crossplane resource validate schemas/ resources.yaml
 ```
 
+## Validate using project dependencies
+
+When run inside a project, `validate` also uses the project's dependencies as
+schema sources, so there's no need to copy CRDs locally or list packages as
+extensions by hand. It autodetects `crossplane-project.yaml` (or a
+`crossplane.yaml` package metadata file) in the working directory; use
+`--project-file`/`-f` to point at one elsewhere.
+
+Add dependencies with `crossplane dependency add`:
+
+```shell
+# A Crossplane package: validated via the package cache.
+crossplane dependency add xpkg.crossplane.io/crossplane-contrib/provider-aws-iam:v2.0.0
+
+# CRDs of non-Crossplane operators, from a URL, git repository, or local path.
+crossplane dependency add https://raw.githubusercontent.com/CustomResourceDefinition/catalog/main/crds/argoproj.io/appproject_v1alpha1.yaml
+crossplane dependency add ./crds
+```
+
+Then validate rendered resources against them:
+
+```shell
+crossplane composition render xr.yaml composition.yaml --include-full-xr | \
+    crossplane resource validate apis/ -
+```
+
+
 ## Examples
 
 Validate resources against extensions in extensions.yaml:

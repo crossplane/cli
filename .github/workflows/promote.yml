@@ -145,18 +145,28 @@ jobs:
       - name: Determine Target Directory
         id: target
         run: |
+          shopt -s extglob
           VERSION="${{ needs.promote.outputs.version }}"
-          MINOR_VERSION="${VERSION%.*}"
-          echo "dir=content/cli/${MINOR_VERSION#v}" >> "$GITHUB_OUTPUT"
+          MINOR_VERSION="${VERSION%"${VERSION/v+([0-9]).+([0-9])/}"}"
+          echo "minor_version=${MINOR_VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Generate and check docs
         env:
-          TARGET_DIR: ${{ steps.target.outputs.dir }}
+          MINOR_VERSION: ${{ steps.target.outputs.minor_version }}
         run: |
-          mkdir -p "docs/${TARGET_DIR}"
-          bin/crossplane config set features.enableAlpha true
-          bin/crossplane generate-docs -o "docs/${TARGET_DIR}/command-reference.md"
           cd docs
+
+          # If this is the first release of a new minor version, seed its
+          # directory from the master version.
+          TARGET_DIR="content/cli/${MINOR_VERSION}"
+          if [[ ! -d "${TARGET_DIR}" ]]; then
+            mkdir -p "${TARGET_DIR}"
+            cp -R content/cli/master/* "${TARGET_DIR}/"
+            sed -i "s/version: \"master\"/version: \"${MINOR_VERSION#v}\"/" "${TARGET_DIR}/_index.md"
+          fi
+
+          ../bin/crossplane config set features.enableAlpha true
+          ../bin/crossplane generate-docs -o "${TARGET_DIR}/command-reference.md"
           if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then
             echo "docs-changed=true" >> "$GITHUB_ENV"
           fi
@@ -177,10 +187,10 @@ jobs:
         with:
           token: ${{ steps.generate-token.outputs.token }}
           path: docs
-          commit-message: "docs(cli): auto-update command reference for ${{ steps.target.outputs.dir }} (${{ inputs.version }})"
+          commit-message: "docs(cli): auto-update command reference for ${{ steps.target.outputs.minor_version }} (${{ inputs.version }})"
           author: cli-docs-bot <info@crossplane.io>
           signoff: true
-          title: "docs(cli): auto-update command reference for ${{ steps.target.outputs.dir }} (${{ inputs.version }})"
+          title: "docs(cli): auto-update command reference for ${{ steps.target.outputs.minor_version }} (${{ inputs.version }})"
           body: |
             Auto-generated CLI command reference update.
 

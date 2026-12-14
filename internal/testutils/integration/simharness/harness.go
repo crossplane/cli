@@ -51,20 +51,17 @@ import (
 	"github.com/alecthomas/kong"
 	"k8s.io/client-go/rest"
 
-	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 
 	"github.com/crossplane/cli/v2/cmd/crossplane/composition"
 	"github.com/crossplane/cli/v2/cmd/crossplane/project"
 	"github.com/crossplane/cli/v2/cmd/crossplane/xr"
 	"github.com/crossplane/cli/v2/internal/config"
-	dp "github.com/crossplane/cli/v2/internal/diff/diffprocessor"
 	"github.com/crossplane/cli/v2/internal/diff/ref"
 	tu "github.com/crossplane/cli/v2/internal/diff/testutils"
 	"github.com/crossplane/cli/v2/internal/docker"
-	"github.com/crossplane/cli/v2/internal/exitcode"
 	"github.com/crossplane/cli/v2/internal/simulate"
-	"github.com/crossplane/cli/v2/internal/terminal"
+	"github.com/crossplane/cli/v2/internal/testutils/integration/clitest"
 	clixpkg "github.com/crossplane/cli/v2/internal/xpkg"
 )
 
@@ -226,62 +223,36 @@ func RunSimulateArgvWith(t *testing.T, cfg *rest.Config, argv []string, hooks *s
 		Composition composition.Cmd `cmd:""`
 		XR          xr.Cmd          `cmd:""`
 	}
-	parser, err := kong.New(&cli,
-		kong.Name("crossplane"),
-		kong.Vars{"project_file": clixpkg.ProjectFile},
-		kong.Writers(stdout, stderr),
-		kong.Exit(func(int) { t.Fatal("kong tried to exit the test binary") }),
-		kong.BindTo(t.Context(), (*context.Context)(nil)),
-		kong.BindTo(tu.TestLogger(t, true), (*logging.Logger)(nil)),
-		kong.BindTo(terminal.NewNopSpinnerPrinter(), (*terminal.SpinnerPrinter)(nil)),
-		kong.Bind(&config.Config{}),
-	)
-	if err != nil {
-		t.Fatalf("failed to create kong parser: %v", err)
-	}
-
-	kctx, err := parser.Parse(argv)
-	if err != nil {
-		// Exit as main does: print the error and use its ExitCoder's code or 1.
-		parser.Errorf("%s", err)
-
-		var ec kong.ExitCoder
-		if errors.As(err, &ec) {
-			return ec.ExitCode(), err
-		}
-
-		return dp.ExitCodeToolError, err
-	}
 
 	// Inject the case's cluster in place of the kubeconfig, and render the
 	// way the diff tests did: with the local crossplane binary
 	// when there is one, and colorized unless --no-color.
 	hooks.RESTConfig = cfg
 	hooks.Terminal = true
-	cli.Project.Simulate.Hooks = hooks
-	cli.Composition.Simulate.Hooks = hooks
-	cli.XR.Simulate.Hooks = hooks
 
-	err = kctx.Run()
-	// Exit as main does: a silent ExitError, such as changes found, exits
-	// with its code and prints nothing; any other error is printed the way
-	// FatalIfErrorf does and exits with its ExitCoder's code or 1.
-	if code, ok := exitcode.SilentExit(err); ok {
-		return code, nil
-	}
-	if err != nil {
-		parser.Errorf("%s", err)
+	res := clitest.Run(t, &cli, argv,
+		clitest.WithKongOptions(
+			kong.Vars{"project_file": clixpkg.ProjectFile},
+			kong.BindTo(tu.TestLogger(t, true), (*logging.Logger)(nil)),
+			kong.Bind(&config.Config{}),
+		),
+		clitest.WithBeforeRun(func() {
+			cli.Project.Simulate.Hooks = hooks
+			cli.Composition.Simulate.Hooks = hooks
+			cli.XR.Simulate.Hooks = hooks
+		}),
+	)
+
+	// What the command wrote goes where the case asked for it.
+	if _, err := io.WriteString(stdout, res.Stdout); err != nil {
+		t.Fatalf("cannot write the standard output of the case: %v", err)
 	}
 
-	var ec kong.ExitCoder
-	switch {
-	case err == nil:
-		return 0, nil
-	case errors.As(err, &ec):
-		return ec.ExitCode(), err
-	default:
-		return dp.ExitCodeToolError, err
+	if _, err := io.WriteString(stderr, res.Stderr); err != nil {
+		t.Fatalf("cannot write the standard error of the case: %v", err)
 	}
+
+	return res.Code, res.Err
 }
 
 // DockerAvailable reports whether the local Docker daemon answers, which

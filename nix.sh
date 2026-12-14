@@ -134,6 +134,14 @@ extra-substituters = https://crossplane.cachix.org
 extra-trusted-public-keys = crossplane.cachix.org-1:NJluVUN9TX0rY/zAxHYaT19Y5ik4ELH4uFuxje+62d4=
 "
 
+# On macOS with ARM64, Docker's Linux VM can reject Nix's seccomp BPF syscall filter with
+# EINVAL when setting up the build sandbox.
+if [ "$(uname -s)" = "Darwin" ]; then
+	NIX_CONFIG="${NIX_CONFIG}
+filter-syscalls = false
+"
+fi
+
 # Only allocate a TTY if stdout is a terminal. TTY mode corrupts binary
 # output. The -i flag keeps stdin open for interactive commands like 'nix
 # develop'.
@@ -169,6 +177,7 @@ if [ -n "${DOCS_DIR:-}" ]; then
 	fi
 	docs_dir=$(cd "${DOCS_DIR}" && pwd -P)
 	DOCS_FLAGS=(-e "DOCS_DIR=${docs_dir}" -v "${docs_dir}:${docs_dir}")
+fi
 
 # Pass through a custom CA bundle (e.g. for corporate TLS-inspecting proxies)
 # when NIX_SSL_CERT_FILE or SSL_CERT_FILE points to a regular file on the host.

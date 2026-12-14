@@ -177,6 +177,7 @@ if [ -n "${DOCS_DIR:-}" ]; then
 	fi
 	docs_dir=$(cd "${DOCS_DIR}" && pwd -P)
 	DOCS_FLAGS=(-e "DOCS_DIR=${docs_dir}" -v "${docs_dir}:${docs_dir}")
+fi
 
 # Pass through a custom CA bundle (e.g. for corporate TLS-inspecting proxies)
 # when NIX_SSL_CERT_FILE or SSL_CERT_FILE points to a regular file on the host.

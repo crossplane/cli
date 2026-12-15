@@ -245,9 +245,12 @@ func (r *CompositeResolver) synthesizeBackingXR(ctx context.Context, claim *cmp.
 	return xr.GetUnstructured(), nil
 }
 
-// isManualPolicy reports whether xr's compositionUpdatePolicy is Manual.
+// isManualPolicy reports whether xr, a claim's backing XR, has a Manual compositionUpdatePolicy. It
+// reads at the legacy paths: only a LegacyCluster XRD may offer claims (the XRD CRD's v1 schema rule
+// `self.scope == 'LegacyCluster' || !has(self.claimNames)`, and its v2 rule `!has(self.claimNames)`),
+// so a backing XR holds the policy at spec, and a spec.crossplane field is the user's own.
 func isManualPolicy(xr *un.Unstructured) (bool, error) {
-	policy, err := xp.XRUpdatePolicy(xr.Object, xr.GetAPIVersion())
+	policy, err := xp.XRUpdatePolicy(xr.Object, xp.CrossplaneAPIExtGroupV1)
 	return policy == compositionUpdatePolicyManual, err
 }
 

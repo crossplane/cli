@@ -1565,7 +1565,8 @@ func TestDefaultCompositionClient_ResolveCompositionFromRevisions(t *testing.T) 
 			},
 		}).Build()
 
-	v2XRD := tu.NewResource(CrossplaneAPIExtGroupV1, CompositeResourceDefinitionKind, "xr1s.example.org").
+	v2XRD := tu.NewResource(CrossplaneAPIExtGroupV2, CompositeResourceDefinitionKind, "xr1s.example.org").
+		WithSpecField("scope", "Namespaced").
 		WithSpecField("group", "example.org").
 		WithSpecField("names", map[string]any{
 			"kind": "XR1",
@@ -1577,6 +1578,12 @@ func TestDefaultCompositionClient_ResolveCompositionFromRevisions(t *testing.T) 
 				"referenceable": true,
 			},
 		}).Build()
+
+	// A v2 XRD of LegacyCluster scope, whose composites Crossplane reads at spec only, so
+	// spec.crossplane can hold business fields.
+	legacyClusterXRD := tu.NewResource(CrossplaneAPIExtGroupV2, CompositeResourceDefinitionKind, "xr1s.example.org").
+		WithSpecField("scope", "LegacyCluster").
+		Build()
 
 	tests := map[string]struct {
 		reason          string
@@ -1607,6 +1614,37 @@ func TestDefaultCompositionClient_ResolveCompositionFromRevisions(t *testing.T) 
 				Build(),
 			wantRevision: "test-comp-rev2",
 			expectError:  false,
+		},
+		"LegacyClusterReadsSpecRevisionRef": {
+			reason: "A composite of a LegacyCluster v2 XRD is pinned by spec.compositionRevisionRef, not a business field at spec.crossplane.compositionRevisionRef",
+			xrd:    legacyClusterXRD,
+			res: tu.NewResource("example.org/v1", "XR1", "my-xr").
+				WithSpecField("crossplane", map[string]any{"compositionRevisionRef": "business"}).
+				WithSpecField("compositionRevisionRef", map[string]any{"name": "test-comp-rev1"}).
+				WithSpecField("compositionUpdatePolicy", "Manual").
+				Build(),
+			compositionName: "test-comp",
+			mockResource: tu.NewMockResourceClient().
+				WithSuccessfulInitialize().
+				WithResourcesExist(toUnstructured(rev1)).
+				Build(),
+			wantRevision: "test-comp-rev1",
+		},
+		"LegacyClusterReadsSpecUpdatePolicy": {
+			reason: "A composite of a LegacyCluster v2 XRD takes its update policy from spec, not a business field at spec.crossplane.compositionUpdatePolicy",
+			xrd:    legacyClusterXRD,
+			res: tu.NewResource("example.org/v1", "XR1", "my-xr").
+				WithSpecField("crossplane", map[string]any{"compositionUpdatePolicy": int64(3)}).
+				WithSpecField("compositionUpdatePolicy", "Automatic").
+				Build(),
+			compositionName: "test-comp",
+			mockResource: tu.NewMockResourceClient().
+				WithSuccessfulInitialize().
+				WithResourcesFoundByLabel([]*un.Unstructured{
+					toUnstructured(rev1), toUnstructured(rev2),
+				}, LabelCompositionName, "test-comp").
+				Build(),
+			wantRevision: "test-comp-rev2",
 		},
 		"ManualPolicyWithRevisionRefUsesSpecifiedRevision": {
 			reason: "Should use specified revision when update policy is Manual with revision ref",
@@ -1694,6 +1732,27 @@ func TestDefaultCompositionClient_ResolveCompositionFromRevisions(t *testing.T) 
 				Build(),
 			wantRevision: "test-comp-rev2",
 			expectError:  false,
+		},
+		"V2XRWithManualPolicyPinnedRevision": {
+			reason: "Should use the pinned revision a Namespaced v2 XR names at spec.crossplane",
+			xrd:    v2XRD,
+			res: tu.NewResource("example.org/v2", "XR1", "my-xr").
+				WithSpecField("crossplane", map[string]any{
+					"compositionRef": map[string]any{
+						"name": "test-comp",
+					},
+					"compositionUpdatePolicy": "Manual",
+					"compositionRevisionRef": map[string]any{
+						"name": "test-comp-rev1",
+					},
+				}).
+				Build(),
+			compositionName: "test-comp",
+			mockResource: tu.NewMockResourceClient().
+				WithSuccessfulInitialize().
+				WithResourcesExist(toUnstructured(rev1)).
+				Build(),
+			wantRevision: "test-comp-rev1",
 		},
 		"NoRevisionsFoundFallsBackToNil": {
 			reason: "Should return nil when no revisions exist (unpublished composition)",

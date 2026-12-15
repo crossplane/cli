@@ -966,12 +966,13 @@ func (b *MockDefinitionClientBuilder) WithV1XRDForXR() *MockDefinitionClientBuil
 	})
 }
 
-// WithV2XRDForXR sets the GetXRDForXR behavior to return a v1 XRD.
+// WithV2XRDForXR sets the GetXRDForXR behavior to return a Namespaced v2 XRD.
 func (b *MockDefinitionClientBuilder) WithV2XRDForXR() *MockDefinitionClientBuilder {
 	return b.WithGetXRDForXR(func(_ context.Context, _ schema.GroupVersionKind) (*un.Unstructured, error) {
 		return &un.Unstructured{
 			Object: map[string]any{
 				"apiVersion": "apiextensions.crossplane.io/v2",
+				"spec":       map[string]any{"scope": "Namespaced"},
 			},
 		}, nil
 	})

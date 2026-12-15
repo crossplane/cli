@@ -40,6 +40,8 @@ func TestDefaultCompositionClient_FindMatchingComposition(t *testing.T) {
 		// revisionName is the CompositionRevision the composition comes from; empty when none applies.
 		revisionName string
 		err          error
+		// errIs, when set, must hold for the error: the cause survives wrapping.
+		errIs func(error) bool
 	}
 
 	// Create test compositions
@@ -228,6 +230,7 @@ func TestDefaultCompositionClient_FindMatchingComposition(t *testing.T) {
 			mockResource: *tu.NewMockResourceClient().
 				WithSuccessfulInitialize().
 				WithEmptyListResources().
+				WithResourceNotFound().
 				Build(),
 			mockDef: *tu.NewMockDefinitionClient().
 				WithSuccessfulInitialize().
@@ -249,6 +252,196 @@ func TestDefaultCompositionClient_FindMatchingComposition(t *testing.T) {
 			},
 			want: want{
 				err: errors.Errorf("composition non-existent-comp referenced in example.org/v1, Kind=XR1/my-xr not found"),
+			},
+		},
+		"ReferencedCompositionGetFails": {
+			reason: "Should keep the cause, not report not found, when getting the referenced composition fails otherwise",
+			mockResource: *tu.NewMockResourceClient().
+				WithSuccessfulInitialize().
+				WithEmptyListResources().
+				WithGetResourceError(apierrors.NewForbidden(schema.GroupResource{Group: "apiextensions.crossplane.io", Resource: "compositions"}, "non-existent-comp", errors.New("denied"))).
+				Build(),
+			mockDef: *tu.NewMockDefinitionClient().
+				WithSuccessfulInitialize().
+				WithV1XRDForXR().
+				Build(),
+			args: args{
+				ctx: t.Context(),
+				res: func() *un.Unstructured {
+					xr := tu.NewResource("example.org/v1", "XR1", "my-xr").Build()
+					_ = un.SetNestedField(xr.Object, "non-existent-comp", "spec", "compositionRef", "name")
+
+					return xr
+				}(),
+			},
+			want: want{
+				err:   errors.Errorf(`cannot resolve the composition referenced in example.org/v1, Kind=XR1/my-xr: cannot get composition non-existent-comp: compositions.apiextensions.crossplane.io "non-existent-comp" is forbidden: denied`),
+				errIs: apierrors.IsForbidden,
+			},
+		},
+		"MalformedCompositionRef": {
+			reason: "Should fail, naming the field, on a compositionRef name that is not a string",
+			mockResource: *tu.NewMockResourceClient().
+				WithSuccessfulInitialize().
+				WithEmptyListResources().
+				Build(),
+			mockDef: *tu.NewMockDefinitionClient().
+				WithSuccessfulInitialize().
+				WithV1XRDForXR().
+				Build(),
+			fields: fields{
+				compositions: map[string]*apiextensionsv1.Composition{
+					"existing-comp": matchingComp,
+				},
+			},
+			args: args{
+				ctx: t.Context(),
+				res: func() *un.Unstructured {
+					xr := tu.NewResource("example.org/v1", "XR1", "my-xr").Build()
+					_ = un.SetNestedField(xr.Object, int64(3), "spec", "compositionRef", "name")
+
+					return xr
+				}(),
+			},
+			want: want{
+				err: errors.New(`cannot read compositionRef for example.org/v1, Kind=XR1/my-xr: field "spec.compositionRef.name" is not a string (found int64)`),
+			},
+		},
+		"CompositionRefNotAnObject": {
+			reason: "Should fail, keeping the accessor's error, on a compositionRef that is not an object",
+			mockResource: *tu.NewMockResourceClient().
+				WithSuccessfulInitialize().
+				WithEmptyListResources().
+				Build(),
+			mockDef: *tu.NewMockDefinitionClient().
+				WithSuccessfulInitialize().
+				WithV1XRDForXR().
+				Build(),
+			fields: fields{
+				compositions: map[string]*apiextensionsv1.Composition{
+					"existing-comp": matchingComp,
+				},
+			},
+			args: args{
+				ctx: t.Context(),
+				res: func() *un.Unstructured {
+					xr := tu.NewResource("example.org/v1", "XR1", "my-xr").Build()
+					_ = un.SetNestedField(xr.Object, "foo", "spec", "compositionRef")
+
+					return xr
+				}(),
+			},
+			want: want{
+				err: errors.New(`cannot read compositionRef for example.org/v1, Kind=XR1/my-xr: field "spec.compositionRef.name" is not a string: .spec.compositionRef.name accessor error: foo is of the type string, expected map[string]interface{}`),
+			},
+		},
+		"MalformedSelectorLabel": {
+			reason: "Should fail, naming the field, on a compositionSelector label that is not a string",
+			mockResource: *tu.NewMockResourceClient().
+				WithSuccessfulInitialize().
+				WithEmptyListResources().
+				Build(),
+			mockDef: *tu.NewMockDefinitionClient().
+				WithSuccessfulInitialize().
+				WithV1XRDForXR().
+				Build(),
+			fields: fields{
+				compositions: map[string]*apiextensionsv1.Composition{
+					"existing-comp": matchingComp,
+				},
+			},
+			args: args{
+				ctx: t.Context(),
+				res: func() *un.Unstructured {
+					xr := tu.NewResource("example.org/v1", "XR1", "my-xr").Build()
+					_ = un.SetNestedField(xr.Object, map[string]any{"app": "a", "zone": int64(4), "tier": int64(3)}, "spec", "compositionSelector", "matchLabels")
+
+					return xr
+				}(),
+			},
+			want: want{
+				err: errors.New(`cannot read compositionSelector for example.org/v1, Kind=XR1/my-xr: field "spec.compositionSelector.matchLabels" is not an object of string labels: label "tier" is not a string (found int64)`),
+			},
+		},
+		"EnforcedCompositionRef": {
+			reason: "Should return the XRD's enforcedCompositionRef over the resource's compositionRef",
+			mockResource: *tu.NewMockResourceClient().
+				WithSuccessfulInitialize().
+				WithEmptyListResources().
+				Build(),
+			mockDef: *tu.NewMockDefinitionClient().
+				WithSuccessfulInitialize().
+				WithXRDForXR(xrdWithRefs(CrossplaneAPIExtGroupV2, "enforcedCompositionRef", "referenced-comp")).
+				Build(),
+			fields: fields{
+				compositions: map[string]*apiextensionsv1.Composition{
+					"matching-comp":   matchingComp,
+					"referenced-comp": referencedComp,
+				},
+			},
+			args: args{
+				ctx: t.Context(),
+				res: tu.NewResource("example.org/v1", "XR1", "my-xr").
+					WithSpecField("crossplane", map[string]any{"compositionRef": map[string]any{"name": "matching-comp"}}).
+					Build(),
+			},
+			want: want{
+				composition: referencedComp,
+			},
+		},
+		"DefaultCompositionRefResolvesRevision": {
+			reason: "Should resolve the revision of the XRD's defaultCompositionRef, as for a compositionRef",
+			mockResource: *tu.NewMockResourceClient().
+				WithSuccessfulInitialize().
+				WithResourcesFoundByLabel([]*un.Unstructured{
+					tu.NewResource(CrossplaneAPIExtGroupV1, "CompositionRevision", "referenced-comp-abc1234").
+						WithLabels(map[string]string{LabelCompositionName: "referenced-comp"}).
+						WithSpecField("revision", int64(1)).
+						WithSpecField("compositeTypeRef", map[string]any{"apiVersion": "example.org/v1", "kind": "XR1"}).
+						Build(),
+				}, LabelCompositionName, "referenced-comp").
+				Build(),
+			mockDef: *tu.NewMockDefinitionClient().
+				WithSuccessfulInitialize().
+				WithXRDForXR(xrdWithRefs(CrossplaneAPIExtGroupV1, "defaultCompositionRef", "referenced-comp")).
+				Build(),
+			fields: fields{
+				compositions: map[string]*apiextensionsv1.Composition{
+					"matching-comp":   matchingComp,
+					"referenced-comp": referencedComp,
+				},
+			},
+			args: args{
+				ctx: t.Context(),
+				res: tu.NewResource("example.org/v1", "XR1", "my-xr").Build(),
+			},
+			want: want{
+				composition:  referencedComp,
+				revisionName: "referenced-comp-abc1234",
+			},
+		},
+		"DefaultCompositionRefNotFound": {
+			reason: "Should name the XRD's defaultCompositionRef when the composition it names doesn't exist",
+			mockResource: *tu.NewMockResourceClient().
+				WithSuccessfulInitialize().
+				WithEmptyListResources().
+				WithResourceNotFound().
+				Build(),
+			mockDef: *tu.NewMockDefinitionClient().
+				WithSuccessfulInitialize().
+				WithXRDForXR(xrdWithRefs(CrossplaneAPIExtGroupV1, "defaultCompositionRef", "non-existent-comp")).
+				Build(),
+			fields: fields{
+				compositions: map[string]*apiextensionsv1.Composition{
+					"matching-comp": matchingComp,
+				},
+			},
+			args: args{
+				ctx: t.Context(),
+				res: tu.NewResource("example.org/v1", "XR1", "my-xr").Build(),
+			},
+			want: want{
+				err: errors.Errorf("composition non-existent-comp referenced in the XRD defaultCompositionRef for example.org/v1, Kind=XR1/my-xr not found"),
 			},
 		},
 		"CompositionSelectorMatch": {
@@ -364,6 +557,7 @@ func TestDefaultCompositionClient_FindMatchingComposition(t *testing.T) {
 			mockResource: *tu.NewMockResourceClient().
 				WithSuccessfulInitialize().
 				WithEmptyListResources().
+				WithResourceNotFound().
 				Build(),
 			mockDef: *tu.NewMockDefinitionClient().
 				WithSuccessfulInitialize().
@@ -763,6 +957,10 @@ func TestDefaultCompositionClient_FindMatchingComposition(t *testing.T) {
 						tt.reason, tt.want.err.Error(), err.Error())
 				}
 
+				if tt.want.errIs != nil && !tt.want.errIs(err) {
+					t.Errorf("\n%s\nFindMatchingComposition(...): error %q does not keep the expected cause", tt.reason, err.Error())
+				}
+
 				return
 			}
 
@@ -786,6 +984,14 @@ func TestDefaultCompositionClient_FindMatchingComposition(t *testing.T) {
 			}
 		})
 	}
+}
+
+// xrdWithRefs returns an XRD of apiVersion whose spec.<field>.name is name.
+func xrdWithRefs(apiVersion, field, name string) *un.Unstructured {
+	return &un.Unstructured{Object: map[string]any{
+		"apiVersion": apiVersion,
+		"spec":       map[string]any{field: map[string]any{"name": name}},
+	}}
 }
 
 // TestFindByTypeReferenceWhenCacheEmpty covers an XR that names no composition, so it is matched
@@ -902,11 +1108,11 @@ func TestFindByLabelSelectorWithoutFullCache(t *testing.T) {
 			res:     selecting(map[string]any{"environment": "production", "tier": "standard"}),
 			want:    want{composition: prodStandardXR1.Build()},
 		},
-		"EmptySelectedValueMatchesAbsentLabel": {
-			reason:  "A selected label with an empty value matches a composition without that label, as it always has",
+		"EmptySelectedValueNeedsTheLabel": {
+			reason:  "A selected label with an empty value matches only a composition carrying the label empty, as a Kubernetes equality selector does, not one without it",
 			cluster: []*un.Unstructured{prodXR1.BuildAsUnstructured(), stagingXR1.BuildAsUnstructured()},
 			res:     selecting(map[string]any{"environment": "production", "tier": ""}),
-			want:    want{composition: prodXR1.Build()},
+			want:    want{err: "no compatible composition found matching labels map[environment:production tier:] for example.org/v1, Kind=XR1/my-xr"},
 		},
 		"SeveralMatchIsAmbiguous": {
 			reason:  "Two compositions of the type carrying the labels fail as ambiguous rather than either being chosen",

@@ -2212,6 +2212,15 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 			},
 			want: want{Composition: "child", Labels: runChild.Build().GetLabels(), Revision: childRevision},
 		},
+		"DefaultRunCompositionAtReferenceableVersionGetsIt": {
+			reason: "A nested XR at another served version of its type than the run's default Composition's compositeTypeRef renders with it, since Crossplane reads the XR at its XRD's referenceable version.",
+			args: args{
+				nested:     tu.NewResource("child.example.org/v1alpha1", "XChild", "nested").Build(),
+				defalt:     "child",
+				clusterErr: errors.New("no revision matches the selector"),
+			},
+			want: want{Composition: "child", Labels: runChild.Build().GetLabels(), Revision: childRevision},
+		},
 		"SelectorSkipsDefault": {
 			reason: "A nested XR with a compositionSelector is not given its XRD's default, as in Crossplane, so the cluster selects for it.",
 			args: args{
@@ -2293,6 +2302,15 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 			},
 			want: want{Err: `composition "child" in the run composes child.example.org/v1 XOther, but nested XR "nested" is a child.example.org/v1 XChild`},
 		},
+		"RunCompositionOfAnotherGroupIsAnError": {
+			reason: "A nested XR naming a run Composition of the same kind in another API group fails.",
+			args: args{
+				nested:   nested("child").Build(),
+				cluster:  types.ResolvedComposition{Composition: otherChild, RevisionName: "other-child-0ld0001"},
+				runComps: []*un.Unstructured{tu.NewComposition("child").WithCompositeTypeRef("other.example.org/v1", "XChild").WithPipelineMode().BuildAsUnstructured()},
+			},
+			want: want{Err: `composition "child" in the run composes other.example.org/v1 XChild, but nested XR "nested" is a child.example.org/v1 XChild`},
+		},
 	}
 
 	for name, tc := range cases {
@@ -2320,18 +2338,20 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 							xrdAPIVersion = tc.args.xrdAPIVersion
 						}
 
-						xrd := tu.NewResource(xrdAPIVersion, "CompositeResourceDefinition", "xchildren.child.example.org").Build()
+						// The XRD serves v1alpha1 too, but composites of it are of its referenceable v1.
+						b := tu.NewXRD("xchildren.child.example.org", "child.example.org", "XChild").WithAPIVersion(xrdAPIVersion).
+							WithVersion("v1alpha1", true, false).WithVersion("v1", true, true)
 						if xrdAPIVersion == xp.CrossplaneAPIExtGroupV2 {
-							_ = un.SetNestedField(xrd.Object, "Namespaced", "spec", "scope")
+							b = b.WithScope(apiextensionsv1.CompositeResourceScopeNamespaced)
 						}
 						if tc.args.enforced != "" {
-							_ = un.SetNestedField(xrd.Object, tc.args.enforced, "spec", "enforcedCompositionRef", "name")
+							b = b.WithEnforcedCompositionRef(tc.args.enforced)
 						}
 						if tc.args.defalt != "" {
-							_ = un.SetNestedField(xrd.Object, tc.args.defalt, "spec", "defaultCompositionRef", "name")
+							b = b.WithDefaultCompositionRef(tc.args.defalt)
 						}
 
-						return xrd, nil
+						return b.BuildAsUnstructured(), nil
 					}).
 					Build(),
 				xrProc: &tu.MockDiffProcessor{

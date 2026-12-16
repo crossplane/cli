@@ -1359,7 +1359,7 @@ func (p *DefaultCompDiffProcessor) runCompositionFor(ctx context.Context, res *u
 
 	rc, inRun := run[name]
 	if inRun {
-		if inRun, err = p.adoptsRunRevision(ctx, res, xp.SelectionAPIVersion(xrd), name, rc); err != nil {
+		if inRun, err = p.adoptsRunRevision(ctx, res, xrd, name, rc); err != nil {
 			return dtypes.ResolvedComposition{}, err
 		}
 	}
@@ -1384,8 +1384,12 @@ func (p *DefaultCompDiffProcessor) runCompositionFor(ctx context.Context, res *u
 // called name, would compose with the revision rc produces (see classifyXR). A Manual res pinned by a
 // compositionRevisionRef does not, and nothing about rc matters to it, so a run entry that cannot be used
 // does not fail it. For any other res, an rc that cannot be read, or composes another type than res, is
-// an error. apiVersion selects the paths res's fields are read at (see xp.SelectionAPIVersion).
-func (p *DefaultCompDiffProcessor) adoptsRunRevision(ctx context.Context, res *un.Unstructured, apiVersion, name string, rc runComposition) (bool, error) {
+// an error. res's type is its XRD xrd's referenceable version, at which Crossplane reconciles every
+// composite of xrd and matches its Composition's compositeTypeRef, so res may be at another served
+// version. xrd also selects the paths res's fields are read at (see xp.SelectionAPIVersion).
+func (p *DefaultCompDiffProcessor) adoptsRunRevision(ctx context.Context, res *un.Unstructured, xrd *un.Unstructured, name string, rc runComposition) (bool, error) {
+	apiVersion := xp.SelectionAPIVersion(xrd)
+
 	policy, err := xp.XRUpdatePolicy(res.Object, apiVersion)
 	if err != nil {
 		return false, errors.Wrapf(err, "cannot read compositionUpdatePolicy for XR %q", res.GetName())
@@ -1406,8 +1410,13 @@ func (p *DefaultCompDiffProcessor) adoptsRunRevision(ctx context.Context, res *u
 		return false, errors.Wrapf(rc.err, "cannot use composition %q from the run", name)
 	}
 
-	if ref := rc.comp.Spec.CompositeTypeRef; ref.APIVersion != res.GetAPIVersion() || ref.Kind != res.GetKind() {
-		return false, errors.Errorf("composition %q in the run composes %s %s, but nested XR %q is a %s %s", rc.comp.GetName(), ref.APIVersion, ref.Kind, res.GetName(), res.GetAPIVersion(), res.GetKind())
+	xrType, err := xp.XRTypeFromXRD(xrd)
+	if err != nil {
+		return false, errors.Wrapf(err, "cannot get the composite type of XRD %q for nested XR %q", xrd.GetName(), res.GetName())
+	}
+
+	if ref := rc.comp.Spec.CompositeTypeRef; ref.APIVersion != xrType.GroupVersion().String() || ref.Kind != xrType.Kind {
+		return false, errors.Errorf("composition %q in the run composes %s %s, but nested XR %q is a %s %s", rc.comp.GetName(), ref.APIVersion, ref.Kind, res.GetName(), xrType.GroupVersion(), xrType.Kind)
 	}
 
 	disposition, err := p.classifyXR(ctx, res, apiVersion, rc.comp.Spec.CompositeTypeRef.Kind, rc.revisionLabels, rc.comp.GetLabels(), false, false)

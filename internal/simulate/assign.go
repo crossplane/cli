@@ -125,10 +125,12 @@ func assignComposites(comps, inputs []*un.Unstructured, xrdFor func(*un.Unstruct
 
 // selectComposition returns the name of the project Composition in comps that
 // Crossplane would select for in: the XRD's enforcedCompositionRef, then in's
-// compositionRef, its compositionSelector, the XRD's defaultCompositionRef,
-// then the sole Composition of its type. The cluster path,
-// crossplane.DefaultCompositionClient.FindMatchingComposition, applies the same
-// order without the XRD refs; keep the two in step.
+// compositionRef, its compositionSelector's matchLabels (if it selects any),
+// the XRD's defaultCompositionRef, then the sole Composition of its type. A
+// compositionSelector that is present but selects no labels skips the default,
+// as Crossplane's does; a null one is none. The cluster path,
+// xpclient.DefaultCompositionClient.FindMatchingComposition, applies the same
+// order; keep the two in step.
 func selectComposition(comps []*un.Unstructured, in *un.Unstructured, xrd xrdInfo) (string, error) {
 	var typed []*un.Unstructured
 	for _, c := range comps {
@@ -166,45 +168,57 @@ func selectComposition(comps []*un.Unstructured, in *un.Unstructured, xrd xrdInf
 		return byName(ref, "compositionRef")
 	}
 
-	// A selector that is present, even with no labels, is used and the XRD
-	// default is not, as in Crossplane.
-	selector, err := crossplaneField(in, xrd.Legacy, "an object", un.NestedMap, "compositionSelector")
+	sel, found, err := compositionSelector(in, xrd.Legacy)
 	if err != nil {
 		return "", err
 	}
-	if selector != nil {
-		// Read from the selector found, so its labels come from the same path.
-		sel, _, err := un.NestedStringMap(selector, "matchLabels")
-		if err != nil {
-			return "", rejectInput(in, FlagResourceFile, rejectMalformed, "whose "+crossplanePath(xrd.Legacy, "compositionSelector", "matchLabels")+" is not a map of strings", "correct it in the file")
-		}
+	if found && len(sel) > 0 {
 		var match []*un.Unstructured
 		for _, c := range typed {
-			if labelsSelect(sel, c.GetLabels()) {
+			if xpclient.LabelsSelect(sel, c.GetLabels()) {
 				match = append(match, c)
 			}
 		}
 		return sole(in, match, "whose compositionSelector matches no project Composition composing "+xrd.CompositeGVK.Kind)
 	}
 
-	if xrd.DefaultComposition != "" {
+	// Crossplane applies the default only to a composite with no selector at
+	// all.
+	if !found && xrd.DefaultComposition != "" {
 		return byName(xrd.DefaultComposition, "XRD defaultCompositionRef")
 	}
 
 	return sole(in, typed, "but no project Composition composes its type "+xrd.CompositeGVK.String())
 }
 
-// labelsSelect reports whether every label in sel is on labels with the same
-// value, as a Kubernetes equality selector requires: a key with an empty value
-// matches only a label that is present and empty. The cluster path's
-// xpclient.LabelsMatch also matches an absent label.
-func labelsSelect(sel, labels map[string]string) bool {
-	for k, v := range sel {
-		if got, ok := labels[k]; !ok || got != v {
-			return false
-		}
+// compositionSelector returns the matchLabels of in's compositionSelector, read
+// at spec.crossplane then spec, or only spec if legacy, and whether in has a
+// selector there that is not null. The labels come from the selector found, so
+// from the same path. A selector that is not an object, or labels that are not
+// strings, fail, naming the field to correct.
+func compositionSelector(in *un.Unstructured, legacy bool) (map[string]string, bool, error) {
+	paths := [][]string{{"spec", "crossplane", "compositionSelector"}, {"spec", "compositionSelector"}}
+	if legacy {
+		paths = paths[1:]
 	}
-	return true
+	for _, path := range paths {
+		s, _, err := un.NestedFieldNoCopy(in.Object, path...)
+		if err == nil && s == nil {
+			continue
+		}
+		if _, ok := s.(map[string]any); err != nil || !ok {
+			return nil, false, rejectInput(in, FlagResourceFile, rejectMalformed, "whose "+crossplanePath(legacy, "compositionSelector")+" is not an object", "correct it in the file")
+		}
+		labelsPath := slices.Concat(path, []string{"matchLabels"})
+		sel, _, err := un.NestedStringMap(in.Object, labelsPath...)
+		if err != nil {
+			// The error names the first label that is not a string, as the cluster's does.
+			labels, _, _ := un.NestedFieldNoCopy(in.Object, labelsPath...)
+			return nil, false, rejectInput(in, FlagResourceFile, rejectMalformed, "whose "+crossplanePath(legacy, "compositionSelector", "matchLabels")+" is not an object of string labels"+xpclient.NonStringLabel(labels), "correct it in the file")
+		}
+		return sel, true, nil
+	}
+	return nil, false, nil
 }
 
 // sole returns the name of the only Composition in match, or an error naming

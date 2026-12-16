@@ -1291,14 +1291,16 @@ func (p *DefaultCompDiffProcessor) runCompositions(ctx context.Context, composit
 		// Crossplane hashes that stored object into the revision. So the comparison and the predicted
 		// revision are both of u as the cluster would store it. Without this, a defaulted field the file
 		// omits, such as spec.unusedRevisionHistoryLimit, reads as a removal, and an unchanged
-		// Composition as one that creates a new revision.
+		// Composition as one that creates a new revision. kubectl's last-applied-configuration records the
+		// file as written, though, so the check against it needs the file as supplied.
+		supplied := u.DeepCopy()
 		if err := p.applyCompositionDefaults(ctx, u); err != nil {
 			run[u.GetName()] = runComposition{err: err}
 			continue
 		}
 
 		// The comparison strips cluster metadata from u, so it runs before the conversion.
-		comparison, err := p.calculateCompositionDiff(ctx, u)
+		comparison, err := p.calculateCompositionDiff(ctx, u, supplied)
 		if err != nil {
 			run[u.GetName()] = runComposition{err: errors.Wrap(err, "cannot calculate composition diff")}
 			continue
@@ -1505,7 +1507,11 @@ func (c compositionComparison) changed() bool {
 }
 
 // calculateCompositionDiff calculates the diff between the cluster composition and the file composition.
-func (p *DefaultCompDiffProcessor) calculateCompositionDiff(ctx context.Context, newComp *un.Unstructured) (compositionComparison, error) {
+// newComp is the file's Composition with the CRD defaults the apiserver would apply (see
+// runCompositions); supplied is the same Composition as the file wrote it, which is what kubectl records
+// in its last-applied-configuration annotation (see lastAppliedDescribes). Nil supplied means newComp is
+// as the file wrote it.
+func (p *DefaultCompDiffProcessor) calculateCompositionDiff(ctx context.Context, newComp, supplied *un.Unstructured) (compositionComparison, error) {
 	p.config.Logger.Debug("Calculating composition diff", "composition", newComp.GetName())
 
 	var originalCompUnstructured *un.Unstructured
@@ -1612,8 +1618,14 @@ func (p *DefaultCompDiffProcessor) calculateCompositionDiff(ctx context.Context,
 
 		// The annotation is the sole delta. If the cluster's copy of it already describes this exact
 		// file, applying the file is a no-op under either apply mode, so it is not a change at all. See
-		// lastAppliedDescribes.
-		if !revisionNamePredictable && lastAppliedDescribes(originalCompUnstructured, newCompUnstructured) {
+		// lastAppliedDescribes. The annotation holds the file as written, not as defaulted, so compare
+		// it with the file as supplied: a file that omits a defaulted field is described by an
+		// annotation that omits it too.
+		if supplied == nil {
+			supplied = newCompUnstructured
+		}
+
+		if !revisionNamePredictable && lastAppliedDescribes(originalCompUnstructured, supplied) {
 			scope = ChangeScopeNone
 			revisionNamePredictable = true
 		}

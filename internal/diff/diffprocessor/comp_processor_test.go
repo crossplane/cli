@@ -627,10 +627,29 @@ func TestDefaultCompDiffProcessor_runCompositionsAppliesDefaults(t *testing.T) {
 		sameRevision bool
 	}
 
+	// appliedWith returns the cluster's copy as a client-side kubectl apply of f leaves it: kubectl
+	// records the file as written, without the CRD's defaults, in its last-applied-configuration.
+	appliedWith := func(f file) *apiextensionsv1.Composition {
+		raw, err := json.Marshal(fileComp(f).Object)
+		if err != nil {
+			t.Fatalf("cannot encode last-applied-configuration: %v", err)
+		}
+
+		c := clusterComp.DeepCopy()
+		c.SetAnnotations(map[string]string{corev1.LastAppliedConfigAnnotation: string(raw)})
+
+		return c
+	}
+
 	tests := map[string]struct {
+		// cluster is the cluster's copy, when not clusterComp.
+		cluster   *apiextensionsv1.Composition
 		input     *un.Unstructured
 		defaulter Defaulter
 		want      want
+		// ignoreRevision skips sameRevision. The cluster's copy carries an annotation the file doesn't,
+		// so the hashes differ whatever the defaults; that is the unpredictable-name case of #474.
+		ignoreRevision bool
 	}{
 		"UnusedRevisionHistoryLimitOmitted_Unchanged": {
 			input:     fileComp(file{}),
@@ -661,6 +680,28 @@ func TestDefaultCompDiffProcessor_runCompositionsAppliesDefaults(t *testing.T) {
 			input: fileComp(file{omitMode: true}),
 			want:  want{hasDiff: true, scope: ChangeScopeSpec, sameRevision: false},
 		},
+		// The file was applied with client-side kubectl apply, so the cluster's copy also carries the
+		// last-applied-configuration annotation, which records the file without the default. Applying
+		// the file again writes the same annotation, so nothing changes. The annotation must be compared
+		// with the file as supplied: compared with the defaulted file it would never match, and the
+		// Composition would read as one that creates a new revision.
+		"ClientSideApplied_UnusedRevisionHistoryLimitOmitted_Unchanged": {
+			cluster:        appliedWith(file{}),
+			input:          fileComp(file{}),
+			defaulter:      crdDefaults,
+			want:           want{hasDiff: false, scope: ChangeScopeNone},
+			ignoreRevision: true,
+		},
+		// The same cluster, but the file now sets the default explicitly. Client-side kubectl apply
+		// rewrites the annotation to include it, which changes the Composition's hash, so this one does
+		// create a revision even though the spec is the same.
+		"ClientSideApplied_DefaultNowSetInFile_Changed": {
+			cluster:        appliedWith(file{}),
+			input:          fileComp(file{unusedRevisionHistoryLimit: limit(1)}),
+			defaulter:      crdDefaults,
+			want:           want{hasDiff: false, scope: ChangeScopeMetadata},
+			ignoreRevision: true,
+		},
 		"DefaulterError_Reported": {
 			input: fileComp(file{}),
 			defaulter: &tu.MockDefaulter{DefaultFn: func(context.Context, *un.Unstructured) (*un.Unstructured, string, error) {
@@ -672,9 +713,14 @@ func TestDefaultCompDiffProcessor_runCompositionsAppliesDefaults(t *testing.T) {
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
+			cluster := clusterComp
+			if tt.cluster != nil {
+				cluster = tt.cluster
+			}
+
 			processor := &DefaultCompDiffProcessor{
 				compositionClient: tu.NewMockCompositionClient().
-					WithSuccessfulCompositionFetch(clusterComp).
+					WithSuccessfulCompositionFetch(cluster).
 					Build(),
 				config: ProcessorConfig{
 					Logger:               tu.TestLogger(t, false),
@@ -702,8 +748,12 @@ func TestDefaultCompDiffProcessor_runCompositionsAppliesDefaults(t *testing.T) {
 			got := want{
 				hasDiff:      rc.comparison.diff != nil,
 				scope:        rc.comparison.scope,
-				sameRevision: rc.pred == predictRevision(clusterComp),
+				sameRevision: rc.pred == predictRevision(cluster),
 			}
+			if tt.ignoreRevision {
+				got.sameRevision = tt.want.sameRevision
+			}
+
 			if diff := gcmp.Diff(tt.want, got, gcmp.AllowUnexported(want{})); diff != "" {
 				t.Errorf("runCompositions() mismatch (-want +got):\n%s", diff)
 			}
@@ -895,7 +945,7 @@ func TestDefaultCompDiffProcessor_calculateCompositionDiff(t *testing.T) {
 				},
 			}
 
-			got, err := processor.calculateCompositionDiff(ctx, tt.input)
+			got, err := processor.calculateCompositionDiff(ctx, tt.input, nil)
 			if err != nil {
 				t.Fatalf("calculateCompositionDiff() unexpected error: %v", err)
 			}

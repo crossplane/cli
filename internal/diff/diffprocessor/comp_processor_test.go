@@ -2144,6 +2144,10 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 		run map[string]runComposition
 		// enforced is the nested XR's XRD's enforcedCompositionRef.
 		enforced string
+		// defalt is the nested XR's XRD's defaultCompositionRef.
+		defalt string
+		// clusterErr, when set, is the error the cluster's resolution of the nested XR returns.
+		clusterErr error
 		// xrdAPIVersion is the nested XR's XRD's apiVersion; v2 when unset.
 		xrdAPIVersion string
 		// xrdErr, when set, is the error getting the nested XR's XRD returns.
@@ -2198,6 +2202,24 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 				cluster:       types.ResolvedComposition{Composition: otherChild, RevisionName: "other-child-0ld0001"},
 			},
 			want: want{Composition: "child", Labels: runChild.Build().GetLabels(), Revision: childRevision},
+		},
+		"DefaultRunCompositionGetsIt": {
+			reason: "A nested XR naming and selecting no Composition renders with the run's copy of its XRD's default, without the cluster resolving a revision of it, which can fail when no published revision suits the XR.",
+			args: args{
+				nested:     nested("").Build(),
+				defalt:     "child",
+				clusterErr: errors.New("no revision matches the selector"),
+			},
+			want: want{Composition: "child", Labels: runChild.Build().GetLabels(), Revision: childRevision},
+		},
+		"SelectorSkipsDefault": {
+			reason: "A nested XR with a compositionSelector is not given its XRD's default, as in Crossplane, so the cluster selects for it.",
+			args: args{
+				nested:  nested("").WithNestedField(map[string]any{"matchLabels": map[string]any{"tier": "x"}}, "spec", "crossplane", "compositionSelector").Build(),
+				defalt:  "child",
+				cluster: types.ResolvedComposition{Composition: otherChild, RevisionName: "other-child-0ld0001"},
+			},
+			want: want{Composition: "other-child", Revision: "other-child-0ld0001"},
 		},
 		"ClusterSelectedRunCompositionGetsIt": {
 			reason: "A nested XR naming no Composition renders with the run's copy of the one the cluster selects for it.",
@@ -2284,7 +2306,7 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 				compositionClient: tu.NewMockCompositionClient().
 					WithSuccessfulCompositionFetches([]*apiextensionsv1.Composition{parentComp, clusterChild}).
 					WithFindMatchingComposition(func(context.Context, *un.Unstructured) (types.ResolvedComposition, error) {
-						return tc.args.cluster, nil
+						return tc.args.cluster, tc.args.clusterErr
 					}).
 					Build(),
 				definitionClient: tu.NewMockDefinitionClient().
@@ -2304,6 +2326,9 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 						}
 						if tc.args.enforced != "" {
 							_ = un.SetNestedField(xrd.Object, tc.args.enforced, "spec", "enforcedCompositionRef", "name")
+						}
+						if tc.args.defalt != "" {
+							_ = un.SetNestedField(xrd.Object, tc.args.defalt, "spec", "defaultCompositionRef", "name")
 						}
 
 						return xrd, nil

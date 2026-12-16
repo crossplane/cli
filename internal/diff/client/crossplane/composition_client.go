@@ -585,7 +585,7 @@ func (c *DefaultCompositionClient) selectComposition(ctx context.Context, xrd, r
 		return dtypes.ResolvedComposition{Composition: comp}, err
 	}
 
-	if def := xrdDefaultCompositionRef(xrd); def != "" {
+	if def := XRDDefaultCompositionRef(xrd); def != "" {
 		return c.findByDirectReference(ctx, xrd, res, targetGVK, resourceID, def, fieldDefaultCompositionRef)
 	}
 
@@ -608,11 +608,24 @@ func XRDEnforcedCompositionRef(xrd *un.Unstructured) string {
 	return name
 }
 
-// xrdDefaultCompositionRef returns the name in xrd's spec.defaultCompositionRef, if set. v1 and v2
+// XRDDefaultCompositionRef returns the name in xrd's spec.defaultCompositionRef, if set. v1 and v2
 // XRDs both keep it under spec.
-func xrdDefaultCompositionRef(xrd *un.Unstructured) string {
+func XRDDefaultCompositionRef(xrd *un.Unstructured) string {
 	name, _, _ := un.NestedString(xrd.Object, "spec", "defaultCompositionRef", "name")
 	return name
+}
+
+// HasCompositionSelector reports whether obj, a composite whose fields are at apiVersion's paths (see
+// SelectionAPIVersion), has a compositionSelector that is not null, so that selectComposition does not
+// apply its XRD's defaultCompositionRef. One it cannot read counts, since selectComposition fails on it.
+func HasCompositionSelector(obj map[string]any, apiVersion string) bool {
+	for _, path := range getCrossplaneRefPaths(apiVersion, "compositionSelector") {
+		if s, _, err := un.NestedFieldNoCopy(obj, path...); err != nil || s != nil {
+			return true
+		}
+	}
+
+	return false
 }
 
 // SelectionAPIVersion returns the XRD apiVersion whose paths a composite of xrd holds its Composition

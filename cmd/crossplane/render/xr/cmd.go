@@ -36,6 +36,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/serializer/json"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/kube-openapi/pkg/spec3"
+	"k8s.io/utils/ptr"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
@@ -73,18 +74,20 @@ type Cmd struct {
 	Functions         string `arg:"" help:"A YAML file or directory of YAML files specifying the Composition Functions to use to render the XR. Optional when running in a project, or when every pipeline step references its function by OCI reference." optional:""           predictor:"yaml_file_or_directory" type:"path"`
 
 	// Flags. Keep them in alphabetical order.
-	ContextFiles           map[string]string `help:"Comma-separated context key-value pairs to pass to the Function pipeline. Values must be files containing JSON/YAML."                                                                                         mapsep:""               predictor:"file"`
-	ContextValues          map[string]string `help:"Comma-separated context key-value pairs to pass to the Function pipeline. Values must be JSON/YAML. Keys take precedence over --context-files."                                                               mapsep:""`
-	IncludeFunctionResults bool              `help:"Include informational and warning messages from Functions in the rendered output as resources of kind: Result."                                                                                               short:"r"`
-	IncludeFullXR          bool              `help:"Include a direct copy of the input XR's spec and metadata fields in the rendered output."                                                                                                                     short:"x"`
-	ObservedResources      string            `help:"A YAML file or directory of YAML files specifying the observed state of composed resources."                                                                                                                  placeholder:"PATH"      predictor:"yaml_file_or_directory" short:"o"   type:"path"`
-	ExtraResources         []string          `help:"A YAML file or directory of YAML files specifying required resources (deprecated, use --required-resources). Provide multiple files by repeating the argument."                                               placeholder:"PATH"      predictor:"yaml_file_or_directory" type:"path"`
-	RequiredResources      []string          `help:"A YAML file or directory of YAML files specifying required resources to pass to the Function pipeline. Provide multiple files by repeating the argument."                                                     placeholder:"PATH"      predictor:"yaml_file_or_directory" short:"e"   type:"path"`
-	RequiredSchemas        string            `help:"A directory of JSON files specifying OpenAPI v3 schemas (from kubectl get --raw /openapi/v3/<group-version>)."                                                                                                placeholder:"DIR"       predictor:"directory"              short:"s"   type:"path"`
-	IncludeContext         bool              `help:"Include the context in the rendered output as a resource of kind: Context."                                                                                                                                   short:"c"`
-	FunctionCredentials    string            `help:"A YAML file or directory of YAML files specifying credentials to use for Functions to render the XR."                                                                                                         placeholder:"PATH"      predictor:"yaml_file_or_directory" type:"path"`
-	FunctionAnnotations    []string          `help:"Override function annotations for all functions. Provide multiple annotations by repeating the argument."                                                                                                     placeholder:"KEY=VALUE" short:"a"`
-	FunctionLogs           bool              `help:"Print each function container's logs on stderr after rendering, for debugging compositions. Omits functions that write no output; sdk-go based functions typically return errors in-band instead of logging." name:"function-logs"`
+	ContextFiles                     map[string]string `help:"Comma-separated context key-value pairs to pass to the Function pipeline. Values must be files containing JSON/YAML."                                                                                         mapsep:""               predictor:"file"`
+	ContextValues                    map[string]string `help:"Comma-separated context key-value pairs to pass to the Function pipeline. Values must be JSON/YAML. Keys take precedence over --context-files."                                                               mapsep:""`
+	EnableFunctionControlledDeletion bool              `help:"Render as Crossplane does with --enable-function-controlled-deletion, which enables Composition deletion policies. Requires Crossplane v2.5.0 or later."`
+	IncludeFunctionResults           bool              `help:"Include informational and warning messages from Functions in the rendered output as resources of kind: Result."                                                                                               short:"r"`
+	IncludeDeletedResources          bool              `help:"Include the composed resources Crossplane deleted in the rendered output as resources of kind: DeletedResource."`
+	IncludeFullXR                    bool              `help:"Include a direct copy of the input XR's spec and metadata fields in the rendered output."                                                                                                                     short:"x"`
+	ObservedResources                string            `help:"A YAML file or directory of YAML files specifying the observed state of composed resources."                                                                                                                  placeholder:"PATH"      predictor:"yaml_file_or_directory" short:"o"   type:"path"`
+	ExtraResources                   []string          `help:"A YAML file or directory of YAML files specifying required resources (deprecated, use --required-resources). Provide multiple files by repeating the argument."                                               placeholder:"PATH"      predictor:"yaml_file_or_directory" type:"path"`
+	RequiredResources                []string          `help:"A YAML file or directory of YAML files specifying required resources to pass to the Function pipeline. Provide multiple files by repeating the argument."                                                     placeholder:"PATH"      predictor:"yaml_file_or_directory" short:"e"   type:"path"`
+	RequiredSchemas                  string            `help:"A directory of JSON files specifying OpenAPI v3 schemas (from kubectl get --raw /openapi/v3/<group-version>)."                                                                                                placeholder:"DIR"       predictor:"directory"              short:"s"   type:"path"`
+	IncludeContext                   bool              `help:"Include the context in the rendered output as a resource of kind: Context."                                                                                                                                   short:"c"`
+	FunctionCredentials              string            `help:"A YAML file or directory of YAML files specifying credentials to use for Functions to render the XR."                                                                                                         placeholder:"PATH"      predictor:"yaml_file_or_directory" type:"path"`
+	FunctionAnnotations              []string          `help:"Override function annotations for all functions. Provide multiple annotations by repeating the argument."                                                                                                     placeholder:"KEY=VALUE" short:"a"`
+	FunctionLogs                     bool              `help:"Print each function container's logs on stderr after rendering, for debugging compositions. Omits functions that write no output; sdk-go based functions typically return errors in-band instead of logging." name:"function-logs"`
 
 	CacheDir       string        `env:"CROSSPLANE_XPKG_CACHE"                                                                                      help:"Directory for cached xpkg package contents."          name:"cache-dir"`
 	MaxConcurrency uint          `default:"8"                                                                                                      help:"Maximum concurrency for building embedded functions."`
@@ -173,11 +176,13 @@ func (c *Cmd) Run(baseCtx context.Context, k *kong.Context, log logging.Logger, 
 	}
 
 	var xrdUnstructured *unstructured.Unstructured
+	legacy := false
 	if c.XRD != "" {
 		xrd, err := render.LoadXRD(c.fs, c.XRD)
 		if err != nil {
 			return errors.Wrapf(err, "cannot load XRD from %q", c.XRD)
 		}
+		legacy = ptr.Deref(xrd.Spec.Scope, "") == apiextensionsv1.CompositeResourceScopeLegacyCluster
 
 		if err := xrpkg.ApplyXRDDefaults(xr.GetUnstructured(), xrd); err != nil {
 			return errors.Wrapf(err, "cannot apply XRD defaults to XR %q", xr.GetName())
@@ -188,6 +193,10 @@ func (c *Cmd) Run(baseCtx context.Context, k *kong.Context, log logging.Logger, 
 			return errors.Wrapf(err, "cannot convert XRD %q to unstructured", xrd.GetName())
 		}
 		xrdUnstructured = &unstructured.Unstructured{Object: obj}
+	}
+
+	if w := ignoredDeletionPolicyWarning(xr, comp, legacy, c.EnableFunctionControlledDeletion); w != "" {
+		_, _ = fmt.Fprintln(k.Stderr, w)
 	}
 
 	fcreds := []corev1.Secret{}
@@ -233,6 +242,8 @@ func (c *Cmd) Run(baseCtx context.Context, k *kong.Context, log logging.Logger, 
 	}
 
 	c.SetDefaultCrossplaneDockerNetwork(fns)
+
+	c.FunctionControlledDeletion = c.EnableFunctionControlledDeletion
 
 	sess := render.NewSession(c.EngineFlags, log,
 		render.WithEngineFactory(c.newEngine),
@@ -369,6 +380,12 @@ func (c *Cmd) Run(baseCtx context.Context, k *kong.Context, log logging.Logger, 
 		if err := mergo.Merge(&updatedXR.Object, out.CompositeResource.Object, mergo.WithOverride); err != nil {
 			return errors.Wrap(err, "cannot merge updated XR")
 		}
+		// Crossplane removes its finalizer from a deleted XR when it's done
+		// deleting it, but the merge above keeps the input XR's finalizer. Take
+		// the rendered finalizers as they are.
+		if xr.GetDeletionTimestamp() != nil {
+			updatedXR.SetFinalizers(out.CompositeResource.GetFinalizers())
+		}
 		out.CompositeResource = updatedXR
 	}
 
@@ -406,6 +423,24 @@ func (c *Cmd) Run(baseCtx context.Context, k *kong.Context, log logging.Logger, 
 		_, _ = fmt.Fprintln(k.Stdout, "---")
 		if err := s.Encode(&out.ComposedResources[i], k.Stdout); err != nil {
 			return errors.Wrapf(err, "cannot marshal composed resource %q to YAML", out.ComposedResources[i].GetAnnotations()[xcrd.AnnotationKeyCompositionResourceName])
+		}
+	}
+
+	if c.IncludeDeletedResources {
+		// Crossplane deletes composed resources in no particular order. Sort
+		// them by composition-resource-name, like composed resources, to
+		// ensure stable output across runs.
+		slices.SortStableFunc(out.DeletedResources, func(a, b unstructured.Unstructured) int {
+			na, _, _ := unstructured.NestedString(a.Object, "resource", "metadata", "annotations", xcrd.AnnotationKeyCompositionResourceName)
+			nb, _, _ := unstructured.NestedString(b.Object, "resource", "metadata", "annotations", xcrd.AnnotationKeyCompositionResourceName)
+			return strings.Compare(na, nb)
+		})
+
+		for i := range out.DeletedResources {
+			_, _ = fmt.Fprintln(k.Stdout, "---")
+			if err := s.Encode(&out.DeletedResources[i], k.Stdout); err != nil {
+				return errors.Wrap(err, "cannot marshal deleted resource to YAML")
+			}
 		}
 	}
 

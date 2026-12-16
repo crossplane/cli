@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -29,10 +30,13 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/spf13/afero"
 	"google.golang.org/protobuf/types/known/structpb"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
+	ucomposite "github.com/crossplane/crossplane-runtime/v2/pkg/resource/unstructured/composite"
 
+	apiextensionsv1 "github.com/crossplane/crossplane/apis/v2/apiextensions/v1"
 	pkgv1 "github.com/crossplane/crossplane/apis/v2/pkg/v1"
 
 	"github.com/crossplane/cli/v2/internal/config"
@@ -90,6 +94,9 @@ var includeFunctionResultsOutput string
 
 //go:embed testdata/cmd/output/include-full-xr.yaml
 var includeFullXROutput string
+
+//go:embed testdata/cmd/output/include-deleted-resources.yaml
+var includeDeletedResourcesOutput string
 
 //go:embed testdata/cmd/xrd.yaml
 var xrdYAML string
@@ -157,6 +164,15 @@ func fillResourceRefs(t *testing.T, xr *structpb.Struct) *structpb.Struct {
 
 	return xr
 }
+
+const deletedXRYAML = `apiVersion: nop.example.org/v1alpha1
+kind: XNopResource
+metadata:
+  name: test-render
+  deletionTimestamp: "2026-01-01T00:00:00Z"
+spec:
+  coolField: "I'm cool!"
+`
 
 func TestCmdRun(t *testing.T) {
 	// Run leases this run in the user's cache directory, and reaps the dead
@@ -550,6 +566,190 @@ func TestCmdRun(t *testing.T) {
 				stdout: includeFunctionResultsOutput,
 			},
 		},
+		"EnableFunctionControlledDeletion": {
+			reason: "--enable-function-controlled-deletion should enable function-controlled deletion in the render engine.",
+			args: args{
+				cmd: Cmd{
+					CompositeResource:                "xr.yaml",
+					Composition:                      "composition.yaml",
+					Functions:                        "functions.yaml",
+					EnableFunctionControlledDeletion: true,
+					Timeout:                          time.Minute,
+					fs:                               newTestFS(nil),
+					newEngine: func(f *render.EngineFlags, _ logging.Logger) render.Engine {
+						return &render.MockEngine{
+							MockRender: func(_ context.Context, req *renderv1alpha1.RenderRequest) (*renderv1alpha1.RenderResponse, error) {
+								if !f.FunctionControlledDeletion {
+									return nil, errors.New("function-controlled deletion isn't enabled")
+								}
+								return &renderv1alpha1.RenderResponse{
+									Output: &renderv1alpha1.RenderResponse_Composite{
+										Composite: &renderv1alpha1.CompositeOutput{
+											CompositeResource: fillResourceRefs(t, req.GetComposite().GetCompositeResource()),
+										},
+									},
+								}, nil
+							},
+						}
+					},
+				},
+			},
+			want: want{
+				stdout: `---
+apiVersion: nop.example.org/v1alpha1
+kind: XNopResource
+metadata:
+  name: test-render
+spec:
+  crossplane:
+    resourceRefs: these are the resource refs
+`,
+			},
+		},
+		"ObservedResourcesFromRenderOutput": {
+			reason: "Render's output passed as observed resources should send only the composed resources to the engine, without the XR or render's own documents.",
+			args: args{
+				cmd: Cmd{
+					CompositeResource: "xr.yaml",
+					Composition:       "composition.yaml",
+					Functions:         "functions.yaml",
+					ObservedResources: "observed.yaml",
+					Timeout:           time.Minute,
+					fs: newTestFS(map[string]string{"observed.yaml": `---
+apiVersion: nop.example.org/v1alpha1
+kind: XNopResource
+metadata:
+  name: test-render
+---
+apiVersion: example.org/v1alpha1
+kind: ComposedResource
+metadata:
+  name: composed-foo
+---
+apiVersion: render.crossplane.io/v1beta1
+kind: DeletedResource
+resource:
+  apiVersion: example.org/v1alpha1
+  kind: ComposedResource
+  metadata:
+    name: composed-bar
+`}),
+					newEngine: newEngineFunc(&render.MockEngine{
+						MockRender: func(_ context.Context, req *renderv1alpha1.RenderRequest) (*renderv1alpha1.RenderResponse, error) {
+							names := make([]string, 0, len(req.GetComposite().GetObservedResources()))
+							for _, o := range req.GetComposite().GetObservedResources() {
+								names = append(names, o.GetFields()["kind"].GetStringValue()+"/"+o.GetFields()["metadata"].GetStructValue().GetFields()["name"].GetStringValue())
+							}
+							if diff := cmp.Diff([]string{"ComposedResource/composed-foo"}, names); diff != "" {
+								return nil, errors.Errorf("observed resources: -want, +got:\n%s", diff)
+							}
+							return &renderv1alpha1.RenderResponse{
+								Output: &renderv1alpha1.RenderResponse_Composite{
+									Composite: &renderv1alpha1.CompositeOutput{
+										CompositeResource: fillResourceRefs(t, req.GetComposite().GetCompositeResource()),
+									},
+								},
+							}, nil
+						},
+					}),
+				},
+			},
+			want: want{
+				stdout: `---
+apiVersion: nop.example.org/v1alpha1
+kind: XNopResource
+metadata:
+  name: test-render
+spec:
+  crossplane:
+    resourceRefs: these are the resource refs
+`,
+			},
+		},
+		"IncludeFullXRDeletedDone": {
+			reason: "With --include-full-xr, the input XR's finalizers shouldn't survive the merge once Crossplane is done deleting the XR.",
+			args: args{
+				cmd: Cmd{
+					CompositeResource: "xr.yaml",
+					Composition:       "composition.yaml",
+					Functions:         "functions.yaml",
+					IncludeFullXR:     true,
+					Timeout:           time.Minute,
+					fs:                newTestFS(map[string]string{"xr.yaml": strings.Replace(deletedXRYAML, "metadata:\n", "metadata:\n  finalizers:\n  - composite.apiextensions.crossplane.io\n", 1)}),
+					newEngine: newEngineFunc(&render.MockEngine{
+						// Crossplane is done deleting the XR, so the rendered
+						// XR has no finalizers.
+						MockRender: func(_ context.Context, req *renderv1alpha1.RenderRequest) (*renderv1alpha1.RenderResponse, error) {
+							xr := fillResourceRefs(t, req.GetComposite().GetCompositeResource())
+							delete(xr.GetFields()["metadata"].GetStructValue().GetFields(), "finalizers")
+							return &renderv1alpha1.RenderResponse{
+								Output: &renderv1alpha1.RenderResponse_Composite{
+									Composite: &renderv1alpha1.CompositeOutput{CompositeResource: xr},
+								},
+							}, nil
+						},
+					}),
+				},
+			},
+			want: want{
+				stdout: `---
+apiVersion: nop.example.org/v1alpha1
+kind: XNopResource
+metadata:
+  deletionTimestamp: "2026-01-01T00:00:00Z"
+  name: test-render
+spec:
+  coolField: I'm cool!
+  crossplane:
+    resourceRefs: these are the resource refs
+`,
+			},
+		},
+		"IncludeDeletedResources": {
+			reason: "When --include-deleted-resources is set, the resources Crossplane deleted should appear in stdout as DeletedResource documents, sorted by composition-resource-name.",
+			args: args{
+				cmd: Cmd{
+					CompositeResource:       "xr.yaml",
+					Composition:             "composition.yaml",
+					Functions:               "functions.yaml",
+					IncludeDeletedResources: true,
+					Timeout:                 time.Minute,
+					fs:                      newTestFS(nil),
+					newEngine: newEngineFunc(&render.MockEngine{
+						MockRender: func(_ context.Context, req *renderv1alpha1.RenderRequest) (*renderv1alpha1.RenderResponse, error) {
+							return &renderv1alpha1.RenderResponse{
+								Output: &renderv1alpha1.RenderResponse_Composite{
+									Composite: &renderv1alpha1.CompositeOutput{
+										CompositeResource: fillResourceRefs(t, req.GetComposite().GetCompositeResource()),
+										DeletedResources: []*structpb.Struct{
+											mustNewStruct(t, map[string]any{
+												"apiVersion": "example.org/v1alpha1",
+												"kind":       "ComposedResource",
+												"metadata": map[string]any{
+													"name":        "composed-second",
+													"annotations": map[string]any{"crossplane.io/composition-resource-name": "resource-a"},
+												},
+											}),
+											mustNewStruct(t, map[string]any{
+												"apiVersion": "example.org/v1alpha1",
+												"kind":       "ComposedResource",
+												"metadata": map[string]any{
+													"name":        "composed-first",
+													"annotations": map[string]any{"crossplane.io/composition-resource-name": "resource-b"},
+												},
+											}),
+										},
+									},
+								},
+							}, nil
+						},
+					}),
+				},
+			},
+			want: want{
+				stdout: includeDeletedResourcesOutput,
+			},
+		},
 		"MissingFunctionsArgNoProject": {
 			reason: "Omitting the Functions arg without a project file should return a clear error.",
 			args: args{
@@ -746,6 +946,121 @@ func TestCmdRun(t *testing.T) {
 
 			if diff := cmp.Diff(tc.want.stdout, buf.String()); diff != "" {
 				t.Errorf("\n%s\nRun(...): -want stdout +got stdout:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}
+
+func TestIgnoredDeletionPolicyWarning(t *testing.T) {
+	xrWith := func(deleted bool, recorded apiextensionsv1.CompositionDeletionPolicy) *ucomposite.Unstructured {
+		xr := ucomposite.New()
+		if deleted {
+			xr.SetDeletionTimestamp(&metav1.Time{Time: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)})
+		}
+		xr.SetDeletionPolicy(recorded)
+		return xr
+	}
+	compWith := func(p apiextensionsv1.CompositionDeletionPolicy) *apiextensionsv1.Composition {
+		return &apiextensionsv1.Composition{Spec: apiextensionsv1.CompositionSpec{DeletionPolicy: p}}
+	}
+
+	type args struct {
+		xr      *ucomposite.Unstructured
+		comp    *apiextensionsv1.Composition
+		legacy  bool
+		enabled bool
+	}
+
+	type want struct {
+		warning string
+	}
+
+	cases := map[string]struct {
+		reason string
+		args   args
+		want   want
+	}{
+		"NotDeleted": {
+			reason: "An XR that isn't deleted should produce no warning.",
+			args: args{
+				xr:   xrWith(false, ""),
+				comp: compWith(apiextensionsv1.CompositionDeletionPolicyPipeline),
+			},
+		},
+		"Enabled": {
+			reason: "With function-controlled deletion enabled the deletion policy is used, so there should be no warning.",
+			args: args{
+				xr:      xrWith(true, ""),
+				comp:    compWith(apiextensionsv1.CompositionDeletionPolicyPipeline),
+				enabled: true,
+			},
+		},
+		"NoPolicy": {
+			reason: "Without a deletion policy Crossplane behaves the same either way, so there should be no warning.",
+			args: args{
+				xr:   xrWith(true, ""),
+				comp: compWith(""),
+			},
+		},
+		"Background": {
+			reason: "The Background policy behaves the same either way, so there should be no warning.",
+			args: args{
+				xr:   xrWith(true, ""),
+				comp: compWith(apiextensionsv1.CompositionDeletionPolicyBackground),
+			},
+		},
+		"Foreground": {
+			reason: "A deleted XR whose Composition uses Foreground should warn that the policy is ignored.",
+			args: args{
+				xr:   xrWith(true, ""),
+				comp: compWith(apiextensionsv1.CompositionDeletionPolicyForeground),
+			},
+			want: want{
+				warning: "warning: the deletionPolicy Foreground is ignored without --enable-function-controlled-deletion, so Crossplane deletes no composed resources",
+			},
+		},
+		"Pipeline": {
+			reason: "A deleted XR whose Composition uses Pipeline should warn that the policy is ignored.",
+			args: args{
+				xr:   xrWith(true, ""),
+				comp: compWith(apiextensionsv1.CompositionDeletionPolicyPipeline),
+			},
+			want: want{
+				warning: "warning: the deletionPolicy Pipeline is ignored without --enable-function-controlled-deletion, so Crossplane deletes no composed resources",
+			},
+		},
+		"RecordedPolicy": {
+			reason: "Crossplane uses the policy recorded in the XR's status over the Composition's, so a recorded Foreground policy should warn.",
+			args: args{
+				xr:   xrWith(true, apiextensionsv1.CompositionDeletionPolicyForeground),
+				comp: compWith(""),
+			},
+			want: want{
+				warning: "warning: the deletionPolicy Foreground is ignored without --enable-function-controlled-deletion, so Crossplane deletes no composed resources",
+			},
+		},
+		"RecordedBackground": {
+			reason: "Crossplane uses the policy recorded in the XR's status over the Composition's, so a recorded Background policy should produce no warning.",
+			args: args{
+				xr:   xrWith(true, apiextensionsv1.CompositionDeletionPolicyBackground),
+				comp: compWith(apiextensionsv1.CompositionDeletionPolicyPipeline),
+			},
+		},
+		"Legacy": {
+			reason: "Legacy XRs have no deletion policy, so there should be no warning.",
+			args: args{
+				xr:     xrWith(true, ""),
+				comp:   compWith(apiextensionsv1.CompositionDeletionPolicyPipeline),
+				legacy: true,
+			},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := ignoredDeletionPolicyWarning(tc.args.xr, tc.args.comp, tc.args.legacy, tc.args.enabled)
+			if diff := cmp.Diff(tc.want.warning, got); diff != "" {
+				t.Errorf("\n%s\nignoredDeletionPolicyWarning(...): -want, +got:\n%s", tc.reason, diff)
 			}
 		})
 	}

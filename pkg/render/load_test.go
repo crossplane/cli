@@ -412,11 +412,13 @@ func TestLoadObservedResources(t *testing.T) {
 	}
 
 	cases := map[string]struct {
-		file string
-		want want
+		reason string
+		file   string
+		want   want
 	}{
 		"Success": {
-			file: "testdata/observed.yaml",
+			reason: "Each document should load as an observed resource.",
+			file:   "testdata/observed.yaml",
 			want: want{
 				ors: []composed.Unstructured{
 					{
@@ -452,8 +454,26 @@ func TestLoadObservedResources(t *testing.T) {
 				},
 			},
 		},
+		"RenderOutput": {
+			reason: "Documents render adds to its output aren't composed resources, so they should be skipped.",
+			file:   "testdata/observed-render-output.yaml",
+			want: want{
+				ors: []composed.Unstructured{
+					{
+						Object: MustLoadJSON(`{
+							"apiVersion": "example.org/v1alpha1",
+							"kind": "ComposedResource",
+							"metadata": {
+								"name": "test-render-a"
+							}
+						}`),
+					},
+				},
+			},
+		},
 		"NoSuchFile": {
-			file: "testdata/nonexist.yaml",
+			reason: "A missing file should return an error.",
+			file:   "testdata/nonexist.yaml",
 			want: want{
 				err: cmpopts.AnyError,
 			},
@@ -465,11 +485,11 @@ func TestLoadObservedResources(t *testing.T) {
 			xr, err := LoadObservedResources(fs, tc.file)
 
 			if diff := cmp.Diff(tc.want.ors, xr, test.EquateConditions()); diff != "" {
-				t.Errorf("LoadObservedResources(..), -want, +got:\n%s", diff)
+				t.Errorf("\n%s\nLoadObservedResources(..), -want, +got:\n%s", tc.reason, diff)
 			}
 
 			if diff := cmp.Diff(tc.want.err, err, cmpopts.EquateErrors()); diff != "" {
-				t.Errorf("LoadObservedResources(..), -want, +got:\n%s", diff)
+				t.Errorf("\n%s\nLoadObservedResources(..), -want, +got:\n%s", tc.reason, diff)
 			}
 		})
 	}

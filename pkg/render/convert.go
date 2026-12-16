@@ -123,6 +123,16 @@ func ParseCompositeResponse(out *renderv1alpha1.CompositeOutput) (CompositionOut
 		cds = append(cds, *cd)
 	}
 
+	// Wrap each deleted resource so it can't be mistaken for a composed one.
+	dels := make([]kunstructured.Unstructured, 0, len(out.GetDeletedResources()))
+	for _, s := range out.GetDeletedResources() {
+		dels = append(dels, kunstructured.Unstructured{Object: map[string]any{
+			"apiVersion": OutputGroup + "/v1beta1",
+			"kind":       "DeletedResource",
+			"resource":   s.AsMap(),
+		}})
+	}
+
 	events := slices.Clone(out.GetEvents())
 	slices.SortFunc(events, func(a, b *renderv1alpha1.Event) int {
 		return cmp.Or(
@@ -164,6 +174,7 @@ func ParseCompositeResponse(out *renderv1alpha1.CompositeOutput) (CompositionOut
 	return CompositionOutputs{
 		CompositeResource: xr,
 		ComposedResources: cds,
+		DeletedResources:  dels,
 		Results:           results,
 		RequiredResources: rrs,
 		RequiredSchemas:   rss,

@@ -4,8 +4,11 @@ also prints any changes to the status of the XR. It runs the Crossplane render
 engine (either in a Docker container or via a local binary) to produce
 high-fidelity output that matches what the real reconciler would produce.
 
-By default, `render` prints only the `status` and `metadata.name` of the XR. Use
-`--include-full-xr` (`-x`) to include the full XR `spec` and `metadata`.
+By default, `render` prints only the `status` and `metadata.name` of the XR. For
+a deleted XR (with Crossplane v2.5.0 or later) it prints the whole XR as
+Crossplane writes it back while deleting it, including its `deletionTimestamp`
+and `finalizers`. Use `--include-full-xr` (`-x`) to include the full XR `spec`
+and `metadata`.
 
 > **Important:** This command runs composition functions and the Crossplane
 > render engine using Docker by default, requiring a working Docker
@@ -121,6 +124,41 @@ spec:
   coolerField: "I'm cooler!"
 ```
 
+## Deleted composite resources
+
+To render how Crossplane deletes an XR, set `metadata.deletionTimestamp` on the
+input XR and pass the composed resources that still exist with
+`--observed-resources` (`-o`). `render` runs one reconcile of the deleted XR.
+
+By default Crossplane stops managing a deleted XR and leaves deleting its
+composed resources to Kubernetes, so `render` deletes nothing. With
+`--enable-function-controlled-deletion`, `render` uses the deletion policy
+recorded in the XR's `status.crossplane.deletionPolicy`, or the Composition's
+`deletionPolicy` if the XR has none recorded. Legacy XRs always use
+`Background`.
+
+| `deletionPolicy` | What `render` does |
+| ---------------- | ------------------ |
+| `Background` (default) | Deletes nothing, as without the flag. |
+| `Foreground` | Deletes the observed composed resources. |
+| `Pipeline` | Runs the function pipeline and deletes the observed composed resources it no longer desires. |
+
+Crossplane only deletes composed resources the XR controls. `render` treats
+observed resources without a controller reference as controlled by the XR.
+
+Use `--include-deleted-resources` to print the composed resources Crossplane
+deleted, as resources of `kind: DeletedResource`.
+
+Deleting an XR can take several reconciles. Crossplane keeps the
+`composite.apiextensions.crossplane.io` finalizer on the XR until it's done
+deleting it. To render the next reconcile, pass the output of the previous
+render as `--observed-resources`. `render` ignores the XR and the documents of
+`apiVersion: render.crossplane.io/v1beta1` in it. The output holds what
+Crossplane applied to the composed resources, without their status, so add any
+status your functions read.
+
+Function-controlled deletion requires Crossplane v2.5.0 or later.
+
 ## Required (extra) resources
 
 Required resources let a Composition request Crossplane objects on the cluster
@@ -144,6 +182,14 @@ Simulate updating an XR that already exists:
 ```shell
 crossplane composition render xr.yaml composition.yaml functions.yaml \
   --observed-resources=existing-observed-resources.yaml
+```
+
+Simulate deleting an XR using its Composition's deletion policy:
+
+```shell
+crossplane composition render xr.yaml composition.yaml functions.yaml \
+  --observed-resources=existing-observed-resources.yaml \
+  --enable-function-controlled-deletion --include-deleted-resources
 ```
 
 Pin the Crossplane version used for rendering:

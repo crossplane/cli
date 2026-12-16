@@ -70,6 +70,7 @@ type CompositionInputs struct {
 type CompositionOutputs struct {
 	CompositeResource *ucomposite.Unstructured
 	ComposedResources []composed.Unstructured
+	DeletedResources  []kunstructured.Unstructured
 	Results           []kunstructured.Unstructured
 	Context           *kunstructured.Unstructured
 	RequiredResources []*fnv1.ResourceSelector

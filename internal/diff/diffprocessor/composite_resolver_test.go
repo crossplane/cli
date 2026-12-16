@@ -13,6 +13,7 @@ import (
 	cpd "github.com/crossplane/crossplane-runtime/v2/pkg/resource/unstructured/composed"
 	cmp "github.com/crossplane/crossplane-runtime/v2/pkg/resource/unstructured/composite"
 
+	xp "github.com/crossplane/cli/v2/internal/diff/client/crossplane"
 	tu "github.com/crossplane/cli/v2/internal/diff/testutils"
 )
 
@@ -118,13 +119,26 @@ func TestCompositeResolver_Resolve(t *testing.T) {
 			Build()
 	}
 
+	// legacyXR is an existing LegacyCluster XR whose input sets a business field at
+	// spec.crossplane.compositionUpdatePolicy, and its cluster copy, Manual and pinned at spec.
+	legacyAuthoredXR := tu.NewResource("example.org/v1", "XR", "my-xr").
+		WithNestedField(int64(3), "spec", "crossplane", "compositionUpdatePolicy").BuildUComposite()
+	legacyClusterXR := tu.NewResource("example.org/v1", "XR", "my-xr").WithUID("cluster-uid").
+		WithSpecField("compositionRevisionRef", map[string]any{"name": "comp-abc1234"}).
+		WithSpecField("compositionUpdatePolicy", "Manual").
+		Build()
+
 	tests := map[string]struct {
 		reason    string
 		authored  *cmp.Unstructured
 		existing  *un.Unstructured
 		resources *fakeClusterResources
-		want      EffectiveComposite
-		wantErr   bool
+		// xrdForXR is the XR's XRD; a Namespaced v2 XRD when unset.
+		xrdForXR *un.Unstructured
+		// xrdNotFound makes getting the XR's XRD fail.
+		xrdNotFound bool
+		want        EffectiveComposite
+		wantErr     bool
 	}{
 		"NewXRIsComposedAsAuthored": {
 			reason:    "An XR with no cluster copy is composed as written.",
@@ -165,6 +179,28 @@ func TestCompositeResolver_Resolve(t *testing.T) {
 					WithNestedField("Manual", "spec", "crossplane", "compositionUpdatePolicy").
 					Build(),
 			},
+		},
+		"LegacyXRInheritsAtSpec": {
+			reason:    "A LegacyCluster XR is read at spec only, so a business field at spec.crossplane.compositionUpdatePolicy does not stop it inheriting the cluster's Manual policy and pin.",
+			authored:  legacyAuthoredXR,
+			resources: &fakeClusterResources{objects: map[string]*un.Unstructured{"XR/my-xr": legacyClusterXR}},
+			xrdForXR:  tu.NewResource(xp.CrossplaneAPIExtGroupV1, "CompositeResourceDefinition", "xrs.example.org").Build(),
+			want: EffectiveComposite{
+				Authored: legacyAuthoredXR,
+				Cluster:  legacyClusterXR,
+				Effective: tu.NewResource("example.org/v1", "XR", "my-xr").WithUID("cluster-uid").
+					WithNestedField(int64(3), "spec", "crossplane", "compositionUpdatePolicy").
+					WithSpecField("compositionRevisionRef", map[string]any{"name": "comp-abc1234"}).
+					WithSpecField("compositionUpdatePolicy", "Manual").
+					Build(),
+			},
+		},
+		"XRDLookupErrorIsFatal": {
+			reason:      "Inheriting without the XR's XRD could read a business spec.crossplane field as the XR's own.",
+			authored:    authoredXR,
+			resources:   &fakeClusterResources{objects: map[string]*un.Unstructured{"XR/my-xr": clusterXR}},
+			xrdNotFound: true,
+			wantErr:     true,
 		},
 		"XRFetchErrorIsFatal": {
 			reason:    "Resolving without the cluster copy could render the wrong revision.",
@@ -270,10 +306,19 @@ func TestCompositeResolver_Resolve(t *testing.T) {
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			defs := tu.NewMockDefinitionClient().
+			b := tu.NewMockDefinitionClient().
 				WithIsClaimResource(func(_ context.Context, res *un.Unstructured) bool { return res.GetKind() == "Claim" }).
 				WithXRDForClaim(xrd).
-				Build()
+				WithV2XRDForXR()
+
+			switch {
+			case tt.xrdNotFound:
+				b = b.WithXRDForXRNotFound()
+			case tt.xrdForXR != nil:
+				b = b.WithXRDForXR(tt.xrdForXR)
+			}
+
+			defs := b.Build()
 
 			authoredBefore := tt.authored.DeepCopy()
 
@@ -308,14 +353,17 @@ func TestCompositeResolver_Resolve(t *testing.T) {
 }
 
 // TestInheritClusterFields covers how an XR inherits the fields Crossplane writes from its cluster copy.
-// The load-bearing behaviour is the refusal: a field the input sets at either path is the input's
-// opinion about it, so it always wins. That is how a Manual composite is moved to another revision.
+// The load-bearing behaviour is the refusal: a field the input sets at a path its composite is read at
+// is the input's opinion about it, so it always wins. That is how a Manual composite is moved to another
+// revision.
 func TestInheritClusterFields(t *testing.T) {
 	tests := map[string]struct {
 		reason   string
 		authored *un.Unstructured
 		cluster  *un.Unstructured
-		want     *un.Unstructured
+		// apiVersion selects the paths the composite is read at; v2's when unset.
+		apiVersion string
+		want       *un.Unstructured
 	}{
 		"NoClusterCopyIsACopyOfTheInput": {
 			reason:   "A new XR has nothing to inherit.",
@@ -393,6 +441,23 @@ func TestInheritClusterFields(t *testing.T) {
 				WithSpecField("compositionRef", map[string]any{"name": "user-comp"}).
 				Build(),
 		},
+		"LegacyBusinessFieldDoesNotBlockInherit": {
+			reason:     "A LegacyCluster XR is read at spec only, so a business field at spec.crossplane.<field> is not an opinion about the policy, and the cluster's Manual pin is kept.",
+			apiVersion: xp.CrossplaneAPIExtGroupV1,
+			authored: tu.NewResource("v1", "XR", "xr").
+				WithNestedField(int64(3), "spec", "crossplane", "compositionUpdatePolicy").
+				Build(),
+			cluster: tu.NewResource("v1", "XR", "xr").
+				WithSpecField("compositionRevisionRef", map[string]any{"name": "comp-rev"}).
+				WithSpecField("compositionUpdatePolicy", "Manual").
+				WithNestedField(int64(4), "spec", "crossplane", "compositionUpdatePolicy").
+				Build(),
+			want: tu.NewResource("v1", "XR", "xr").
+				WithNestedField(int64(3), "spec", "crossplane", "compositionUpdatePolicy").
+				WithSpecField("compositionRevisionRef", map[string]any{"name": "comp-rev"}).
+				WithSpecField("compositionUpdatePolicy", "Manual").
+				Build(),
+		},
 		"OnlyCrossplaneWrittenFieldsAreInherited": {
 			reason:   "A field the input drops is gone, unless Crossplane wrote it: an apply removes what it no longer sets.",
 			authored: tu.NewResource("v1", "XR", "xr").WithSpecField("coolField", "v").Build(),
@@ -414,7 +479,12 @@ func TestInheritClusterFields(t *testing.T) {
 				clusterBefore = tt.cluster.DeepCopy()
 			}
 
-			got := inheritClusterFields(tt.authored, tt.cluster)
+			apiVersion := tt.apiVersion
+			if apiVersion == "" {
+				apiVersion = xp.CrossplaneAPIExtGroupV2
+			}
+
+			got := inheritClusterFields(tt.authored, tt.cluster, apiVersion)
 
 			if diff := gcmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("%s\ninheritClusterFields() (-want +got):\n%s", tt.reason, diff)

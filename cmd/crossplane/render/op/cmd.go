@@ -110,7 +110,7 @@ func (c *Cmd) Run(baseCtx context.Context, k *kong.Context, log logging.Logger, 
 	defer cancel()
 
 	// Load operation (extracts Operation template from CronOperation/WatchOperation)
-	op, err := LoadOperation(c.fs, c.Operation)
+	op, err := render.LoadOperation(c.fs, c.Operation)
 	if err != nil {
 		return err
 	}

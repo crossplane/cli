@@ -389,6 +389,39 @@ func TestDefaultCompositionClient_FindMatchingComposition(t *testing.T) {
 				composition: referencedComp,
 			},
 		},
+		"EnforcedCompositionRefKeepsManualPin": {
+			reason: "Should render a Manual resource's pinned revision of another composition, as Crossplane fetches the pin by name whatever the XRD enforces",
+			mockResource: *tu.NewMockResourceClient().
+				WithSuccessfulInitialize().
+				WithResourcesExist(tu.NewResource(CrossplaneAPIExtGroupV1, "CompositionRevision", "matching-comp-abc1234").
+					WithLabels(map[string]string{LabelCompositionName: "matching-comp"}).
+					WithSpecField("revision", int64(1)).
+					WithSpecField("compositeTypeRef", map[string]any{"apiVersion": "example.org/v1", "kind": "XR1"}).
+					Build()).
+				Build(),
+			mockDef: *tu.NewMockDefinitionClient().
+				WithSuccessfulInitialize().
+				WithXRDForXR(xrdWithRefs(CrossplaneAPIExtGroupV1, "enforcedCompositionRef", "referenced-comp")).
+				Build(),
+			fields: fields{
+				compositions: map[string]*apiextensionsv1.Composition{
+					"matching-comp":   matchingComp,
+					"referenced-comp": referencedComp,
+				},
+			},
+			args: args{
+				ctx: t.Context(),
+				res: tu.NewResource("example.org/v1", "XR1", "my-xr").
+					WithSpecField("compositionRef", map[string]any{"name": "matching-comp"}).
+					WithSpecField("compositionUpdatePolicy", "Manual").
+					WithSpecField("compositionRevisionRef", map[string]any{"name": "matching-comp-abc1234"}).
+					Build(),
+			},
+			want: want{
+				composition:  matchingComp,
+				revisionName: "matching-comp-abc1234",
+			},
+		},
 		"DefaultCompositionRefResolvesRevision": {
 			reason: "Should resolve the revision of the XRD's defaultCompositionRef, as for a compositionRef",
 			mockResource: *tu.NewMockResourceClient().
@@ -1868,7 +1901,7 @@ func TestDefaultCompositionClient_ResolveCompositionFromRevisions(t *testing.T) 
 				compositions:   make(map[string]*apiextensionsv1.Composition),
 			}
 
-			revision, err := c.resolveCompositionFromRevisions(ctx, tt.xrd, tt.res, tt.compositionName, "test-resource-id")
+			revision, err := c.resolveCompositionFromRevisions(ctx, tt.xrd, tt.res, tt.compositionName, "test-resource-id", fieldCompositionRef)
 
 			if tt.expectError {
 				if err == nil {

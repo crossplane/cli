@@ -346,12 +346,14 @@ func (c *DefaultCompositionClient) getCompositionRevisionRef(xrd, res *un.Unstru
 
 // resolveCompositionFromRevisions selects the CompositionRevision Crossplane would compose res with,
 // mirroring the composite reconciler's revision fetcher. Returns nil if the composition has no
-// revisions yet, in which case the composition itself is used.
+// revisions yet, in which case the composition itself is used. field names where compositionName came
+// from (see findByDirectReference).
 func (c *DefaultCompositionClient) resolveCompositionFromRevisions(
 	ctx context.Context,
 	xrd, res *un.Unstructured,
 	compositionName string,
 	resourceID string,
+	field string,
 ) (*apiextensionsv1.CompositionRevision, error) {
 	// Check if there's a composition revision reference
 	revisionRefName, hasRevisionRef, err := c.getCompositionRevisionRef(xrd, res)
@@ -416,8 +418,10 @@ func (c *DefaultCompositionClient) resolveCompositionFromRevisions(
 				revisionRefName, resourceID, compositionName)
 		}
 
-		// Validate that revision belongs to the referenced composition
-		if labels := revision.GetLabels(); labels != nil {
+		// Validate that revision belongs to the referenced composition. An enforced composition is not
+		// one res references: Crossplane's revision fetcher gets a Manual composite's pinned revision by
+		// name alone, whatever Composition the XRD enforces, so the pin is rendered.
+		if labels := revision.GetLabels(); labels != nil && field != fieldEnforcedCompositionRef {
 			if revCompName := labels[LabelCompositionName]; revCompName != "" && revCompName != compositionName {
 				return nil, errors.Errorf(
 					"composition revision %s belongs to composition %s, not %s (resource: %s)",
@@ -846,7 +850,7 @@ func (c *DefaultCompositionClient) findByDirectReference(ctx context.Context, xr
 		"compositionName", name)
 
 	// Check if we should use a revision instead
-	revision, err := c.resolveCompositionFromRevisions(ctx, xrd, res, name, resourceID)
+	revision, err := c.resolveCompositionFromRevisions(ctx, xrd, res, name, resourceID, field)
 	if err != nil {
 		return dtypes.ResolvedComposition{}, err
 	}

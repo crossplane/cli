@@ -1287,6 +1287,16 @@ func (p *DefaultCompDiffProcessor) runCompositions(ctx context.Context, composit
 			continue
 		}
 
+		// The cluster's copy carries the defaults the apiserver applied from the Composition CRD, and
+		// Crossplane hashes that stored object into the revision. So the comparison and the predicted
+		// revision are both of u as the cluster would store it. Without this, a defaulted field the file
+		// omits, such as spec.unusedRevisionHistoryLimit, reads as a removal, and an unchanged
+		// Composition as one that creates a new revision.
+		if err := p.applyCompositionDefaults(ctx, u); err != nil {
+			run[u.GetName()] = runComposition{err: err}
+			continue
+		}
+
 		// The comparison strips cluster metadata from u, so it runs before the conversion.
 		comparison, err := p.calculateCompositionDiff(ctx, u)
 		if err != nil {
@@ -1308,6 +1318,24 @@ func (p *DefaultCompDiffProcessor) runCompositions(ctx context.Context, composit
 	}
 
 	return run
+}
+
+// applyCompositionDefaults applies the CRD defaults the apiserver would to u, in place, so that every
+// later use of u (the comparison, the typed Composition, the predicted revision) sees the same object.
+// With no CompositionDefaulter it leaves u as supplied.
+func (p *DefaultCompDiffProcessor) applyCompositionDefaults(ctx context.Context, u *un.Unstructured) error {
+	if p.config.CompositionDefaulter == nil {
+		return nil
+	}
+
+	defaulted, _, err := p.config.CompositionDefaulter.Default(ctx, u)
+	if err != nil {
+		return errors.Wrapf(err, "cannot apply defaults to composition %q", u.GetName())
+	}
+
+	u.Object = defaulted.Object
+
+	return nil
 }
 
 // runCompositionFor resolves the composition of res, a nested XR of a type other than the diffed
@@ -1518,8 +1546,9 @@ func (p *DefaultCompDiffProcessor) calculateCompositionDiff(ctx context.Context,
 	cleanupClusterMetadata(originalCompUnstructured)
 	cleanupClusterMetadata(newCompUnstructured)
 
-	// Calculate the composition diff directly without dry-run apply
-	// (compositions are static YAML documents that don't need server-side processing)
+	// Calculate the composition diff locally, without a dry-run apply. The apiserver's CRD defaults,
+	// the only server-side processing a Composition gets, were applied to newComp before it got here
+	// (see runCompositions).
 	diffOptions := p.config.GetCompareOptions()
 
 	compDiff, err := compare.GenerateDiff(ctx, originalCompUnstructured, newCompUnstructured, p.config.Logger, diffOptions)

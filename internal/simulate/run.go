@@ -764,7 +764,10 @@ func (c *Runner) Run(sigCtx context.Context, k *kong.Context, logger logging.Log
 	if err != nil {
 		return interruptedOr(sigCtx, err)
 	}
-	proc := dp.NewCompDiffProcessor(xrProc, clients.XpClients.Composition, clients.XpClients.Definition, append(opts, dp.WithSuppliedComposites(supplied))...)
+	// The lenient Defaulter leaves a Composition as supplied if it cannot find the Composition CRD,
+	// which is the behavior from before Compositions were defaulted.
+	compDefaulter := dp.NewDefaulter(clients.K8sClients.Schema, clients.XpClients.Definition, dp.LenientDefaulting)
+	proc := dp.NewCompDiffProcessor(xrProc, clients.XpClients.Composition, clients.XpClients.Definition, append(opts, dp.WithSuppliedComposites(supplied), dp.WithCompositionDefaulter(compDefaulter))...)
 	return c.simulate(sigCtx, logger, proc, c.diffCompositions(k, logger, sp, progress, proc, comps, msg))
 }
 

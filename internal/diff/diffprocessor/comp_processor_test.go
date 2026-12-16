@@ -565,6 +565,152 @@ func TestDefaultCompDiffProcessor_DiffComposition(t *testing.T) {
 	}
 }
 
+// TestDefaultCompDiffProcessor_runCompositionsAppliesDefaults pins that a Composition is compared with
+// the cluster's copy, and its revision predicted, as the apiserver would store it. The cluster's copy
+// carries the CRD's defaults (spec.mode, spec.unusedRevisionHistoryLimit), so a file that omits a
+// defaulted field must not read as removing it, nor predict a revision other than the one the cluster
+// would produce.
+func TestDefaultCompDiffProcessor_runCompositionsAppliesDefaults(t *testing.T) {
+	ctx := t.Context()
+
+	const name = "test-composition"
+
+	limit := func(v int64) *int64 { return &v }
+
+	// The cluster's copy, as the apiserver stores it: with the CRD's defaults for mode and
+	// unusedRevisionHistoryLimit.
+	clusterComp := tu.NewComposition(name).
+		WithCompositeTypeRef("example.org/v1", "XResource").
+		WithPipelineMode().
+		Build()
+	clusterComp.Spec.UnusedRevisionHistoryLimit = limit(1)
+
+	type file struct {
+		omitMode                   bool
+		unusedRevisionHistoryLimit *int64
+	}
+
+	fileComp := func(f file) *un.Unstructured {
+		b := tu.NewComposition(name).WithCompositeTypeRef("example.org/v1", "XResource")
+		if !f.omitMode {
+			b = b.WithPipelineMode()
+		}
+
+		u := b.BuildAsUnstructured()
+		if f.unusedRevisionHistoryLimit != nil {
+			_ = un.SetNestedField(u.Object, *f.unusedRevisionHistoryLimit, "spec", "unusedRevisionHistoryLimit")
+		}
+
+		return u
+	}
+
+	// crdDefaults applies the Composition CRD's defaults for spec.mode and
+	// spec.unusedRevisionHistoryLimit, as the CRDDefaulter does from the real schema.
+	crdDefaults := &tu.MockDefaulter{DefaultFn: func(_ context.Context, obj *un.Unstructured) (*un.Unstructured, string, error) {
+		out := obj.DeepCopy()
+		if m, _, _ := un.NestedString(out.Object, "spec", "mode"); m == "" {
+			_ = un.SetNestedField(out.Object, "Pipeline", "spec", "mode")
+		}
+
+		if _, found, _ := un.NestedFieldNoCopy(out.Object, "spec", "unusedRevisionHistoryLimit"); !found {
+			_ = un.SetNestedField(out.Object, int64(1), "spec", "unusedRevisionHistoryLimit")
+		}
+
+		return out, "", nil
+	}}
+
+	type want struct {
+		err     bool
+		hasDiff bool
+		scope   ChangeScope
+		// sameRevision is whether the predicted revision is the one the cluster's copy already has.
+		sameRevision bool
+	}
+
+	tests := map[string]struct {
+		input     *un.Unstructured
+		defaulter Defaulter
+		want      want
+	}{
+		"UnusedRevisionHistoryLimitOmitted_Unchanged": {
+			input:     fileComp(file{}),
+			defaulter: crdDefaults,
+			want:      want{hasDiff: false, scope: ChangeScopeNone, sameRevision: true},
+		},
+		"ModeOmitted_Unchanged": {
+			input:     fileComp(file{omitMode: true}),
+			defaulter: crdDefaults,
+			want:      want{hasDiff: false, scope: ChangeScopeNone, sameRevision: true},
+		},
+		"DefaultsSetInFile_Unchanged": {
+			input:     fileComp(file{unusedRevisionHistoryLimit: limit(1)}),
+			defaulter: crdDefaults,
+			want:      want{hasDiff: false, scope: ChangeScopeNone, sameRevision: true},
+		},
+		// A file that sets a value other than the default changes the composition, defaults or not.
+		// Composition.Hash() leaves unusedRevisionHistoryLimit out, so the revision is the same.
+		"UnusedRevisionHistoryLimitChanged_Changed": {
+			input:     fileComp(file{unusedRevisionHistoryLimit: limit(5)}),
+			defaulter: crdDefaults,
+			want:      want{hasDiff: true, scope: ChangeScopeSpec, sameRevision: true},
+		},
+		// Without a Defaulter the file is compared as written: an omitted default reads as a removal,
+		// and, for a hashed field such as mode, predicts a revision the cluster would not produce. This
+		// is what a caller that does not set WithCompositionDefaulter gets.
+		"NoDefaulter_ModeOmitted_ReadsAsChanged": {
+			input: fileComp(file{omitMode: true}),
+			want:  want{hasDiff: true, scope: ChangeScopeSpec, sameRevision: false},
+		},
+		"DefaulterError_Reported": {
+			input: fileComp(file{}),
+			defaulter: &tu.MockDefaulter{DefaultFn: func(context.Context, *un.Unstructured) (*un.Unstructured, string, error) {
+				return nil, "", errors.New("boom")
+			}},
+			want: want{err: true},
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			processor := &DefaultCompDiffProcessor{
+				compositionClient: tu.NewMockCompositionClient().
+					WithSuccessfulCompositionFetch(clusterComp).
+					Build(),
+				config: ProcessorConfig{
+					Logger:               tu.TestLogger(t, false),
+					CompositionDefaulter: tt.defaulter,
+				},
+			}
+
+			rc, ok := processor.runCompositions(ctx, []*un.Unstructured{tt.input})[tt.input.GetName()]
+			if !ok {
+				t.Fatalf("runCompositions() did not return composition %q", tt.input.GetName())
+			}
+
+			if tt.want.err {
+				if rc.err == nil {
+					t.Fatal("runCompositions() expected an error, got none")
+				}
+
+				return
+			}
+
+			if rc.err != nil {
+				t.Fatalf("runCompositions() unexpected error: %v", rc.err)
+			}
+
+			got := want{
+				hasDiff:      rc.comparison.diff != nil,
+				scope:        rc.comparison.scope,
+				sameRevision: rc.pred == predictRevision(clusterComp),
+			}
+			if diff := gcmp.Diff(tt.want, got, gcmp.AllowUnexported(want{})); diff != "" {
+				t.Errorf("runCompositions() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 // TestDefaultCompDiffProcessor_calculateCompositionDiff pins the split between the diff the user is
 // shown and whether the composition changed at all (issue #453).
 //

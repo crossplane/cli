@@ -52,7 +52,7 @@ func assignInputs(ctx context.Context, defs xpclient.DefinitionClient, ns string
 		}
 		seen[id] = true
 	}
-	byComp, err := assignComposites(comps, inputs, func(in *un.Unstructured) (xrdInfo, error) {
+	byComp, err := assignComposites(ctx, comps, inputs, func(in *un.Unstructured) (xrdInfo, error) {
 		return clusterXRDInfo(ctx, defs, in)
 	})
 	return byComp, err
@@ -67,23 +67,13 @@ func clusterXRDInfo(ctx context.Context, defs xpclient.DefinitionClient, in *un.
 		if err != nil {
 			return xrdInfo{}, rejectInput(in, FlagResourceFile, rejectBadXRD, fmt.Sprintf("whose XRD %q gives no composite type: %v", xrd.GetName(), err), "")
 		}
-		return xrdInfo{CompositeGVK: xr, DefaultComposition: defaultComposition(xrd), EnforcedComposition: enforcedComposition(xrd), Legacy: true}, nil
+		return xrdInfo{CompositeGVK: xr, Refs: xpclient.XRDSelectionRefs(xrd), Legacy: true}, nil
 	}
 	xrd, err := defs.GetXRDForXR(ctx, gvk)
 	if err != nil {
 		return xrdInfo{}, errors.Wrapf(err, "cannot get the XRD for %s", gvk)
 	}
-	return xrdInfo{CompositeGVK: gvk, DefaultComposition: defaultComposition(xrd), EnforcedComposition: enforcedComposition(xrd), Legacy: xpclient.SchemaFromXRD(xrd) == ucomposite.SchemaLegacy}, nil
-}
-
-func defaultComposition(xrd *un.Unstructured) string {
-	name, _, _ := un.NestedString(xrd.Object, "spec", "defaultCompositionRef", "name")
-	return name
-}
-
-func enforcedComposition(xrd *un.Unstructured) string {
-	name, _, _ := un.NestedString(xrd.Object, "spec", "enforcedCompositionRef", "name")
-	return name
+	return xrdInfo{CompositeGVK: gvk, Refs: xpclient.XRDSelectionRefs(xrd), Legacy: xpclient.SchemaFromXRD(xrd) == ucomposite.SchemaLegacy}, nil
 }
 
 // xrdInfo is what assignComposites needs from the XRD that defines an input.
@@ -91,10 +81,8 @@ type xrdInfo struct {
 	// CompositeGVK is the XRD's composite type. For an XR it equals the
 	// input's GVK; for a claim it is the composite the claim makes.
 	CompositeGVK schema.GroupVersionKind
-	// DefaultComposition is spec.defaultCompositionRef.name, if set.
-	DefaultComposition string
-	// EnforcedComposition is spec.enforcedCompositionRef.name, if set.
-	EnforcedComposition string
+	// Refs are the XRD's enforcedCompositionRef and defaultCompositionRef.
+	Refs xpclient.SelectionRefs
 	// Legacy is true for a claim or an XR whose XRD is LegacyCluster
 	// scoped, as a v1 XRD is (see xpclient.SchemaFromXRD): its Composition
 	// fields are under spec only, not spec.crossplane.
@@ -102,19 +90,16 @@ type xrdInfo struct {
 }
 
 // assignComposites assigns each input to exactly one of comps (by name) the
-// way Crossplane selects a Composition: the XRD's enforcedCompositionRef,
-// then compositionRef, then
-// compositionSelector, then the XRD's defaultCompositionRef, then the sole
-// Composition whose compositeTypeRef matches. xrdFor returns the XRD details
-// for an input.
-func assignComposites(comps, inputs []*un.Unstructured, xrdFor func(*un.Unstructured) (xrdInfo, error)) (map[string][]*un.Unstructured, error) {
+// way Crossplane selects a Composition (see selectComposition). xrdFor returns
+// the XRD details for an input.
+func assignComposites(ctx context.Context, comps, inputs []*un.Unstructured, xrdFor func(*un.Unstructured) (xrdInfo, error)) (map[string][]*un.Unstructured, error) {
 	out := map[string][]*un.Unstructured{}
 	for _, in := range inputs {
 		xrd, err := xrdFor(in)
 		if err != nil {
 			return nil, err
 		}
-		name, err := selectComposition(comps, in, xrd)
+		name, err := selectComposition(ctx, comps, in, xrd)
 		if err != nil {
 			return nil, err
 		}
@@ -124,14 +109,8 @@ func assignComposites(comps, inputs []*un.Unstructured, xrdFor func(*un.Unstruct
 }
 
 // selectComposition returns the name of the project Composition in comps that
-// Crossplane would select for in: the XRD's enforcedCompositionRef, then in's
-// compositionRef, its compositionSelector's matchLabels (if it selects any),
-// the XRD's defaultCompositionRef, then the sole Composition of its type. A
-// compositionSelector that is present but selects no labels skips the default,
-// as Crossplane's does; a null one is none. The cluster path,
-// xpclient.DefaultCompositionClient.FindMatchingComposition, applies the same
-// order; keep the two in step.
-func selectComposition(comps []*un.Unstructured, in *un.Unstructured, xrd xrdInfo) (string, error) {
+// Crossplane would select for in, in xpclient.SelectComposition's order.
+func selectComposition(ctx context.Context, comps []*un.Unstructured, in *un.Unstructured, xrd xrdInfo) (string, error) {
 	var typed []*un.Unstructured
 	for _, c := range comps {
 		av, _, _ := un.NestedString(c.Object, "spec", "compositeTypeRef", "apiVersion")
@@ -140,85 +119,54 @@ func selectComposition(comps []*un.Unstructured, in *un.Unstructured, xrd xrdInf
 			typed = append(typed, c)
 		}
 	}
-	byName := func(name, field string) (string, error) {
-		for _, c := range typed {
-			if c.GetName() == name {
-				return name, nil
-			}
-		}
-		fix := "correct its compositionRef"
-		if xrdField, ok := strings.CutPrefix(field, "XRD "); ok {
-			fix = "correct the XRD's " + xrdField
-		}
-		if len(typed) > 0 {
-			fix += " to one of " + strings.Join(names(typed), ", ")
-		}
-		return "", rejectInput(in, FlagResourceFile, rejectNotInProject, fmt.Sprintf("whose %s %q is not a project Composition composing %s", field, name, xrd.CompositeGVK.Kind), fix)
+	apiVersion := xpclient.CrossplaneAPIExtGroupV2
+	if xrd.Legacy {
+		apiVersion = xpclient.CrossplaneAPIExtGroupV1
 	}
-
-	if xrd.EnforcedComposition != "" {
-		return byName(xrd.EnforcedComposition, "XRD enforcedCompositionRef")
-	}
-
-	ref, err := crossplaneField(in, xrd.Legacy, "a string", un.NestedString, "compositionRef", "name")
-	if err != nil {
-		return "", err
-	}
-	if ref != "" {
-		return byName(ref, "compositionRef")
-	}
-
-	sel, found, err := compositionSelector(in, xrd.Legacy)
-	if err != nil {
-		return "", err
-	}
-	if found && len(sel) > 0 {
-		var match []*un.Unstructured
-		for _, c := range typed {
-			if xpclient.LabelsSelect(sel, c.GetLabels()) {
-				match = append(match, c)
-			}
-		}
-		return sole(in, match, "whose compositionSelector matches no project Composition composing "+xrd.CompositeGVK.Kind)
-	}
-
-	// Crossplane applies the default only to a composite with no selector at
-	// all.
-	if !found && xrd.DefaultComposition != "" {
-		return byName(xrd.DefaultComposition, "XRD defaultCompositionRef")
-	}
-
-	return sole(in, typed, "but no project Composition composes its type "+xrd.CompositeGVK.String())
+	return xpclient.SelectComposition(ctx, in, apiVersion, xrd.Refs, projectLookup{in: in, typed: typed, gvk: xrd.CompositeGVK, legacy: xrd.Legacy})
 }
 
-// compositionSelector returns the matchLabels of in's compositionSelector, read
-// at spec.crossplane then spec, or only spec if legacy, and whether in has a
-// selector there that is not null. The labels come from the selector found, so
-// from the same path. A selector that is not an object, or labels that are not
-// strings, fail, naming the field to correct.
-func compositionSelector(in *un.Unstructured, legacy bool) (map[string]string, bool, error) {
-	paths := [][]string{{"spec", "crossplane", "compositionSelector"}, {"spec", "compositionSelector"}}
-	if legacy {
-		paths = paths[1:]
+// projectLookup is the xpclient.CompositionLookup selectComposition selects
+// with: the names of typed, the project Compositions of gvk, in's type.
+type projectLookup struct {
+	in     *un.Unstructured
+	typed  []*un.Unstructured
+	gvk    schema.GroupVersionKind
+	legacy bool
+}
+
+func (l projectLookup) ByName(_ context.Context, name, field string) (string, error) {
+	for _, c := range l.typed {
+		if c.GetName() == name {
+			return name, nil
+		}
 	}
-	for _, path := range paths {
-		s, _, err := un.NestedFieldNoCopy(in.Object, path...)
-		if err == nil && s == nil {
-			continue
-		}
-		if _, ok := s.(map[string]any); err != nil || !ok {
-			return nil, false, rejectInput(in, FlagResourceFile, rejectMalformed, "whose "+crossplanePath(legacy, "compositionSelector")+" is not an object", "correct it in the file")
-		}
-		labelsPath := slices.Concat(path, []string{"matchLabels"})
-		sel, _, err := un.NestedStringMap(in.Object, labelsPath...)
-		if err != nil {
-			// The error names the first label that is not a string, as the cluster's does.
-			labels, _, _ := un.NestedFieldNoCopy(in.Object, labelsPath...)
-			return nil, false, rejectInput(in, FlagResourceFile, rejectMalformed, "whose "+crossplanePath(legacy, "compositionSelector", "matchLabels")+" is not an object of string labels"+xpclient.NonStringLabel(labels), "correct it in the file")
-		}
-		return sel, true, nil
+	fix := "correct its compositionRef"
+	if xrdField, ok := strings.CutPrefix(field, "XRD "); ok {
+		fix = "correct the XRD's " + xrdField
 	}
-	return nil, false, nil
+	if len(l.typed) > 0 {
+		fix += " to one of " + strings.Join(names(l.typed), ", ")
+	}
+	return "", rejectInput(l.in, FlagResourceFile, rejectNotInProject, fmt.Sprintf("whose %s %q is not a project Composition composing %s", field, name, l.gvk.Kind), fix)
+}
+
+func (l projectLookup) ByLabels(_ context.Context, sel map[string]string) (string, error) {
+	var match []*un.Unstructured
+	for _, c := range l.typed {
+		if xpclient.LabelsSelect(sel, c.GetLabels()) {
+			match = append(match, c)
+		}
+	}
+	return sole(l.in, match, "whose compositionSelector matches no project Composition composing "+l.gvk.Kind)
+}
+
+func (l projectLookup) ByType(context.Context) (string, error) {
+	return sole(l.in, l.typed, "but no project Composition composes its type "+l.gvk.String())
+}
+
+func (l projectLookup) Malformed(_ error, typeName, field string, subpath ...string) error {
+	return rejectInput(l.in, FlagResourceFile, rejectMalformed, fmt.Sprintf("whose %s is not %s", crossplanePath(l.legacy, append([]string{field}, subpath...)...), typeName), "correct it in the file")
 }
 
 // sole returns the name of the only Composition in match, or an error naming
@@ -241,21 +189,6 @@ func names(comps []*un.Unstructured) []string {
 	}
 	slices.Sort(out)
 	return out
-}
-
-// crossplaneField reads field at spec.<path> if legacy, otherwise at
-// spec.crossplane.<path> or, if not set there, spec.<path>, as the engine does.
-// A value that is not typeName fails, naming the field to correct.
-func crossplaneField[T any](in *un.Unstructured, legacy bool, typeName string, get func(map[string]any, ...string) (T, bool, error), path ...string) (T, error) {
-	apiVersion := xpclient.CrossplaneAPIExtGroupV2
-	if legacy {
-		apiVersion = xpclient.CrossplaneAPIExtGroupV1
-	}
-	v, _, err := xpclient.NestedCrossplaneValue(in.Object, apiVersion, typeName, get, path...)
-	if err != nil {
-		return v, rejectInput(in, FlagResourceFile, rejectMalformed, fmt.Sprintf("whose %s is not %s", crossplanePath(legacy, path...), typeName), "correct it in the file")
-	}
-	return v, nil
 }
 
 // crossplanePath is where a Crossplane field at path is read from in the YAML: spec.crossplane.<path>

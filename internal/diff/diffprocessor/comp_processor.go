@@ -1314,7 +1314,7 @@ func (p *DefaultCompDiffProcessor) runCompositions(ctx context.Context, composit
 // composition's. The run's Composition is used when it is the one res's XRD enforces, or, with none
 // enforced, the one res names in compositionRef, or, when res names none and has no compositionSelector,
 // its XRD's defaultCompositionRef, or otherwise the one the cluster selects for it (in
-// xp.DefaultCompositionClient.FindMatchingComposition's order), and res would adopt the revision it
+// xp.SelectComposition's order), and res would adopt the revision it
 // produces (see adoptsRunRevision). The default is read here because the cluster resolves a revision
 // for it, which can fail when no published revision suits res though the run's would. res then renders with that revision's predicted name, as a
 // composite of the diffed composition does (see cliCompositionRevision). Otherwise res gets the cluster's
@@ -1328,13 +1328,13 @@ func (p *DefaultCompDiffProcessor) runCompositions(ctx context.Context, composit
 // every XR it reconciles, so only a nested XR the run would create is affected; overlay the run onto the
 // cluster's candidates if that case matters.
 func (p *DefaultCompDiffProcessor) runCompositionFor(ctx context.Context, res *un.Unstructured, run map[string]runComposition) (dtypes.ResolvedComposition, error) {
-	// An enforced Composition overrides res's compositionRef, as in FindMatchingComposition.
+	// An enforced Composition overrides res's compositionRef, as in xp.SelectComposition.
 	xrd, err := p.definitionClient.GetXRDForXR(ctx, res.GroupVersionKind())
 	if err != nil {
 		return dtypes.ResolvedComposition{}, errors.Wrapf(err, "cannot get the XRD of %s/%s", res.GetKind(), res.GetName())
 	}
 
-	name := xp.XRDEnforcedCompositionRef(xrd)
+	name := xp.XRDSelectionRefs(xrd).Enforced
 	if name == "" {
 		if name, err = xp.XRCompositionRef(res.Object, xp.SelectionAPIVersion(xrd)); err != nil {
 			return dtypes.ResolvedComposition{}, errors.Wrapf(err, "cannot read compositionRef for %s/%s", res.GetKind(), res.GetName())

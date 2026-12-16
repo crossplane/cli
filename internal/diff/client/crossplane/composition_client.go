@@ -18,7 +18,6 @@ import (
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
-	ucomposite "github.com/crossplane/crossplane-runtime/v2/pkg/resource/unstructured/composite"
 
 	apiextensionsv1 "github.com/crossplane/crossplane/apis/v2/apiextensions/v1"
 
@@ -476,8 +475,8 @@ func (c *DefaultCompositionClient) resolveCompositionFromRevisions(
 // always names its composition, because the composite reconciler writes compositionRef. One that selects
 // its composition by label or by type resolves none, so its RevisionName is empty.
 //
-// It applies Crossplane's order, including the XRD's enforcedCompositionRef and defaultCompositionRef,
-// over the cluster's Compositions (see selectComposition).
+// SelectComposition applies Crossplane's order, including the XRD's enforcedCompositionRef and
+// defaultCompositionRef, over the cluster's Compositions (see clusterLookup).
 func (c *DefaultCompositionClient) FindMatchingComposition(ctx context.Context, res *un.Unstructured) (dtypes.ResolvedComposition, error) {
 	gvk := res.GroupVersionKind()
 	resourceID := fmt.Sprintf("%s/%s", gvk.String(), res.GetName())
@@ -520,155 +519,36 @@ func (c *DefaultCompositionClient) FindMatchingComposition(ctx context.Context, 
 		}
 	}
 
-	return c.selectComposition(ctx, xrd, res, targetGVK, resourceID)
+	return SelectComposition(ctx, res, SelectionAPIVersion(xrd), XRDSelectionRefs(xrd), clusterLookup{
+		c: c, xrd: xrd, res: res, targetGVK: targetGVK, resourceID: resourceID,
+	})
 }
 
-// selectComposition returns the cluster Composition of targetGVK Crossplane would select for res, in
-// Crossplane's order: the XRD's enforcedCompositionRef, res's compositionRef, its compositionSelector's
-// matchLabels (if it selects any), the XRD's defaultCompositionRef, then the only Composition of the
-// type. A compositionSelector that is present but selects no labels skips the default, as Crossplane's
-// does: Crossplane then picks any Composition of the type at random, which can't be previewed, so the
-// only Composition of the type is used and several fail. A null compositionSelector is none. The first
-// step that applies decides. res's fields are read at the paths its XRD's scope gives (see
-// SelectionAPIVersion), matchLabels from the selector found, and one of the wrong type fails before any
-// later step is tried. internal/simulate's selectComposition applies the same order to a project's
-// Compositions; keep the two in step.
-func (c *DefaultCompositionClient) selectComposition(ctx context.Context, xrd, res *un.Unstructured, targetGVK schema.GroupVersionKind, resourceID string) (dtypes.ResolvedComposition, error) {
-	if enforced := XRDEnforcedCompositionRef(xrd); enforced != "" {
-		return c.findByDirectReference(ctx, xrd, res, targetGVK, resourceID, enforced, fieldEnforcedCompositionRef)
-	}
+// clusterLookup is the CompositionLookup FindMatchingComposition selects with, over the cluster's
+// Compositions of targetGVK.
+type clusterLookup struct {
+	c          *DefaultCompositionClient
+	xrd, res   *un.Unstructured
+	targetGVK  schema.GroupVersionKind
+	resourceID string
+}
 
-	apiVersion := SelectionAPIVersion(xrd)
+func (l clusterLookup) ByName(ctx context.Context, name, field string) (dtypes.ResolvedComposition, error) {
+	return l.c.findByDirectReference(ctx, l.xrd, l.res, l.targetGVK, l.resourceID, name, field)
+}
 
-	ref, err := XRCompositionRef(res.Object, apiVersion)
-	if err != nil {
-		return dtypes.ResolvedComposition{}, errors.Wrapf(err, "cannot read compositionRef for %s", resourceID)
-	}
-
-	if ref != "" {
-		return c.findByDirectReference(ctx, xrd, res, targetGVK, resourceID, ref, fieldCompositionRef)
-	}
-
-	for _, path := range getCrossplaneRefPaths(apiVersion, "compositionSelector") {
-		s, _, err := un.NestedFieldNoCopy(res.Object, path...)
-		if err == nil && s == nil {
-			continue
-		}
-
-		// The errors name the field at the path read and the type found there.
-		if err != nil {
-			return dtypes.ResolvedComposition{}, errors.Wrapf(err, "cannot read compositionSelector for %s: field %q is not an object", resourceID, strings.Join(path, "."))
-		}
-
-		if _, ok := s.(map[string]any); !ok {
-			return dtypes.ResolvedComposition{}, errors.Errorf("cannot read compositionSelector for %s: field %q is not an object (found %T)", resourceID, strings.Join(path, "."), s)
-		}
-
-		// Read matchLabels from the selector found, so they come from the same path.
-		labelsPath := slices.Concat(path, []string{"matchLabels"})
-
-		sel, _, err := un.NestedStringMap(res.Object, labelsPath...)
-		if err != nil {
-			labels, _, _ := un.NestedFieldNoCopy(res.Object, labelsPath...)
-
-			return dtypes.ResolvedComposition{}, errors.Errorf("cannot read compositionSelector for %s: field %q is not an object of string labels%s", resourceID, strings.Join(labelsPath, "."), NonStringLabel(labels))
-		}
-
-		if len(sel) > 0 {
-			comp, err := c.findByLabelSelector(ctx, sel, targetGVK, resourceID)
-			return dtypes.ResolvedComposition{Composition: comp}, err
-		}
-
-		// Crossplane applies the default only to a composite with no selector at all.
-		comp, err := c.findByTypeReference(ctx, targetGVK, resourceID)
-
-		return dtypes.ResolvedComposition{Composition: comp}, err
-	}
-
-	if def := XRDDefaultCompositionRef(xrd); def != "" {
-		return c.findByDirectReference(ctx, xrd, res, targetGVK, resourceID, def, fieldDefaultCompositionRef)
-	}
-
-	comp, err := c.findByTypeReference(ctx, targetGVK, resourceID)
-
+func (l clusterLookup) ByLabels(ctx context.Context, sel map[string]string) (dtypes.ResolvedComposition, error) {
+	comp, err := l.c.findByLabelSelector(ctx, sel, l.targetGVK, l.resourceID)
 	return dtypes.ResolvedComposition{Composition: comp}, err
 }
 
-// The fields findByDirectReference is passed, naming where the Composition name came from.
-const (
-	fieldEnforcedCompositionRef = "XRD enforcedCompositionRef"
-	fieldCompositionRef         = "compositionRef"
-	fieldDefaultCompositionRef  = "XRD defaultCompositionRef"
-)
-
-// XRDEnforcedCompositionRef returns the name in xrd's spec.enforcedCompositionRef, if set. v1 and v2
-// XRDs both keep it under spec.
-func XRDEnforcedCompositionRef(xrd *un.Unstructured) string {
-	name, _, _ := un.NestedString(xrd.Object, "spec", "enforcedCompositionRef", "name")
-	return name
+func (l clusterLookup) ByType(ctx context.Context) (dtypes.ResolvedComposition, error) {
+	comp, err := l.c.findByTypeReference(ctx, l.targetGVK, l.resourceID)
+	return dtypes.ResolvedComposition{Composition: comp}, err
 }
 
-// XRDDefaultCompositionRef returns the name in xrd's spec.defaultCompositionRef, if set. v1 and v2
-// XRDs both keep it under spec.
-func XRDDefaultCompositionRef(xrd *un.Unstructured) string {
-	name, _, _ := un.NestedString(xrd.Object, "spec", "defaultCompositionRef", "name")
-	return name
-}
-
-// HasCompositionSelector reports whether obj, a composite whose fields are at apiVersion's paths (see
-// SelectionAPIVersion), has a compositionSelector that is not null, so that selectComposition does not
-// apply its XRD's defaultCompositionRef. One it cannot read counts, since selectComposition fails on it.
-func HasCompositionSelector(obj map[string]any, apiVersion string) bool {
-	for _, path := range getCrossplaneRefPaths(apiVersion, "compositionSelector") {
-		if s, _, err := un.NestedFieldNoCopy(obj, path...); err != nil || s != nil {
-			return true
-		}
-	}
-
-	return false
-}
-
-// SelectionAPIVersion returns the XRD apiVersion whose paths a composite of xrd holds its Composition
-// fields at: v1's (spec only) for a LegacyCluster XRD, which a v1 XRD is, otherwise v2's
-// (spec.crossplane, then spec). It goes by scope, as Crossplane does (see SchemaFromXRD), not by xrd's
-// apiVersion.
-func SelectionAPIVersion(xrd *un.Unstructured) string {
-	if SchemaFromXRD(xrd) == ucomposite.SchemaLegacy {
-		return CrossplaneAPIExtGroupV1
-	}
-
-	return CrossplaneAPIExtGroupV2
-}
-
-// LabelsSelect reports whether every label in sel is on labels with the same value, as a Kubernetes
-// equality selector requires: a key with an empty value matches only a label that is present and
-// empty, where LabelsMatch also matches an absent label.
-func LabelsSelect(sel, labels map[string]string) bool {
-	for k, v := range sel {
-		if got, ok := labels[k]; !ok || got != v {
-			return false
-		}
-	}
-
-	return true
-}
-
-// NonStringLabel names the first label, in key order, of labels whose value is not a string, or
-// returns "" when labels is not a map or has none.
-func NonStringLabel(labels any) string {
-	m, ok := labels.(map[string]any)
-	if !ok {
-		return ""
-	}
-
-	keys := slices.Sorted(maps.Keys(m))
-	for _, k := range keys {
-		if _, ok := m[k].(string); !ok {
-			return fmt.Sprintf(": label %q is not a string (found %T)", k, m[k])
-		}
-	}
-
-	return ""
+func (l clusterLookup) Malformed(err error, _, field string, _ ...string) error {
+	return errors.Wrapf(err, "cannot read %s for %s", field, l.resourceID)
 }
 
 // XRTypeFromXRD returns the composite GroupVersionKind an XRD defines, at its first referenceable

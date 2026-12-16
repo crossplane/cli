@@ -62,7 +62,7 @@ func TestAssignComposites(t *testing.T) {
 				return xrdInfo{}, errBoom
 			}
 			// Claims, and XRs of kind XLegacy (a v1 XRD), use legacy paths.
-			return xrdInfo{CompositeGVK: xr, DefaultComposition: def, EnforcedComposition: enforced, Legacy: in.GetKind() != "XBucket"}, nil
+			return xrdInfo{CompositeGVK: xr, Refs: xpclient.SelectionRefs{Enforced: enforced, Default: def}, Legacy: in.GetKind() != "XBucket"}, nil
 		}
 	}
 	a := testutils.NewComposition("a").WithCompositeTypeRef("example.org/v1", "XBucket").WithLabels(map[string]string{"tier": "gold", "team": "x"}).BuildAsUnstructured()
@@ -215,7 +215,7 @@ func TestAssignComposites(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			got, err := assignComposites(tc.args.comps, []*un.Unstructured{tc.args.input}, xrdFor(tc.args.defalt, tc.args.enforced))
+			got, err := assignComposites(t.Context(), tc.args.comps, []*un.Unstructured{tc.args.input}, xrdFor(tc.args.defalt, tc.args.enforced))
 			gotRejected, gotErr := splitRejected(err)
 			if diff := cmp.Diff(tc.want.rejected, gotRejected, cmpInputError); diff != "" {
 				t.Errorf("\n%s\nassignComposites(...): -want rejected input, +got rejected input:\n%s", tc.reason, diff)
@@ -397,18 +397,18 @@ func TestSelectCompositionNotInProjectMessage(t *testing.T) {
 		},
 		"EnforcedRef": {
 			reason: "An XRD's enforcedCompositionRef says the XRD holds the reference.",
-			args:   args{comps: []*un.Unstructured{a}, xrd: xrdInfo{CompositeGVK: xr, EnforcedComposition: "z"}},
+			args:   args{comps: []*un.Unstructured{a}, xrd: xrdInfo{CompositeGVK: xr, Refs: xpclient.SelectionRefs{Enforced: "z"}}},
 			want:   want{rejected: rejected("XBucket", "x", rejectNotInProject), fix: "; correct the XRD's enforcedCompositionRef to one of a"},
 		},
 		"NoCandidates": {
 			reason: "With no Composition of the type there are no candidates to name.",
-			args:   args{xrd: xrdInfo{CompositeGVK: xr, DefaultComposition: "z"}},
+			args:   args{xrd: xrdInfo{CompositeGVK: xr, Refs: xpclient.SelectionRefs{Default: "z"}}},
 			want:   want{rejected: rejected("XBucket", "x", rejectNotInProject), fix: "; correct its compositionRef"},
 		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := selectComposition(tc.args.comps, in, tc.args.xrd)
+			_, err := selectComposition(t.Context(), tc.args.comps, in, tc.args.xrd)
 			got, other := splitRejected(err)
 			if other != nil {
 				t.Fatalf("\n%s\nselectComposition(...): want an InputError, got %v", tc.reason, other)
@@ -461,7 +461,7 @@ func TestSelectCompositionMalformedLabelsPath(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := selectComposition([]*un.Unstructured{a}, tc.in, xrdInfo{CompositeGVK: xr, Legacy: tc.legacy})
+			_, err := selectComposition(t.Context(), []*un.Unstructured{a}, tc.in, xrdInfo{CompositeGVK: xr, Legacy: tc.legacy})
 			got, other := splitRejected(err)
 			if other != nil {
 				t.Fatalf("\n%s\nselectComposition(...): want an InputError, got %v", tc.reason, other)

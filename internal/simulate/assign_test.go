@@ -499,6 +499,11 @@ func TestSelectionMatchesCluster(t *testing.T) {
 	type want struct {
 		// comp is the Composition both pick; empty when both fail.
 		comp string
+		// clusterErr is whether the cluster's selection fails. Its errors carry no sentinel, so only
+		// their presence is compared.
+		clusterErr bool
+		// rejected is the InputError the project's selection fails with.
+		rejected *InputError
 	}
 	cases := map[string]struct {
 		reason string
@@ -513,6 +518,7 @@ func TestSelectionMatchesCluster(t *testing.T) {
 		"EnforcedNotOfTheType": {
 			reason: "Both fail an enforcedCompositionRef to a Composition of another type.",
 			args:   args{xrdAPIVersion: xpclient.CrossplaneAPIExtGroupV1, enforced: "o"},
+			want:   want{clusterErr: true, rejected: rejected("XBucket", "x", rejectNotInProject)},
 		},
 		"CompositionRef": {
 			reason: "Both pick the composite's compositionRef over its selector and the XRD's default.",
@@ -522,6 +528,7 @@ func TestSelectionMatchesCluster(t *testing.T) {
 		"CompositionRefMissing": {
 			reason: "Both fail a compositionRef to a Composition that does not exist.",
 			args:   args{xrdAPIVersion: xpclient.CrossplaneAPIExtGroupV2, compositionFields: map[string]any{"compositionRef": ref("z")}},
+			want:   want{clusterErr: true, rejected: rejected("XBucket", "x", rejectNotInProject)},
 		},
 		"SelectorOverDefault": {
 			reason: "Both pick the Composition of the type the selector matches over the XRD's default.",
@@ -531,18 +538,22 @@ func TestSelectionMatchesCluster(t *testing.T) {
 		"SelectorNoMatch": {
 			reason: "Both fail a selector no Composition of the type matches, even with an XRD default.",
 			args:   args{xrdAPIVersion: xpclient.CrossplaneAPIExtGroupV1, defalt: "a", compositionFields: map[string]any{"compositionSelector": selector(map[string]any{"tier": "bronze"})}},
+			want:   want{clusterErr: true, rejected: rejected("XBucket", "x", rejectNoMatch)},
 		},
 		"EmptySelectorSkipsDefaultV2": {
 			reason: "Both skip the XRD's default for a present selector with no labels, and fail as several Compositions are of the type.",
 			args:   args{xrdAPIVersion: xpclient.CrossplaneAPIExtGroupV2, defalt: "b", compositionFields: map[string]any{"compositionSelector": selector(map[string]any{})}},
+			want:   want{clusterErr: true, rejected: rejected("XBucket", "x", rejectAmbiguous)},
 		},
 		"EmptySelectorSkipsDefaultV1": {
 			reason: "Both skip the XRD's default for a present selector with no labels on a v1 XRD.",
 			args:   args{xrdAPIVersion: xpclient.CrossplaneAPIExtGroupV1, defalt: "b", compositionFields: map[string]any{"compositionSelector": selector(map[string]any{})}},
+			want:   want{clusterErr: true, rejected: rejected("XBucket", "x", rejectAmbiguous)},
 		},
 		"EmptyLabelValueNeedsTheLabel": {
 			reason: "Both match a selector's empty label value only to a Composition carrying the label empty, so one lacking it does not match.",
 			args:   args{xrdAPIVersion: xpclient.CrossplaneAPIExtGroupV2, compositionFields: map[string]any{"compositionSelector": selector(map[string]any{"tier": "gold", "team": ""})}},
+			want:   want{clusterErr: true, rejected: rejected("XBucket", "x", rejectNoMatch)},
 		},
 		"LegacyClusterV2XRDReadsSpecOnly": {
 			reason: "Both read a composite of a LegacyCluster XRD at spec only, even through a v2 XRD, so a compositionRef under spec.crossplane is unset and the XRD's default picks.",
@@ -557,6 +568,7 @@ func TestSelectionMatchesCluster(t *testing.T) {
 		"TypeAmbiguous": {
 			reason: "Both fail when several Compositions are of the type and nothing else picks one.",
 			args:   args{xrdAPIVersion: xpclient.CrossplaneAPIExtGroupV2},
+			want:   want{clusterErr: true, rejected: rejected("XBucket", "x", rejectAmbiguous)},
 		},
 	}
 	for name, tc := range cases {
@@ -581,24 +593,33 @@ func TestSelectionMatchesCluster(t *testing.T) {
 			defs := testutils.NewMockDefinitionClient().WithXRDForXR(xrd).Build()
 
 			resources := testutils.NewMockResourceClient().WithListableResources(comps...).WithResourcesExist(comps...).Build()
-			cluster, err := xpclient.NewCompositionClient(resources, defs, testutils.TestLogger(t, false)).FindMatchingComposition(t.Context(), in.DeepCopy())
+			cluster, clusterErr := xpclient.NewCompositionClient(resources, defs, testutils.TestLogger(t, false)).FindMatchingComposition(t.Context(), in.DeepCopy())
 			gotCluster := ""
-			if err == nil {
+			if clusterErr == nil {
 				gotCluster = cluster.Composition.GetName()
 			}
 
 			gotProject := ""
-			if byComp, err := assignInputs(t.Context(), defs, "", comps, []*un.Unstructured{in.DeepCopy()}); err == nil {
-				for comp := range byComp {
-					gotProject = comp
-				}
+			byComp, projectErr := assignInputs(t.Context(), defs, "", comps, []*un.Unstructured{in.DeepCopy()})
+			for comp := range byComp {
+				gotProject = comp
 			}
+			gotRejected, gotOther := splitRejected(projectErr)
 
 			if diff := cmp.Diff(tc.want.comp, gotCluster); diff != "" {
 				t.Errorf("\n%s\nFindMatchingComposition(...): -want, +got (empty when failed):\n%s", tc.reason, diff)
 			}
+			if diff := cmp.Diff(tc.want.clusterErr, clusterErr != nil); diff != "" {
+				t.Errorf("\n%s\nFindMatchingComposition(...): -want failed, +got failed (error %v):\n%s", tc.reason, clusterErr, diff)
+			}
 			if diff := cmp.Diff(tc.want.comp, gotProject); diff != "" {
 				t.Errorf("\n%s\nassignInputs(...): -want, +got (empty when failed):\n%s", tc.reason, diff)
+			}
+			if diff := cmp.Diff(tc.want.rejected, gotRejected, cmpInputError); diff != "" {
+				t.Errorf("\n%s\nassignInputs(...): -want rejected input, +got rejected input:\n%s", tc.reason, diff)
+			}
+			if diff := cmp.Diff(nil, gotOther, cmpopts.EquateErrors()); diff != "" {
+				t.Errorf("\n%s\nassignInputs(...): -want err, +got err:\n%s", tc.reason, diff)
 			}
 		})
 	}

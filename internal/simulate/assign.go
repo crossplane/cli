@@ -209,9 +209,12 @@ func compositionSelector(in *un.Unstructured, legacy bool) (map[string]string, b
 		if _, ok := s.(map[string]any); err != nil || !ok {
 			return nil, false, rejectInput(in, FlagResourceFile, rejectMalformed, "whose "+crossplanePath(legacy, "compositionSelector")+" is not an object", "correct it in the file")
 		}
-		sel, _, err := un.NestedStringMap(in.Object, slices.Concat(path, []string{"matchLabels"})...)
+		labelsPath := slices.Concat(path, []string{"matchLabels"})
+		sel, _, err := un.NestedStringMap(in.Object, labelsPath...)
 		if err != nil {
-			return nil, false, rejectInput(in, FlagResourceFile, rejectMalformed, "whose "+crossplanePath(legacy, "compositionSelector", "matchLabels")+" is not an object of string labels", "correct it in the file")
+			// The error names the first label that is not a string, as the cluster's does.
+			labels, _, _ := un.NestedFieldNoCopy(in.Object, labelsPath...)
+			return nil, false, rejectInput(in, FlagResourceFile, rejectMalformed, "whose "+crossplanePath(legacy, "compositionSelector", "matchLabels")+" is not an object of string labels"+xpclient.NonStringLabel(labels), "correct it in the file")
 		}
 		return sel, true, nil
 	}

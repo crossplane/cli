@@ -567,7 +567,7 @@ func (c *DefaultCompositionClient) selectComposition(ctx context.Context, xrd, r
 		if err != nil {
 			labels, _, _ := un.NestedFieldNoCopy(res.Object, labelsPath...)
 
-			return dtypes.ResolvedComposition{}, errors.Errorf("cannot read compositionSelector for %s: field %q is not an object of string labels%s", resourceID, strings.Join(labelsPath, "."), nonStringLabel(labels))
+			return dtypes.ResolvedComposition{}, errors.Errorf("cannot read compositionSelector for %s: field %q is not an object of string labels%s", resourceID, strings.Join(labelsPath, "."), NonStringLabel(labels))
 		}
 
 		if len(sel) > 0 {
@@ -636,9 +636,9 @@ func LabelsSelect(sel, labels map[string]string) bool {
 	return true
 }
 
-// nonStringLabel names the first label, in key order, of labels whose value is not a string, or
+// NonStringLabel names the first label, in key order, of labels whose value is not a string, or
 // returns "" when labels is not a map or has none.
-func nonStringLabel(labels any) string {
+func NonStringLabel(labels any) string {
 	m, ok := labels.(map[string]any)
 	if !ok {
 		return ""

@@ -426,31 +426,42 @@ func TestSelectCompositionNotInProjectMessage(t *testing.T) {
 func TestSelectCompositionMalformedLabelsPath(t *testing.T) {
 	xr := schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: "XBucket"}
 	a := testutils.NewComposition("a").WithCompositeTypeRef("example.org/v1", "XBucket").BuildAsUnstructured()
-	in := testutils.NewResource("example.org/v1", "XBucket", "x").WithSpec(map[string]any{"compositionSelector": map[string]any{"matchLabels": "tier"}}).Build()
+	withLabels := func(labels any) *un.Unstructured {
+		return testutils.NewResource("example.org/v1", "XBucket", "x").WithSpec(map[string]any{"compositionSelector": map[string]any{"matchLabels": labels}}).Build()
+	}
 
 	type want struct {
 		rejected *InputError
-		// path is the YAML path the error names.
+		// path is the YAML path, and the label at fault, the error names.
 		path string
 	}
 	cases := map[string]struct {
 		reason string
+		in     *un.Unstructured
 		legacy bool
 		want   want
 	}{
 		"V2": {
 			reason: "A v2 composite reads matchLabels from spec.crossplane or spec, so the error names both.",
+			in:     withLabels("tier"),
 			want:   want{rejected: rejected("XBucket", "x", rejectMalformed), path: "whose spec.crossplane.compositionSelector.matchLabels or spec.compositionSelector.matchLabels is not"},
 		},
 		"Legacy": {
 			reason: "A legacy composite reads matchLabels from spec only.",
+			in:     withLabels("tier"),
 			legacy: true,
 			want:   want{rejected: rejected("XBucket", "x", rejectMalformed), path: "whose spec.compositionSelector.matchLabels is not"},
+		},
+		"NonStringLabel": {
+			reason: "The error names the first label, in key order, that is not a string and the type found, as the cluster's does.",
+			in:     withLabels(map[string]any{"app": "a", "zone": int64(4), "tier": int64(3)}),
+			legacy: true,
+			want:   want{rejected: rejected("XBucket", "x", rejectMalformed), path: `whose spec.compositionSelector.matchLabels is not an object of string labels: label "tier" is not a string (found int64); correct it in the file`},
 		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := selectComposition([]*un.Unstructured{a}, in, xrdInfo{CompositeGVK: xr, Legacy: tc.legacy})
+			_, err := selectComposition([]*un.Unstructured{a}, tc.in, xrdInfo{CompositeGVK: xr, Legacy: tc.legacy})
 			got, other := splitRejected(err)
 			if other != nil {
 				t.Fatalf("\n%s\nselectComposition(...): want an InputError, got %v", tc.reason, other)

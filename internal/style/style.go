@@ -28,11 +28,26 @@ import (
 	_ "embed"
 )
 
+// maxWidth caps the width output is wrapped to, to keep paragraphs readable.
+const maxWidth = 120
+
+// TerminalWidth returns stdout's width capped at 120, and whether stdout is a
+// terminal. The width is 0 when stdout's size can't be read.
+func TerminalWidth() (int, bool) {
+	return terminalWidth(os.Stdout.Fd(), term.GetSize)
+}
+
+// terminalWidth returns fd's width, read with size and capped at 120, and
+// whether fd is a terminal. The width is 0 when size fails.
+func terminalWidth(fd uintptr, size func(uintptr) (int, int, error)) (int, bool) {
+	w, _, _ := size(fd)
+	return min(w, maxWidth), term.IsTerminal(fd)
+}
+
 // RenderMarkdown formats markdown-formatted text for output to the terminal. If
 // anything fails, the raw markdown is returned.
 func RenderMarkdown(md string) string {
-	wrapWidth, _, _ := term.GetSize(os.Stdout.Fd())
-	wrapWidth = min(wrapWidth, 120)
+	wrapWidth, _ := TerminalWidth()
 
 	tr, err := glamour.NewTermRenderer(
 		getStyleOpt(),

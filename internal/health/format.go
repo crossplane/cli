@@ -38,9 +38,27 @@ const (
 	// messageRunes is how many runes of a condition message a one-line
 	// description keeps, its ellipsis included.
 	messageRunes = 120
-	// wrapRunes is the width a full message is wrapped to.
-	wrapRunes = 100
 )
+
+// DefaultWrapWidth is the width, in runes, a full message is wrapped to when
+// no width is given.
+const DefaultWrapWidth = 100
+
+// minWrapWidth is the fewest runes MessageWidth leaves a message, so a narrow
+// terminal or a deep indent still makes progress.
+const minWrapWidth = 20
+
+// MessageWidth returns the width to wrap a full message to so that, printed
+// under indent runes, each of its lines fits a total line width of width, but
+// never fewer than 20 runes. A width that is not positive returns 0, which
+// wraps the message to DefaultWrapWidth whatever its indent.
+func MessageWidth(width, indent int) int {
+	if width <= 0 {
+		return 0
+	}
+
+	return max(width-indent, minWrapWidth)
+}
 
 // Tier returns the marker and the tier of h alone, e.g. "⚠ failing", or "" when
 // h is nil or healthy.
@@ -73,9 +91,10 @@ func tier(h *Health) (name, cond string, c *Condition) {
 // The first line is the marker, the tier, the condition it was read from with
 // that condition's reason, and its message cut to one line, e.g.
 // "⚠ failing (Synced=False, ReconcileError): cannot update". With full, the
-// message instead follows in full, wrapped, one element per line. A paused
+// message instead follows in full, wrapped to width runes
+// (DefaultWrapWidth when width is not positive), one element per line. A paused
 // object's conditions are stale, so it is described by its tier alone.
-func Lines(h *Health, full bool) []string {
+func Lines(h *Health, full bool, width int) []string {
 	if !h.Unhealthy() {
 		return nil
 	}
@@ -101,7 +120,7 @@ func Lines(h *Health, full bool) []string {
 	case strings.TrimSpace(c.Message) == "":
 		return []string{line}
 	case full:
-		return append([]string{line}, wrap(c.Message)...)
+		return append([]string{line}, wrap(c.Message, width)...)
 	default:
 		return []string{line + ": " + truncate(c.Message)}
 	}
@@ -132,7 +151,10 @@ type Item struct {
 // its own item, or, for a composite listed elsewhere with changes, under a
 // line naming it. listed maps the IDs of the resources listed elsewhere to that
 // line. An item whose nested composite is neither names it, as "(via ...)".
-func Block(items []Item, listed map[objref.Key]string, full bool) []string {
+//
+// width is the total width of the block's lines, as for MessageWidth: each
+// wrapped message fits it under its indent.
+func Block(items []Item, listed map[objref.Key]string, full bool, width int) []string {
 	if len(items) == 0 {
 		return nil
 	}
@@ -172,7 +194,7 @@ func Block(items []Item, listed map[objref.Key]string, full bool) []string {
 			name += " (via " + it.ViaName + ")"
 		}
 
-		desc := Lines(it.Health, full)
+		desc := Lines(it.Health, full, MessageWidth(width, len(indent)+4))
 		if len(desc) == 0 {
 			lines = append(lines, indent+name)
 		} else {
@@ -225,15 +247,20 @@ func truncate(msg string) string {
 }
 
 // wrap returns msg's lines, blank ones dropped, each wrapped at word
-// boundaries to wrapRunes. A word longer than that has a line to itself.
-func wrap(msg string) []string {
+// boundaries to width runes, or DefaultWrapWidth when width is not positive.
+// A word longer than that has a line to itself.
+func wrap(msg string, width int) []string {
+	if width <= 0 {
+		width = DefaultWrapWidth
+	}
+
 	var out []string
 
 	for line := range strings.SplitSeq(msg, "\n") {
 		cur := ""
 
 		for w := range strings.FieldsSeq(line) {
-			if cur != "" && utf8.RuneCountInString(cur)+1+utf8.RuneCountInString(w) > wrapRunes {
+			if cur != "" && utf8.RuneCountInString(cur)+1+utf8.RuneCountInString(w) > width {
 				out = append(out, cur)
 				cur = ""
 			}

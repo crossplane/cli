@@ -106,7 +106,8 @@ The `-o` flag picks the output format:
   conditions), with the condition's reason and message. A `Health:` line
   after the `Plan:` line counts them, and doesn't appear when every resource
   is healthy. The CLI cuts messages to one line; `--full-messages` prints them in
-  full, wrapped and indented.
+  full, wrapped to the terminal width (at most 120 columns; 100 when output
+  isn't a terminal) and indented.
 - `json` and `yaml` print the same plans as a structured result, for CI and
   other tools, with messages always in full. Each plan with a live object
   carries its `health`: `health.state` is `failing`, `notReady`, `paused` or

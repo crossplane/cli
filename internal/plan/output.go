@@ -171,11 +171,12 @@ type Renderer interface {
 // NewRenderer returns the Renderer for the given output format. With
 // fullMessages the plan format prints health condition messages in full,
 // wrapped, rather than cut to one line; the structured formats always carry
-// them in full.
-func NewRenderer(format string, fullMessages bool) (Renderer, error) {
+// them in full. width is the total line width full messages wrap to; zero
+// wraps them at health.DefaultWrapWidth.
+func NewRenderer(format string, fullMessages bool, width int) (Renderer, error) {
 	switch format {
 	case FormatPlan:
-		return planRenderer{fullMessages: fullMessages}, nil
+		return planRenderer{fullMessages: fullMessages, wrapWidth: width}, nil
 	case FormatJSON:
 		return jsonRenderer{}, nil
 	case FormatYAML:
@@ -216,12 +217,15 @@ func (yamlRenderer) Render(w io.Writer, plans []*ResourcePlan) error {
 type planRenderer struct {
 	// fullMessages prints health condition messages in full.
 	fullMessages bool
+	// wrapWidth is the total line width full messages, with their indent, are
+	// wrapped to. Zero wraps them at health.DefaultWrapWidth.
+	wrapWidth int
 }
 
 // Render writes the plans to w in the human-readable plan format.
 func (pr planRenderer) Render(w io.Writer, plans []*ResourcePlan) error {
 	for _, p := range plans {
-		RenderPlan(w, p, "", pr.fullMessages)
+		RenderPlan(w, p, "", pr.fullMessages, pr.wrapWidth)
 	}
 	s := Summarize(plans)
 	RenderSummaryLine(w, s)
@@ -236,10 +240,11 @@ func (pr planRenderer) Render(w io.Writer, plans []*ResourcePlan) error {
 // healthy, note when not empty, and change tree. A delete prints only its
 // header, health and note, Terraform-style, though it carries actual-only
 // changes. With fullMessages a health condition message prints in full,
-// wrapped, rather than cut to one line.
-func RenderPlan(w io.Writer, p *ResourcePlan, note string, fullMessages bool) {
+// wrapped so each line, indent included, fits width, rather than cut to one
+// line. A zero width wraps the message at health.DefaultWrapWidth.
+func RenderPlan(w io.Writer, p *ResourcePlan, note string, fullMessages bool, width int) {
 	_, _ = fmt.Fprintln(w, header(p))
-	for i, l := range health.Lines(p.Health, fullMessages) {
+	for i, l := range health.Lines(p.Health, fullMessages, health.MessageWidth(width, 8)) {
 		indent := "    "
 		if i > 0 {
 			indent += "    "

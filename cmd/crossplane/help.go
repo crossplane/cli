@@ -21,11 +21,9 @@ import (
 	"fmt"
 	"go/doc"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/alecthomas/kong"
-	"github.com/charmbracelet/x/term"
 
 	"github.com/crossplane/cli/v2/internal/style"
 )
@@ -244,8 +242,7 @@ type helpWriter struct {
 func newHelpWriter(_ *kong.Context, options kong.HelpOptions) *helpWriter {
 	// Don't use kong's insane width guessing algorithm. Just get the term size
 	// and cap at 120 to make paragraphs nice to read.
-	wrapWidth, _, _ := term.GetSize(os.Stdout.Fd())
-	wrapWidth = min(wrapWidth, 120)
+	wrapWidth, _ := style.TerminalWidth()
 
 	lines := []string{}
 	if options.WrapUpperBound > 0 && wrapWidth > options.WrapUpperBound {

@@ -45,8 +45,6 @@ Each argument can be a file, a directory, or `-` for standard input. A file can 
 
 For a directory, `test lint` lints the files with the extension `.yaml` or `.yml` directly in it. A test directory often has the fixtures of the tests next to the test suites, in subdirectories, so `test lint` searches subdirectories only with `--recursive` / `-r`. Extensions are case-sensitive, so `test lint` skips `A.YAML`. It includes hidden files and directories. It doesn't search for `.json` files, but it lints JSON content in a `.yaml` file, and a file that you name as a target, whatever its extension.
 
-A target that `test lint` can't read, such as one that doesn't exist, doesn't stop the command: it's a warning, and `test lint` still lints the other targets.
-
 ## Read the results
 
 `test lint` prints a line for each document. The line starts with a symbol, names the file the document came from (as you gave it on the command line, or found in a directory you gave, or `-` for standard input), and has the `Kind/name` of the document. Under it, `test lint` lists the test cases of a test suite, and the problems and the reasons, which start with `-`, under what they're about. An empty line separates the documents. For example:
@@ -94,7 +92,9 @@ A directory of tests can hold anything, such as fixtures, CI workflows and Helm 
 - A manifest with a valid `apiVersion` or `kind`, or one valid except for the case, or an `apiVersion` of the group `test.crossplane.io` with another version (`test.crossplane.io/v1beta1`), that isn't a test suite. The valid values are `apiVersion: test.crossplane.io/v1alpha1`, and `kind: CompositionTest` or `OperationTest`. The reasons are a line for each field that's missing or wrong (`missing apiVersion`, `missing kind`, `wrong apiVersion: tests.example.org/v1alpha1`, `wrong kind: COmpositionTest`), then `possible test suite: kind is "COmpositionTest"` for each field that matches.
 - YAML that the parser rejects, with a line that declares a test suite: `apiVersion: test.crossplane.io/...`, or `kind: CompositionTest` or `OperationTest` (the value in any case, the key as written). The reasons are `invalid YAML: <the error of the parser>`, and `possible test suite: kind is "OperationTest"`.
 - A document that the decoder rejects, such as a `kind` that isn't a string, and that declares a test suite the same way. The reasons are `invalid manifest: <the error of the decoder>`, and a `possible test suite` line for each field that matches.
-- A target that the command can't read, such as one that doesn't exist, or a file it can't open or split into documents. The other targets are still linted. The reason is `cannot read: stat tests/typo.yaml: no such file or directory`, the error of the system, unchanged.
+- A file that the command can't open or split into documents, or a directory that it can't read, inside a target. The other files are still linted. The reason is `cannot read: open tests/a.yaml: permission denied`, the error of the system, unchanged.
+
+A target that you name on the command line must exist and be readable. If it isn't, `test lint` stops before it lints anything, with an error such as `cannot load the test suites: cannot access input source: stat tests/typo: no such file or directory`, and a non zero exit code. What is inside a directory is data, and is reported, but doesn't stop the run.
 
 ### Unknown documents
 
@@ -118,7 +118,7 @@ A reason line is `<label>: <detail>`, or only a label when there is nothing to a
 
 If a test suite has problems and a warning or an unknown document also fails the command, the exit code is `2`. The codes follow the simulate commands, such as `crossplane resource simulate`: `2` is an input that fails validation, and `3` is a result that the command found.
 
-A warning isn't a test, so as with a missing schema in `crossplane resource validate`, it doesn't fail the command by default. In CI, set `--error-on-warnings` so that a test suite with a mistake in it, or a target that has a typo, doesn't pass unchecked.
+A warning isn't a test, so as with a missing schema in `crossplane resource validate`, it doesn't fail the command by default. In CI, set `--error-on-warnings` so that a test suite with a mistake in it, or a file that can't be read in a directory, doesn't pass unchecked.
 
 ## Output formats
 

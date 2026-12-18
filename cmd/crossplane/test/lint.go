@@ -44,9 +44,9 @@ type LintCmd struct {
 
 	// Flags. Keep them in alphabetical order.
 	ErrorOnUnknown  bool                  `help:"Return non zero exit code if there are documents that aren't test suites."`
-	ErrorOnWarnings bool                  `help:"Return non zero exit code if there are documents that look like test suites but lint can't validate."`
-	Output          validateoutput.Format `default:"text"                                                                                              enum:"text,json,yaml" help:"Output format for lint results (text, json, or yaml)." short:"o"`
-	Recursive       bool                  `help:"When an argument is a directory, search its subdirectories as well."                                  short:"r"`
+	ErrorOnWarnings bool                  `help:"Return non zero exit code if there are documents that look like test suites but lint can't validate, or files in a directory that lint can't read."`
+	Output          validateoutput.Format `default:"text"                                                                                                                                            enum:"text,json,yaml" help:"Output format for lint results (text, json, or yaml)." short:"o"`
+	Recursive       bool                  `help:"When an argument is a directory, search its subdirectories as well."                                                                                short:"r"`
 }
 
 // Help returns the long help text for the lint command.
@@ -79,10 +79,13 @@ func (c *LintCmd) Run(ctx context.Context, k *kong.Context) error {
 		return err
 	}
 
+	// A target that was named must exist and be readable: if it is not, it is a
+	// mistake of the command line and nothing is linted. What cannot be read inside
+	// a directory is data, as a file with invalid YAML is, and is a result of its own.
+	//
 	// A directory of test suites usually has the fixtures next to them, so unlike
-	// crossplane validate, its subdirectories are searched only on request. What
-	// cannot be read, such as a missing target, is a result of its own.
-	loadOpts := []load.DocumentLoaderOption{load.ReportUnreadable()}
+	// crossplane validate, its subdirectories are searched only on request.
+	loadOpts := []load.DocumentLoaderOption{load.ReportUnreadable(), load.RequireSources()}
 	if !opts.Recursive {
 		loadOpts = append(loadOpts, load.WithoutRecursion())
 	}

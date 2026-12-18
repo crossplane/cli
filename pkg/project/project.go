@@ -452,6 +452,34 @@ type DependencySchemasOptions struct {
 	// HTTPS.
 	GitUsername string
 	GitToken    string
+	// GitProxy tunnels git operations via an HTTP CONNECT proxy.
+	GitProxy string
+	// GitInsecureHostKey disables SSH host key verification for git-based
+	// dependencies over SSH.
+	GitInsecureHostKey bool
+	// ProjFS is the project's filesystem, rooted at the project directory.
+	// Local dependencies are resolved against it, and are skipped when it
+	// is unset.
+	ProjFS afero.Fs
+}
+
+// gitAuthProviderFor returns the auth provider for a git dependency,
+// mirroring the dependency manager's defaulting: explicit HTTPS credentials
+// win, SSH URLs use the SSH agent, and anything else is anonymous HTTPS.
+func (o DependencySchemasOptions) gitAuthProviderFor(repo string) git.AuthProvider {
+	if o.GitToken != "" {
+		return &git.HTTPSAuthProvider{
+			Username: o.GitUsername,
+			Password: o.GitToken,
+		}
+	}
+	if git.IsSSHURL(repo) {
+		return &git.SSHAgentAuthProvider{
+			Username:              git.ExtractSSHUsername(repo),
+			InsecureIgnoreHostKey: o.GitInsecureHostKey,
+		}
+	}
+	return &git.HTTPSAuthProvider{}
 }
 
 // DependencySchemaSet holds the schema inputs provided by a project's crd
@@ -469,19 +497,21 @@ type DependencySchemaSet struct {
 // and k8s dependencies - the same sources the dependency manager generates
 // language schemas from. Hosts use them e.g. to validate rendered resources.
 func DependencySchemas(ctx context.Context, proj *devv1alpha1.Project, o DependencySchemasOptions) (*DependencySchemaSet, error) {
-	authProvider := &git.HTTPSAuthProvider{
-		Username: o.GitUsername,
-		Password: o.GitToken,
-	}
+	cloner := &git.DefaultCloner{ProxyURL: o.GitProxy}
 
 	set := &DependencySchemaSet{}
 	for _, dep := range proj.Spec.Dependencies {
 		var src manager.Source
 		switch {
 		case dep.Git != nil:
-			src = manager.NewGitSource(dep, &git.DefaultCloner{}, authProvider)
+			src = manager.NewGitSource(dep, cloner, o.gitAuthProviderFor(dep.Git.Repository))
 		case dep.HTTP != nil:
 			src = manager.NewHTTPSource(dep)
+		case dep.Local != nil:
+			if o.ProjFS == nil {
+				continue
+			}
+			src = manager.NewLocalSource(dep, o.ProjFS)
 		case dep.K8s != nil:
 			src = manager.NewK8sSource(dep)
 		case dep.Crossplane != nil:

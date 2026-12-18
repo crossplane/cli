@@ -23,6 +23,8 @@ package notsuite
 
 import (
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -88,7 +90,7 @@ func (c Classifier) Skipped(s load.Skipped) Classification {
 			return Classification{Warning: true, Reasons: reasons}
 		}
 
-		return unknown(fmt.Sprintf("invalid YAML: %v", s.Err))
+		return unknown(fmt.Sprintf("invalid YAML: %s", errorOf(s)))
 	case load.SkipUndecodable:
 		// What it declares is what was retained: a field that is not a string, such as
 		// kind: 5, is not, but the other may be.
@@ -96,7 +98,7 @@ func (c Classifier) Skipped(s load.Skipped) Classification {
 			return Classification{Warning: true, Reasons: reasons}
 		}
 
-		return unknown(fmt.Sprintf("invalid manifest: %v", s.Err))
+		return unknown(fmt.Sprintf("invalid manifest: %s", errorOf(s)))
 	case load.SkipUnreadable:
 		var noFiles *load.NoYAMLFilesError
 		if errors.As(s.Err, &noFiles) {
@@ -240,7 +242,7 @@ func (c Classifier) declared(s load.Skipped, label string) []string {
 		return nil
 	}
 
-	reasons := []string{fmt.Sprintf("%s: %v", label, s.Err)}
+	reasons := []string{fmt.Sprintf("%s: %s", label, errorOf(s))}
 
 	if apiVersionDeclared {
 		reasons = append(reasons, possibleTestSuite("apiVersion: "+s.APIVersion))
@@ -251,4 +253,32 @@ func (c Classifier) declared(s load.Skipped, label string) []string {
 	}
 
 	return reasons
+}
+
+// parserLine is the line that the YAML parser says, as it writes it.
+var parserLine = regexp.MustCompile(`yaml: line (\d+):`)
+
+// errorOf returns why a document was skipped. The parser counts the lines from the
+// start of the document it was given, which is the start of the file only for the
+// first document of it, so the line in its error is made the one of the file, where
+// the user looks. An error without a line is as it is.
+func errorOf(s load.Skipped) string {
+	if s.Err == nil {
+		return ""
+	}
+
+	msg := s.Err.Error()
+
+	if s.Reason != load.SkipInvalidYAML || s.Document.StartLine <= 1 {
+		return msg
+	}
+
+	return parserLine.ReplaceAllStringFunc(msg, func(m string) string {
+		n, err := strconv.Atoi(parserLine.FindStringSubmatch(m)[1])
+		if err != nil {
+			return m
+		}
+
+		return fmt.Sprintf("yaml: line %d:", n+s.Document.StartLine-1)
+	})
 }

@@ -303,3 +303,51 @@ func TestClassifierManifest(t *testing.T) {
 		t.Errorf("Manifest(...): a Deployment should be unknown, got %+v", got)
 	}
 }
+
+func TestErrorOf(t *testing.T) {
+	parse := errors.New("yaml: line 3: did not find expected node content")
+
+	skipped := func(reason load.SkipReason, start int, err error) load.Skipped {
+		return load.Skipped{Document: load.Document{StartLine: start}, Reason: reason, Err: err}
+	}
+
+	cases := map[string]struct {
+		reason string
+		skip   load.Skipped
+		want   string
+	}{
+		"FirstDocument": {
+			reason: "The first document starts at the line 1, so the line of the parser is the one of the file.",
+			skip:   skipped(load.SkipInvalidYAML, 1, parse),
+			want:   "yaml: line 3: did not find expected node content",
+		},
+		"LaterDocument": {
+			reason: "The line of the parser counts from the start of the document, so it is made the one of the file.",
+			skip:   skipped(load.SkipInvalidYAML, 14, parse),
+			want:   "yaml: line 16: did not find expected node content",
+		},
+		"Wrapped": {
+			reason: "The error of the parser can be wrapped by the converter, and the line is still found.",
+			skip:   skipped(load.SkipInvalidYAML, 11, errors.New("error converting YAML to JSON: yaml: line 5: mapping values are not allowed")),
+			want:   "error converting YAML to JSON: yaml: line 15: mapping values are not allowed",
+		},
+		"NoLine": {
+			reason: "An error without a line is as it is.",
+			skip:   skipped(load.SkipInvalidYAML, 14, errors.New("did not find expected node content")),
+			want:   "did not find expected node content",
+		},
+		"NotTheParser": {
+			reason: "The error of the decoder has no line of the parser, and is as it is, whatever it says.",
+			skip:   skipped(load.SkipUndecodable, 14, errors.New("yaml: line 3: whatever")),
+			want:   "yaml: line 3: whatever",
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if diff := cmp.Diff(tc.want, errorOf(tc.skip)); diff != "" {
+				t.Errorf("%s\nerrorOf(...): -want, +got:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}

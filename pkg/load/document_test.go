@@ -461,6 +461,92 @@ func TestNewExactDocumentLoader_NamedPathIsNotCleaned(t *testing.T) {
 	}
 }
 
+// TestNewExactDocumentLoader_NamedSymlinkDirectory tests that a directory that is a symbolic link is read
+// as the directory that it is a link to, as it is when the loader is created, and
+// that what is found inside it is not changed.
+func TestNewExactDocumentLoader_NamedSymlinkDirectory(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+
+	write := func(path string) {
+		t.Helper()
+
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(path, []byte("a: 1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write(filepath.Join(dir, "real", "a.yaml"))
+	write(filepath.Join(dir, "real", "sub", "b.yaml"))
+
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink("real", link); err != nil {
+		t.Skipf("cannot create a symbolic link: %v", err)
+	}
+
+	cases := map[string]struct {
+		reason string
+		opts   []DocumentLoaderOption
+		want   []string
+	}{
+		"Recursive": {
+			reason: "The files of the directory that the link goes to are read, and the ones of its subdirectories.",
+			want:   []string{"link/a.yaml", "link/sub/b.yaml"},
+		},
+		"WithoutRecursion": {
+			reason: "Not searching the subdirectories is not changed by the link.",
+			opts:   []DocumentLoaderOption{WithoutRecursion()},
+			want:   []string{"link/a.yaml"},
+		},
+		"ReportUnreadable": {
+			reason: "With ReportUnreadable it is not a directory with no YAML files.",
+			opts:   []DocumentLoaderOption{ReportUnreadable()},
+			want:   []string{"link/a.yaml", "link/sub/b.yaml"},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			l, err := NewExactDocumentLoader([]string{link}, tc.opts...)
+			if err != nil {
+				t.Fatalf("%s\nNewExactDocumentLoader(...): unexpected error: %v", tc.reason, err)
+			}
+
+			docs, err := l.Load()
+			if err != nil {
+				t.Fatalf("%s\nLoad(): unexpected error: %v", tc.reason, err)
+			}
+
+			got := make([]string, 0, len(docs))
+
+			for _, d := range docs {
+				if d.Err != nil {
+					t.Errorf("%s\nLoad(): unexpected error for %q: %v", tc.reason, d.Source, d.Err)
+				}
+
+				// The path under the link, whatever the separator of the system.
+				rel, err := filepath.Rel(dir, d.Source)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				got = append(got, filepath.ToSlash(rel))
+			}
+
+			if diff := cmp.Diff(tc.want, got, cmpopts.SortSlices(func(a, b string) bool { return a < b })); diff != "" {
+				t.Errorf("%s\nLoad(): -want, +got:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}
+
 func TestNewDocumentLoaderDefaultStdin(t *testing.T) {
 	l, err := NewDocumentLoader(StdinSource, WithStdin(nil))
 	if err != nil {

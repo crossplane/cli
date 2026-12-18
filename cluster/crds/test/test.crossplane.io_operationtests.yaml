@@ -127,17 +127,11 @@ spec:
                                 rule: self.trim() != ''
                             raw:
                               description: |-
-                                Raw is an inline representation of the resource, which must have an
-                                apiVersion and a kind. Mutually exclusive with Path.
+                                Raw is an inline representation of the resource. Its content is not
+                                checked by the schema, but by loading it. Mutually exclusive with Path.
                               type: object
                               x-kubernetes-embedded-resource: true
                               x-kubernetes-preserve-unknown-fields: true
-                              x-kubernetes-validations:
-                              - message: must be a Kubernetes object with an apiVersion
-                                  and a kind
-                                rule: has(self.apiVersion) && has(self.kind) && type(self.apiVersion)
-                                  == string && type(self.kind) == string && self.apiVersion
-                                  != '' && self.kind != ''
                           type: object
                           x-kubernetes-validations:
                           - message: exactly one of raw or path must be set
@@ -187,17 +181,11 @@ spec:
                                 rule: self.trim() != ''
                             raw:
                               description: |-
-                                Raw is an inline representation of the resource, which must have an
-                                apiVersion and a kind. Mutually exclusive with Path.
+                                Raw is an inline representation of the resource. Its content is not
+                                checked by the schema, but by loading it. Mutually exclusive with Path.
                               type: object
                               x-kubernetes-embedded-resource: true
                               x-kubernetes-preserve-unknown-fields: true
-                              x-kubernetes-validations:
-                              - message: must be a Kubernetes object with an apiVersion
-                                  and a kind
-                                rule: has(self.apiVersion) && has(self.kind) && type(self.apiVersion)
-                                  == string && type(self.kind) == string && self.apiVersion
-                                  != '' && self.kind != ''
                           type: object
                           x-kubernetes-validations:
                           - message: exactly one of raw or path must be set

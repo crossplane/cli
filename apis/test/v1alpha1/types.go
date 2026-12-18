@@ -38,12 +38,11 @@ const OperationTestKind = "OperationTest"
 //
 // +kubebuilder:validation:XValidation:rule="has(self.raw) != has(self.path)",message="exactly one of raw or path must be set"
 type Resource struct {
-	// Raw is an inline representation of the resource, which must have an
-	// apiVersion and a kind. Mutually exclusive with Path.
+	// Raw is an inline representation of the resource. Its content is not
+	// checked by the schema, but by loading it. Mutually exclusive with Path.
 	//
 	// +optional
 	// +kubebuilder:validation:EmbeddedResource
-	// +kubebuilder:validation:XValidation:rule="has(self.apiVersion) && has(self.kind) && type(self.apiVersion) == string && type(self.kind) == string && self.apiVersion != '' && self.kind != ''",message="must be a Kubernetes object with an apiVersion and a kind"
 	Raw *runtime.RawExtension `json:"raw,omitempty"`
 
 	// Path is the path to a resource manifest. Resolved relative to the

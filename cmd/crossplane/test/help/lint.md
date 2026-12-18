@@ -33,11 +33,11 @@ A test suite follows these rules, and `test lint` reports a problem for each one
 - Each test case has a `name`, which isn't blank, and `inputs`.
 - Each test case has the mandatory inputs: `xr` and `composition` for a `CompositionTest`, and `operation` for an `OperationTest`.
 - Each input sets one of `raw` (inline content) or `path` (file location), and not both. A `path` isn't blank.
-- A single resource in `raw` has an `apiVersion` and a `kind`, which are strings.
+- A single resource in `raw` is an object.
 - A list in `raw` isn't empty, and each entry is an object.
 - The test suite has no field that the type doesn't define, so a typo such as `xrdz` is a problem.
 
-`test lint` validates the test suite files themselves. It doesn't verify that the files that the inputs refer to exist, so you can lint test suites before their fixtures exist, and it doesn't validate the content of the entries of a `raw` list, other than that they're objects.
+`test lint` validates the test suite files themselves. It doesn't verify that the files that the inputs refer to exist, so you can lint test suites before their fixtures exist, and it doesn't validate the content of a `raw` resource, other than that it's an object.
 
 ## Lint files and directories
 

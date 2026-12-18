@@ -169,6 +169,39 @@ spec:
                           x-kubernetes-validations:
                           - message: exactly one of raw or path must be set
                             rule: has(self.raw) != has(self.path)
+                        watchedResource:
+                          description: |-
+                            WatchedResource is the resource that triggered the Operation, when it is the
+                            one of a WatchOperation, as the --watched-resource flag of render. The
+                            functions find it under the reserved name of the watched resource, and it need
+                            not be in RequiredResources. Optional.
+                          properties:
+                            path:
+                              description: |-
+                                Path is the path to a resource manifest. Resolved relative to the
+                                directory containing the enclosing test file. Mutually exclusive
+                                with Raw.
+                              type: string
+                              x-kubernetes-validations:
+                              - message: must not be blank
+                                rule: self.trim() != ''
+                            raw:
+                              description: |-
+                                Raw is an inline representation of the resource, which must have an
+                                apiVersion and a kind. Mutually exclusive with Path.
+                              type: object
+                              x-kubernetes-embedded-resource: true
+                              x-kubernetes-preserve-unknown-fields: true
+                              x-kubernetes-validations:
+                              - message: must be a Kubernetes object with an apiVersion
+                                  and a kind
+                                rule: has(self.apiVersion) && has(self.kind) && type(self.apiVersion)
+                                  == string && type(self.kind) == string && self.apiVersion
+                                  != '' && self.kind != ''
+                          type: object
+                          x-kubernetes-validations:
+                          - message: exactly one of raw or path must be set
+                            rule: has(self.raw) != has(self.path)
                       required:
                       - operation
                       type: object

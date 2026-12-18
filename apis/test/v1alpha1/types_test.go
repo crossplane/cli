@@ -60,6 +60,7 @@ func TestRoundTrip(t *testing.T) {
 				`"operation":{"raw":{"apiVersion":"ops.example.org/v1","kind":"Operation"}},` +
 				`"functions":{"path":"functions.yaml"},` +
 				`"requiredResources":{"raw":[{"apiVersion":"v1","kind":"ConfigMap"}]},` +
+				`"watchedResource":{"path":"watched.yaml"},` +
 				`"functionCredentials":{"path":"credentials.yaml"}}}]}}`,
 			into: func() any { return &OperationTest{} },
 		},

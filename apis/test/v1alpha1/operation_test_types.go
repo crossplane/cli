@@ -57,7 +57,8 @@ type OperationTestCase struct {
 
 // OperationTestInputs are the inputs of an OperationTest test case. They are the
 // arguments of `crossplane operation render`, the Operation and the Functions, and
-// some of its optional inputs: the required resources and the function credentials.
+// some of its optional inputs: the required resources, the watched resource and the
+// function credentials.
 type OperationTestInputs struct {
 	// Operation is the Operation to render. The Operation must use mode Pipeline.
 	Operation Resource `json:"operation"`
@@ -70,6 +71,12 @@ type OperationTestInputs struct {
 	// RequiredResources are the resources that the Function pipeline asks for
 	// (required resources). Optional.
 	RequiredResources *Resources `json:"requiredResources,omitempty"`
+
+	// WatchedResource is the resource that triggered the Operation, when it is the
+	// one of a WatchOperation, as the --watched-resource flag of render. The
+	// functions find it under the reserved name of the watched resource, and it need
+	// not be in RequiredResources. Optional.
+	WatchedResource *Resource `json:"watchedResource,omitempty"`
 
 	// FunctionCredentials are the credentials to use for the Functions. Optional.
 	FunctionCredentials *Resources `json:"functionCredentials,omitempty"`

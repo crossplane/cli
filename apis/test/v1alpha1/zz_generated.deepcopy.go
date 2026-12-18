@@ -218,6 +218,11 @@ func (in *OperationTestInputs) DeepCopyInto(out *OperationTestInputs) {
 		*out = new(Resources)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.WatchedResource != nil {
+		in, out := &in.WatchedResource, &out.WatchedResource
+		*out = new(Resource)
+		(*in).DeepCopyInto(*out)
+	}
 	if in.FunctionCredentials != nil {
 		in, out := &in.FunctionCredentials, &out.FunctionCredentials
 		*out = new(Resources)

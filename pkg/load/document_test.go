@@ -422,6 +422,45 @@ func TestNewExactDocumentLoader(t *testing.T) {
 	}
 }
 
+// TestNewExactDocumentLoader_NamedPathIsNotCleaned tests that a file is opened by the path that it was
+// named by, as it is stat, so a symbolic link followed by .. goes where the system
+// says, and not where a cleaned path does.
+func TestNewExactDocumentLoader_NamedPathIsNotCleaned(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+
+	if err := os.MkdirAll(filepath.Join(dir, "real", "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// The file is next to the directory that the link goes to, and not next to the
+	// link, which is where a cleaned path looks for it.
+	if err := os.WriteFile(filepath.Join(dir, "real", "viafile.yaml"), []byte("a: 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(filepath.Join("real", "nested"), filepath.Join(dir, "link")); err != nil {
+		t.Skipf("cannot create a symbolic link: %v", err)
+	}
+
+	named := strings.Join([]string{dir, "link", "..", "viafile.yaml"}, string(filepath.Separator))
+
+	l, err := NewExactDocumentLoader([]string{named})
+	if err != nil {
+		t.Fatalf("NewExactDocumentLoader(...): unexpected error: %v", err)
+	}
+
+	docs, err := l.Load()
+	if err != nil {
+		t.Fatalf("Load(): unexpected error: %v", err)
+	}
+
+	if len(docs) != 1 || string(docs[0].Raw) != "a: 1\n" {
+		t.Errorf("Load(): want the document of the file, got %v", docs)
+	}
+}
+
 func TestNewDocumentLoaderDefaultStdin(t *testing.T) {
 	l, err := NewDocumentLoader(StdinSource, WithStdin(nil))
 	if err != nil {

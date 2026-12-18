@@ -265,7 +265,9 @@ func reportUnreadable(source string, docs []Document, err error) []Document {
 }
 
 func readDocuments(path string) ([]Document, error) {
-	f, err := os.Open(filepath.Clean(path))
+	// The path as it was named, as the stat of the loader has it: cleaning it would
+	// change where a symbolic link followed by .. goes.
+	f, err := os.Open(path) //nolint:gosec // The path is what the user asked to read.
 	if err != nil {
 		return nil, errors.Wrap(err, "cannot open file")
 	}

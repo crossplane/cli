@@ -16,17 +16,25 @@ limitations under the License.
 
 package results
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+)
 
 func TestTestCaseIndex(t *testing.T) {
+	type want struct {
+		index int
+		ok    bool
+	}
+
 	cases := map[string]struct {
 		reason string
 		field  string
-		want   int
-		wantOK bool
+		want   want
 	}{
-		"TestCase":       {reason: "The index of the test case that a field is in.", field: "spec.tests[3].inputs.xr", want: 3, wantOK: true},
-		"TestCaseItself": {reason: "The field can be the test case itself.", field: "spec.tests[0]", want: 0, wantOK: true},
+		"TestCase":       {reason: "The index of the test case that a field is in.", field: "spec.tests[3].inputs.xr", want: want{index: 3, ok: true}},
+		"TestCaseItself": {reason: "The field can be the test case itself.", field: "spec.tests[0]", want: want{index: 0, ok: true}},
 		"Tests":          {reason: "spec.tests is not in a test case.", field: "spec.tests"},
 		"Metadata":       {reason: "Another field is not in a test case.", field: "metadata.name"},
 		"Empty":          {reason: "An error with no field is not in a test case.", field: ""},
@@ -34,9 +42,9 @@ func TestTestCaseIndex(t *testing.T) {
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			got, ok := TestCaseIndex(tc.field)
-			if got != tc.want || ok != tc.wantOK {
-				t.Errorf("%s\nTestCaseIndex(%q): want %d, %v, got %d, %v", tc.reason, tc.field, tc.want, tc.wantOK, got, ok)
+			index, ok := TestCaseIndex(tc.field)
+			if diff := cmp.Diff(tc.want, want{index: index, ok: ok}, cmp.AllowUnexported(want{})); diff != "" {
+				t.Errorf("%s\nTestCaseIndex(%q): -want, +got:\n%s", tc.reason, tc.field, diff)
 			}
 		})
 	}
@@ -45,12 +53,26 @@ func TestTestCaseIndex(t *testing.T) {
 // TestTestCaseFieldIsWhatTestCaseIndexReads keeps the two in step: the path that one
 // builds is the one that the other reads, at any depth.
 func TestTestCaseFieldIsWhatTestCaseIndexReads(t *testing.T) {
-	for _, i := range []int{0, 1, 9, 10, 123} {
-		for _, suffix := range []string{"", ".name", ".inputs.xr.path"} {
-			got, ok := TestCaseIndex(TestCaseField(i) + suffix)
-			if !ok || got != i {
-				t.Errorf("TestCaseIndex(TestCaseField(%d) + %q): want %d, true, got %d, %v", i, suffix, i, got, ok)
+	cases := map[string]struct {
+		reason string
+		index  int
+		suffix string
+	}{
+		"First":           {reason: "The first test case, as itself.", index: 0},
+		"OneDigit":        {reason: "A test case of one digit, with a field.", index: 9, suffix: ".name"},
+		"TwoDigits":       {reason: "A test case of two digits, the first that has them.", index: 10, suffix: ".inputs.xr.path"},
+		"ThreeDigits":     {reason: "A test case of three digits, deep in the test case.", index: 123, suffix: ".inputs.xr.path"},
+		"SecondWithField": {reason: "The second test case, with a field.", index: 1, suffix: ".name"},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			field := TestCaseField(tc.index) + tc.suffix
+
+			index, ok := TestCaseIndex(field)
+			if !ok || index != tc.index {
+				t.Errorf("%s\nTestCaseIndex(%q): want %d, true, got %d, %v", tc.reason, field, tc.index, index, ok)
 			}
-		}
+		})
 	}
 }

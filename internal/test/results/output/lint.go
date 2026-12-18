@@ -136,10 +136,6 @@ func testSuiteLine(ts *results.TestSuiteResult) string {
 		return ts.Source
 	}
 
-	if ts.Source == "" {
-		return ts.Kind + "/" + ts.Name
-	}
-
 	return ts.Source + ": " + ts.Kind + "/" + ts.Name
 }
 

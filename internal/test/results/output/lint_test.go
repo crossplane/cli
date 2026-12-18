@@ -22,10 +22,12 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"sigs.k8s.io/yaml"
 
 	"github.com/crossplane/cli/v2/internal/test/options"
 	"github.com/crossplane/cli/v2/internal/test/results"
+	"github.com/crossplane/cli/v2/pkg/load"
 	"github.com/crossplane/cli/v2/pkg/validate"
 	validateoutput "github.com/crossplane/cli/v2/pkg/validate/output"
 )
@@ -77,23 +79,32 @@ func format(t *testing.T, f validateoutput.Format, r *results.LintResult) string
 }
 
 func TestLintFormatterFor(t *testing.T) {
+	type want struct {
+		formatter LintFormatter
+		err       error
+	}
+
 	cases := map[string]struct {
-		reason  string
-		format  validateoutput.Format
-		wantErr bool
+		reason string
+		format validateoutput.Format
+		want   want
 	}{
-		"Empty": {reason: "The empty format is text.", format: ""},
-		"Text":  {reason: "Text is a format.", format: validateoutput.FormatText},
-		"JSON":  {reason: "JSON is a format.", format: validateoutput.FormatJSON},
-		"YAML":  {reason: "YAML is a format.", format: validateoutput.FormatYAML},
-		"Other": {reason: "Any other format is an error.", format: "xml", wantErr: true},
+		"Empty": {reason: "The empty format is text.", format: "", want: want{formatter: lintTextFormatter{}}},
+		"Text":  {reason: "Text is a format.", format: validateoutput.FormatText, want: want{formatter: lintTextFormatter{}}},
+		"JSON":  {reason: "JSON is a format.", format: validateoutput.FormatJSON, want: want{formatter: lintJSONFormatter{}}},
+		"YAML":  {reason: "YAML is a format.", format: validateoutput.FormatYAML, want: want{formatter: lintYAMLFormatter{}}},
+		"Other": {reason: "Any other format is an error.", format: "xml", want: want{err: cmpopts.AnyError}},
 	}
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := LintFormatterFor(options.Options{Format: tc.format})
-			if (err != nil) != tc.wantErr {
-				t.Errorf("%s\nLintFormatterFor(%q): want error %v, got %v", tc.reason, tc.format, tc.wantErr, err)
+			got, err := LintFormatterFor(options.Options{Format: tc.format})
+			if diff := cmp.Diff(tc.want.err, err, cmpopts.EquateErrors()); diff != "" {
+				t.Errorf("%s\nLintFormatterFor(%q): -want error, +got error:\n%s", tc.reason, tc.format, diff)
+			}
+
+			if diff := cmp.Diff(tc.want.formatter, got); diff != "" {
+				t.Errorf("%s\nLintFormatterFor(%q): -want, +got:\n%s", tc.reason, tc.format, diff)
 			}
 		})
 	}
@@ -132,17 +143,41 @@ const structured = `{
 }`
 
 func TestLintJSON(t *testing.T) {
-	var want, got any
-	if err := json.Unmarshal([]byte(structured), &want); err != nil {
-		t.Fatal(err)
+	cases := map[string]struct {
+		reason string
+		result *results.LintResult
+		want   string
+	}{
+		"Mixed": {
+			reason: "Each test suite has its status, and its errors, reasons and test cases.",
+			result: mixed(),
+			want:   structured,
+		},
+		"Empty": {
+			reason: "An empty result has an empty list of resources, and not null, and a summary of zeros.",
+			result: results.NewLintResult(nil),
+			want: `{
+  "summary": {"total": 0, "valid": 0, "invalid": 0, "warnings": 0, "unknown": 0, "testCases": {"total": 0, "valid": 0, "invalid": 0}},
+  "resources": []
+}`,
+		},
 	}
 
-	if err := json.Unmarshal([]byte(format(t, validateoutput.FormatJSON, mixed())), &got); err != nil {
-		t.Fatalf("the output is not JSON: %v", err)
-	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			var want, got any
+			if err := json.Unmarshal([]byte(tc.want), &want); err != nil {
+				t.Fatal(err)
+			}
 
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("JSON: -want, +got:\n%s", diff)
+			if err := json.Unmarshal([]byte(format(t, validateoutput.FormatJSON, tc.result)), &got); err != nil {
+				t.Fatalf("the output is not JSON: %v", err)
+			}
+
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("%s\nJSON: -want, +got:\n%s", tc.reason, diff)
+			}
+		})
 	}
 }
 
@@ -158,20 +193,6 @@ func TestLintYAML(t *testing.T) {
 
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("YAML: -want, +got:\n%s", diff)
-	}
-}
-
-func TestLintJSONEmpty(t *testing.T) {
-	var got struct {
-		Resources []any `json:"resources"`
-	}
-
-	if err := json.Unmarshal([]byte(format(t, validateoutput.FormatJSON, results.NewLintResult(nil))), &got); err != nil {
-		t.Fatalf("the output is not JSON: %v", err)
-	}
-
-	if got.Resources == nil {
-		t.Errorf("JSON: an empty result should have an empty list of resources, and not null")
 	}
 }
 
@@ -238,11 +259,11 @@ Test cases: 1 total, 0 passed, 1 failed
 `,
 		},
 		"StandardInput": {
-			reason: "A document from standard input has no file, only its Kind/name.",
+			reason: "A document from standard input has the source that the loader gives it.",
 			result: results.NewLintResult([]*results.TestSuiteResult{
-				{Kind: "CompositionTest", Name: "x", Status: results.StatusValid},
+				{Source: load.StdinSource, Kind: "CompositionTest", Name: "x", Status: results.StatusValid},
 			}),
-			want: `[✓] CompositionTest/x
+			want: `[✓] -: CompositionTest/x
 
 Documents:  1 total, 1 passed, 0 failed
 Test cases: 0 total, 0 passed, 0 failed

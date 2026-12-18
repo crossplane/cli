@@ -43,7 +43,7 @@ A test suite follows these rules, and `test lint` reports a problem for each one
 
 Each argument can be a file, a directory, or `-` for standard input. A file can have more than one YAML document, and `test lint` lints each document on its own. The results come in the order of the arguments.
 
-For a directory, `test lint` lints the files with the extension `.yaml` or `.yml` directly in it. A test directory often has the fixtures of the tests next to the test suites, in subdirectories, so `test lint` searches subdirectories only with `--recursive` / `-r`. Extensions are case-sensitive, so `A.YAML` isn't linted. Hidden files and directories are included. A `.json` file isn't searched for, but JSON content in a `.yaml` file is linted, and so is a file that is named as a target, whatever its extension.
+For a directory, `test lint` lints the files with the extension `.yaml` or `.yml` directly in it. A test directory often has the fixtures of the tests next to the test suites, in subdirectories, so `test lint` searches subdirectories only with `--recursive` / `-r`. Extensions are case-sensitive, so `test lint` skips `A.YAML`. It includes hidden files and directories. It doesn't search for `.json` files, but it lints JSON content in a `.yaml` file, and a file that you name as a target, whatever its extension.
 
 A target that `test lint` can't read, such as one that doesn't exist, doesn't stop the command: it's a warning, and `test lint` still lints the other targets.
 
@@ -122,7 +122,7 @@ A warning isn't a test, so as with a missing schema in `crossplane resource vali
 
 ## Output formats
 
-With `--output text`, the default, the command prints the results as in Read the results. With `--output json` or `--output yaml` it prints structured data, with the names that `crossplane resource validate` uses: a `summary` with the same counts as the last lines (`total`, `valid`, `invalid`, `warnings` and `unknown`), and the `resources`. Each resource has its `source`, `apiVersion`, `kind`, `name` and `status` (`valid`, `invalid`, `warning` or `unknown`), which are empty for a document that isn't a manifest and for a target that can't be read, its `reasons` if it's a warning or unknown, its `errors`, and its `testCases`. `errors`, `reasons` and `testCases` are left out when there are none. Each test case has its `position`, `name` and `status`, and its `errors`. Each error has the same `type`, `field` (the full path), `message` and `value` as in `crossplane resource validate`.
+With `--output text`, the default, the command prints the results as in Read the results. With `--output json` or `--output yaml` it prints structured data, with the names that `crossplane resource validate` uses: a `summary` with the same counts as the last lines (`total`, `valid`, `invalid`, `warnings` and `unknown`), and the `resources`. Each resource has its `source`, `apiVersion`, `kind`, `name` and `status` (`valid`, `invalid`, `warning` or `unknown`), which are empty for a document that isn't a manifest and for a target that `test lint` can't open, its `reasons` if it's a warning or unknown, its `errors`, and its `testCases`. It leaves out `errors`, `reasons` and `testCases` when there are none. Each test case has its `position`, `name` and `status`, and its `errors`. Each error has the same `type`, `field` (the full path), `message` and `value` as in `crossplane resource validate`.
 
 ## Examples
 

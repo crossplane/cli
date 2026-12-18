@@ -207,9 +207,17 @@ func (l *documentLoader) load() ([]Document, error) {
 			docs    []Document
 			skipped bool // there are subdirectories that were not searched
 		)
-		err := filepath.Walk(l.source, func(path string, info os.FileInfo, err error) error {
+		root := l.source
+		// Walk does not follow a symbolic link, not even the one that it starts at. With
+		// a separator at the end of it, the system resolves it as the directory that it
+		// is a link to, as it did when the loader was created.
+		if fi, err := os.Lstat(root); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			root += string(filepath.Separator)
+		}
+
+		err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 			// Skip subdirectories even if Walk could not read their contents.
-			if info != nil && info.IsDir() && l.shallow && path != l.source {
+			if info != nil && info.IsDir() && l.shallow && path != root {
 				skipped = true
 				return filepath.SkipDir
 			}
@@ -265,7 +273,9 @@ func reportUnreadable(source string, docs []Document, err error) []Document {
 }
 
 func readDocuments(path string) ([]Document, error) {
-	f, err := os.Open(filepath.Clean(path))
+	// The path as it was named, as the stat of the loader has it: cleaning it would
+	// change where a symbolic link followed by .. goes.
+	f, err := os.Open(path) //nolint:gosec // The path is what the user asked to read.
 	if err != nil {
 		return nil, errors.Wrap(err, "cannot open file")
 	}

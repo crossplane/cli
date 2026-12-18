@@ -175,6 +175,31 @@ spec:
 				},
 			}},
 		},
+		"NameThatIsNotAString": {
+			reason: "A name that is not a string is shown as it is written, and not as a test case with no name.",
+			docs: []load.Document{doc("a.yaml", `apiVersion: test.crossplane.io/v1alpha1
+kind: CompositionTest
+metadata:
+  name: bad
+spec:
+  tests:
+  - name: 5
+    inputs:
+      xr: {path: a}
+      composition: {path: b}
+`)},
+			want: []summary{{
+				Suite: true, Source: "a.yaml", Kind: "CompositionTest", Name: "bad", Status: "invalid",
+				Cases: []caseSummary{{Name: "5", Status: "invalid", Errors: []string{"spec.tests[0].name", "spec.tests[0].name"}}},
+			}},
+		},
+		"EmptyMapping": {
+			reason: "A file of {} has no content, as an empty one.",
+			docs:   []load.Document{doc("a.yaml", "{}\n")},
+			want: []summary{{
+				Source: "a.yaml", Status: "unknown", Reasons: []string{"no content"},
+			}},
+		},
 		"ErrorOfTheTestSuite": {
 			reason: "An error that is not in a test case is an error of the test suite.",
 			docs:   []load.Document{doc("a.yaml", noTests)},
@@ -198,8 +223,8 @@ spec:
 				Source: "a.yaml", Kind: "COmpositionTest", Name: "typo", Status: "warning",
 				Reasons: []string{
 					"wrong kind: COmpositionTest",
-					`possible test suite: has the line "apiVersion: test.crossplane.io/v1alpha1"`,
-					`possible test suite: has the line "kind: COmpositionTest"`,
+					`possible test suite: apiVersion is "test.crossplane.io/v1alpha1"`,
+					`possible test suite: kind is "COmpositionTest"`,
 				},
 			}},
 		},
@@ -210,8 +235,8 @@ spec:
 				Source: "a.yaml", Status: "warning",
 				Reasons: []string{
 					"invalid YAML: yaml: line 3: did not find expected node content",
-					`possible test suite: has the line "apiVersion: test.crossplane.io/v1alpha1"`,
-					`possible test suite: has the line "kind: CompositionTest"`,
+					`possible test suite: apiVersion is "test.crossplane.io/v1alpha1"`,
+					`possible test suite: kind is "CompositionTest"`,
 				},
 			}},
 		},
@@ -243,14 +268,14 @@ spec:
 			reason: "A file with only empty documents is said to be empty, once.",
 			docs:   []load.Document{doc("a.yaml", "# nothing\n"), doc("a.yaml", "\n")},
 			want: []summary{{
-				Source: "a.yaml", Status: "unknown", Reasons: []string{"empty file"},
+				Source: "a.yaml", Status: "unknown", Reasons: []string{"no content"},
 			}},
 		},
 		"EmptyFileInOrder": {
 			reason: "A file that is empty is said where it is among the documents, and not at the end.",
 			docs:   []load.Document{doc("a.yaml", "# nothing\n"), doc("b.yaml", deployment), doc("c.yaml", valid)},
 			want: []summary{
-				{Source: "a.yaml", Status: "unknown", Reasons: []string{"empty file"}},
+				{Source: "a.yaml", Status: "unknown", Reasons: []string{"no content"}},
 				{Source: "b.yaml", Kind: "Deployment", Name: "workload", Status: "unknown", Reasons: []string{"not a test suite"}},
 				{
 					Suite: true, Source: "c.yaml", Kind: "CompositionTest", Name: "ok", Status: "valid",
@@ -262,7 +287,7 @@ spec:
 			reason: "Empty standard input says so.",
 			docs:   []load.Document{doc(load.StdinSource, "")},
 			want: []summary{{
-				Source: load.StdinSource, Status: "unknown", Reasons: []string{"empty input"},
+				Source: load.StdinSource, Status: "unknown", Reasons: []string{"no content"},
 			}},
 		},
 		"EmptyDocumentNextToADocument": {

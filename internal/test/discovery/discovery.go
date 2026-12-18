@@ -106,11 +106,8 @@ func Discover(ctx context.Context, docs []load.Document, crds []*extv1.CustomRes
 	return findings, nil
 }
 
-// emptyResult is the result for a file, or the standard input, that has nothing in it.
+// emptyResult is the result for a file, or the standard input, that has no content:
+// it is empty, has only comments, or is only {} or null.
 func emptyResult(source string) *results.TestSuiteResult {
-	if source == load.StdinSource {
-		return unknownResult(source, "empty input")
-	}
-
-	return unknownResult(source, "empty file")
+	return unknownResult(source, "no content")
 }

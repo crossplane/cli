@@ -52,9 +52,9 @@ func mixed() *results.LintResult {
 		},
 		{
 			Source: "c.yaml", Kind: "COmpositionTest", Status: results.StatusWarning,
-			Reasons: []string{"wrong kind: COmpositionTest", `possible test suite: has the line "kind: COmpositionTest"`},
+			Reasons: []string{"wrong kind: COmpositionTest", `possible test suite: kind is "COmpositionTest"`},
 		},
-		{Source: "d.yaml", Status: results.StatusUnknown, Reasons: []string{"empty file"}},
+		{Source: "d.yaml", Status: results.StatusUnknown, Reasons: []string{"no content"}},
 	})
 }
 
@@ -125,9 +125,9 @@ const structured = `{
     },
     {
       "source": "c.yaml", "kind": "COmpositionTest", "status": "warning",
-      "reasons": ["wrong kind: COmpositionTest", "possible test suite: has the line \"kind: COmpositionTest\""]
+      "reasons": ["wrong kind: COmpositionTest", "possible test suite: kind is \"COmpositionTest\""]
     },
-    {"source": "d.yaml", "status": "unknown", "reasons": ["empty file"]}
+    {"source": "d.yaml", "status": "unknown", "reasons": ["no content"]}
   ]
 }`
 
@@ -195,10 +195,10 @@ func TestLintText(t *testing.T) {
 
 [!] c.yaml: COmpositionTest/
   - wrong kind: COmpositionTest
-  - possible test suite: has the line "kind: COmpositionTest"
+  - possible test suite: kind is "COmpositionTest"
 
 [?] d.yaml
-  - empty file
+  - no content
 
 Documents:  4 total, 1 passed, 1 failed, 1 warning, 1 unknown
 Test cases: 3 total, 2 passed, 1 failed

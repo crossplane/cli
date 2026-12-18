@@ -28,6 +28,7 @@ import (
 	"strings"
 
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	"sigs.k8s.io/yaml"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 
@@ -116,7 +117,33 @@ func (c Classifier) Skipped(s load.Skipped) Classification {
 	}
 
 	// A mapping with no kind may have an apiVersion.
-	return c.Manifest(s.APIVersion, "")
+	cl := c.Manifest(s.APIVersion, "")
+
+	// It is not missing if it is not a string, such as apiVersion: 5.
+	if apiVersionIsNotString(s.Document.Raw) {
+		for i, r := range cl.Reasons {
+			if r == "missing apiVersion" {
+				cl.Reasons[i] = "apiVersion is not a string"
+			}
+		}
+	}
+
+	return cl
+}
+
+// apiVersionIsNotString says whether a document has an apiVersion that is not a string.
+// The loader gives the apiVersion of a document only if it is one, so a document that
+// has a value of another type looks as if it has none.
+func apiVersionIsNotString(raw []byte) bool {
+	var fields map[string]any
+	if err := yaml.Unmarshal(raw, &fields); err != nil {
+		return false
+	}
+
+	v, found := fields["apiVersion"]
+	_, isString := v.(string)
+
+	return found && v != nil && !isString
 }
 
 func unknown(reasons ...string) Classification {
@@ -198,11 +225,11 @@ func (c Classifier) check(apiVersion, kind string) (possible bool, reasons []str
 	}
 
 	if apiVersionMatch != matchNone {
-		reasons = append(reasons, possibleTestSuite("apiVersion: "+apiVersion))
+		reasons = append(reasons, possibleTestSuite("apiVersion", apiVersion))
 	}
 
 	if kindMatch != matchNone {
-		reasons = append(reasons, possibleTestSuite("kind: "+kind))
+		reasons = append(reasons, possibleTestSuite("kind", kind))
 	}
 
 	return true, reasons
@@ -217,9 +244,10 @@ func problem(field, value string) string {
 	return fmt.Sprintf("wrong %s: %s", field, value)
 }
 
-// possibleTestSuite says that a document may be a test suite, because of a line it has.
-func possibleTestSuite(line string) string {
-	return fmt.Sprintf("possible test suite: has the line %q", line)
+// possibleTestSuite says that a document may be a test suite, because of the value of
+// a field.
+func possibleTestSuite(field, value string) string {
+	return fmt.Sprintf("possible test suite: %s is %q", field, value)
 }
 
 // declares says which of the apiVersion and the kind of a document are the ones of a
@@ -255,11 +283,11 @@ func (c Classifier) declared(s load.Skipped, label string) []string {
 	reasons := []string{fmt.Sprintf("%s: %s", label, errorOf(s))}
 
 	if apiVersionDeclared {
-		reasons = append(reasons, possibleTestSuite("apiVersion: "+s.APIVersion))
+		reasons = append(reasons, possibleTestSuite("apiVersion", s.APIVersion))
 	}
 
 	if kindDeclared {
-		reasons = append(reasons, possibleTestSuite("kind: "+s.Kind))
+		reasons = append(reasons, possibleTestSuite("kind", s.Kind))
 	}
 
 	return reasons

@@ -69,8 +69,8 @@ A target that `test lint` can't read, such as one that doesn't exist, doesn't st
 
 [!] tests/typo.yaml: COmpositionTest/typo
   - wrong kind: COmpositionTest
-  - possible test suite: has the line "apiVersion: test.crossplane.io/v1alpha1"
-  - possible test suite: has the line "kind: COmpositionTest"
+  - possible test suite: apiVersion is "test.crossplane.io/v1alpha1"
+  - possible test suite: kind is "COmpositionTest"
 
 Documents:  5 total, 1 passed, 2 failed, 1 warning, 1 unknown
 Test cases: 3 total, 1 passed, 2 failed
@@ -91,8 +91,8 @@ A directory of tests can hold anything, such as fixtures, CI workflows and Helm 
 
 ### Warnings
 
-- A manifest with a valid `apiVersion` or `kind`, or one valid except for the case, or an `apiVersion` of the group `test.crossplane.io` with another version (`test.crossplane.io/v1beta1`), that isn't a test suite. The valid values are `apiVersion: test.crossplane.io/v1alpha1`, and `kind: CompositionTest` or `OperationTest`. The reasons are a line for each field that's missing or wrong (`missing apiVersion`, `missing kind`, `wrong apiVersion: tests.example.org/v1alpha1`, `wrong kind: COmpositionTest`), then `possible test suite: has the line "kind: COmpositionTest"` for each field that matches.
-- YAML that the parser rejects, with a line that declares a test suite: `apiVersion: test.crossplane.io/...`, or `kind: CompositionTest` or `OperationTest` (the value in any case, the key as written). The reasons are `invalid YAML: <the error of the parser>`, and `possible test suite: has the line "kind: OperationTest"`.
+- A manifest with a valid `apiVersion` or `kind`, or one valid except for the case, or an `apiVersion` of the group `test.crossplane.io` with another version (`test.crossplane.io/v1beta1`), that isn't a test suite. The valid values are `apiVersion: test.crossplane.io/v1alpha1`, and `kind: CompositionTest` or `OperationTest`. The reasons are a line for each field that's missing or wrong (`missing apiVersion`, `missing kind`, `wrong apiVersion: tests.example.org/v1alpha1`, `wrong kind: COmpositionTest`), then `possible test suite: kind is "COmpositionTest"` for each field that matches.
+- YAML that the parser rejects, with a line that declares a test suite: `apiVersion: test.crossplane.io/...`, or `kind: CompositionTest` or `OperationTest` (the value in any case, the key as written). The reasons are `invalid YAML: <the error of the parser>`, and `possible test suite: kind is "OperationTest"`.
 - A document that the decoder rejects, such as a `kind` that isn't a string, and that declares a test suite the same way. The reasons are `invalid manifest: <the error of the decoder>`, and a `possible test suite` line for each field that matches.
 - A target that the command can't read, such as one that doesn't exist, or a file it can't open or split into documents. The other targets are still linted. The reason is `cannot read: stat tests/typo.yaml: no such file or directory`, the error of the system, unchanged.
 

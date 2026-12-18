@@ -17,6 +17,8 @@ limitations under the License.
 package discovery
 
 import (
+	"encoding/json"
+
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/crossplane/cli/v2/internal/test/discovery/notsuite"
@@ -111,9 +113,27 @@ func testCaseNames(r sourced.Resource) []string {
 
 	for i, t := range tests {
 		if m, ok := t.(map[string]any); ok {
-			names[i], _ = m["name"].(string)
+			names[i] = nameOf(m["name"])
 		}
 	}
 
 	return names
+}
+
+// nameOf returns a test case name as it is: a name that is not a string, such as 5, is
+// shown as the value is written, so that the error under it is about what it shows.
+func nameOf(v any) string {
+	switch name := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return name
+	default:
+		b, err := json.Marshal(name)
+		if err != nil {
+			return ""
+		}
+
+		return string(b)
+	}
 }

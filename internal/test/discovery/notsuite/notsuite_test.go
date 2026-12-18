@@ -104,7 +104,7 @@ func TestClassifierCheck(t *testing.T) {
 			args:   args{apiVersion: "tests.example.org/v1alpha1", kind: "CompositionTest"},
 			want: want{possible: true, reasons: []string{
 				"wrong apiVersion: tests.example.org/v1alpha1",
-				`possible test suite: has the line "kind: CompositionTest"`,
+				`possible test suite: kind is "CompositionTest"`,
 			}},
 		},
 		"OnlyApiVersionMatches": {
@@ -112,8 +112,8 @@ func TestClassifierCheck(t *testing.T) {
 			args:   args{apiVersion: "test.crossplane.io/v1alpha1", kind: "COmpositionTest"},
 			want: want{possible: true, reasons: []string{
 				"wrong kind: COmpositionTest",
-				`possible test suite: has the line "apiVersion: test.crossplane.io/v1alpha1"`,
-				`possible test suite: has the line "kind: COmpositionTest"`,
+				`possible test suite: apiVersion is "test.crossplane.io/v1alpha1"`,
+				`possible test suite: kind is "COmpositionTest"`,
 			}},
 		},
 		"KindWithoutApiVersion": {
@@ -121,7 +121,7 @@ func TestClassifierCheck(t *testing.T) {
 			args:   args{kind: "OperationTest"},
 			want: want{possible: true, reasons: []string{
 				"missing apiVersion",
-				`possible test suite: has the line "kind: OperationTest"`,
+				`possible test suite: kind is "OperationTest"`,
 			}},
 		},
 		"UnknownVersionOfTheGroup": {
@@ -130,7 +130,7 @@ func TestClassifierCheck(t *testing.T) {
 			want: want{possible: true, reasons: []string{
 				"wrong apiVersion: test.crossplane.io/v1beta1",
 				"wrong kind: CompositionTset",
-				`possible test suite: has the line "apiVersion: test.crossplane.io/v1beta1"`,
+				`possible test suite: apiVersion is "test.crossplane.io/v1beta1"`,
 			}},
 		},
 		"UnknownVersionOfTheGroupNoKind": {
@@ -139,7 +139,7 @@ func TestClassifierCheck(t *testing.T) {
 			want: want{possible: true, reasons: []string{
 				"wrong apiVersion: test.crossplane.io/v1beta1",
 				"missing kind",
-				`possible test suite: has the line "apiVersion: test.crossplane.io/v1beta1"`,
+				`possible test suite: apiVersion is "test.crossplane.io/v1beta1"`,
 			}},
 		},
 		"VersionOfAnotherKind": {
@@ -147,8 +147,8 @@ func TestClassifierCheck(t *testing.T) {
 			args:   args{apiVersion: "test.crossplane.io/v2", kind: "OperationTest"},
 			want: want{possible: true, reasons: []string{
 				"wrong apiVersion: test.crossplane.io/v2",
-				`possible test suite: has the line "apiVersion: test.crossplane.io/v2"`,
-				`possible test suite: has the line "kind: OperationTest"`,
+				`possible test suite: apiVersion is "test.crossplane.io/v2"`,
+				`possible test suite: kind is "OperationTest"`,
 			}},
 		},
 	}
@@ -182,8 +182,8 @@ func TestClassifierDeclared(t *testing.T) {
 			skip:   load.Skipped{Err: parseErr, APIVersion: "test.crossplane.io/v1alpha1", Kind: "CompositionTest"},
 			want: []string{
 				"invalid YAML: did not find expected node content",
-				`possible test suite: has the line "apiVersion: test.crossplane.io/v1alpha1"`,
-				`possible test suite: has the line "kind: CompositionTest"`,
+				`possible test suite: apiVersion is "test.crossplane.io/v1alpha1"`,
+				`possible test suite: kind is "CompositionTest"`,
 			},
 		},
 		"DeclaresKindOnly": {
@@ -191,7 +191,7 @@ func TestClassifierDeclared(t *testing.T) {
 			skip:   load.Skipped{Err: parseErr, Kind: "OperationTest"},
 			want: []string{
 				"invalid YAML: did not find expected node content",
-				`possible test suite: has the line "kind: OperationTest"`,
+				`possible test suite: kind is "OperationTest"`,
 			},
 		},
 		"KindInAnyCase": {
@@ -199,7 +199,7 @@ func TestClassifierDeclared(t *testing.T) {
 			skip:   load.Skipped{Err: parseErr, Kind: "compositiontest"},
 			want: []string{
 				"invalid YAML: did not find expected node content",
-				`possible test suite: has the line "kind: compositiontest"`,
+				`possible test suite: kind is "compositiontest"`,
 			},
 		},
 		"GroupOnlyIsNotEnough": {
@@ -236,7 +236,7 @@ func TestClassifierSkipped(t *testing.T) {
 			skip:   load.Skipped{Reason: load.SkipInvalidYAML, Err: errors.New("bad"), Kind: "CompositionTest"},
 			want: Classification{Warning: true, Reasons: []string{
 				"invalid YAML: bad",
-				`possible test suite: has the line "kind: CompositionTest"`,
+				`possible test suite: kind is "CompositionTest"`,
 			}},
 		},
 		"InvalidYAML": {
@@ -249,7 +249,7 @@ func TestClassifierSkipped(t *testing.T) {
 			skip:   load.Skipped{Reason: load.SkipUndecodable, Err: errors.New("cannot decode"), APIVersion: "test.crossplane.io/v1alpha1"},
 			want: Classification{Warning: true, Reasons: []string{
 				"invalid manifest: cannot decode",
-				`possible test suite: has the line "apiVersion: test.crossplane.io/v1alpha1"`,
+				`possible test suite: apiVersion is "test.crossplane.io/v1alpha1"`,
 			}},
 		},
 		"UndecodableWithAnotherVersion": {
@@ -257,7 +257,7 @@ func TestClassifierSkipped(t *testing.T) {
 			skip:   load.Skipped{Reason: load.SkipUndecodable, Err: errors.New("cannot decode"), APIVersion: "test.crossplane.io/v1beta1"},
 			want: Classification{Warning: true, Reasons: []string{
 				"invalid manifest: cannot decode",
-				`possible test suite: has the line "apiVersion: test.crossplane.io/v1beta1"`,
+				`possible test suite: apiVersion is "test.crossplane.io/v1beta1"`,
 			}},
 		},
 		"Undecodable": {
@@ -290,8 +290,18 @@ func TestClassifierSkipped(t *testing.T) {
 			skip:   load.Skipped{Reason: load.SkipNotManifest, APIVersion: "test.crossplane.io/v1alpha1"},
 			want: Classification{Warning: true, Reasons: []string{
 				"missing kind",
-				`possible test suite: has the line "apiVersion: test.crossplane.io/v1alpha1"`,
+				`possible test suite: apiVersion is "test.crossplane.io/v1alpha1"`,
 			}},
+		},
+		"ApiVersionNotAString": {
+			reason: "An apiVersion that is not a string is not missing: it says so.",
+			skip:   load.Skipped{Reason: load.SkipNotManifest, Document: load.Document{Raw: []byte("apiVersion: 5\n")}},
+			want:   Classification{Reasons: []string{"apiVersion is not a string", "missing kind"}},
+		},
+		"ApiVersionInAnotherCase": {
+			reason: "A key of another case is another field: the apiVersion is missing.",
+			skip:   load.Skipped{Reason: load.SkipNotManifest, Document: load.Document{Raw: []byte("apiversion: v1\n")}},
+			want:   Classification{Reasons: []string{"missing apiVersion", "missing kind"}},
 		},
 		"NoKindAndNoApiVersion": {
 			reason: "A mapping with neither is unknown, and says what is missing.",

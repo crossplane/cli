@@ -12,13 +12,14 @@ import (
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	tu "github.com/crossplane/cli/v2/internal/diff/testutils"
 	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 // liveWith returns d with a live object carrying a Synced=False condition.
 func liveWith(d *dt.ResourceDiff, msg string) *dt.ResourceDiff {
 	d.Current.Raw = &un.Unstructured{Object: map[string]any{
-		"apiVersion": d.Gvk.GroupVersion().String(), "kind": d.Gvk.Kind,
-		"metadata": map[string]any{"name": d.ResourceName},
+		"apiVersion": d.GroupVersionKind.GroupVersion().String(), "kind": d.Kind,
+		"metadata": map[string]any{"name": d.Name},
 		"status": map[string]any{"conditions": []any{map[string]any{
 			"type": "Synced", "status": "False", "reason": "ReconcileError", "message": msg,
 			"lastTransitionTime": "2026-01-01T00:00:00Z",
@@ -49,13 +50,13 @@ func groupsHealth(groups []dt.XRDiffGroup) *health.Run {
 			continue
 		}
 
-		composites[i] = health.Composite{Key: refKey(g.XR), Health: g.Health.XR}
+		composites[i] = health.Composite{Key: objref.FromObjectReference(g.XR).Key(), Health: g.Health.XR}
 		for _, r := range g.Health.Composed {
-			composites[i].Composed = append(composites[i].Composed, health.Item{ID: refKey(r.ObjectReference), Health: r.Health})
+			composites[i].Composed = append(composites[i].Composed, health.Item{ID: objref.FromObjectReference(r.ObjectReference).Key(), Health: r.Health})
 		}
 
 		for _, d := range g.Diffs {
-			shown = append(shown, health.Item{ID: diffKey(d), Health: health.Of(d.Current.Raw)})
+			shown = append(shown, health.Item{ID: d.Key(), Health: health.Of(d.Current.Raw)})
 		}
 	}
 
@@ -74,15 +75,15 @@ func compHealth(comps []dt.CompositionDiff) *health.Run {
 
 	for _, comp := range comps {
 		for _, impact := range comp.ImpactAnalysis {
-			c := health.Composite{Key: refKey(impact.ObjectReference), Health: impact.Health.XR}
+			c := health.Composite{Key: objref.FromObjectReference(impact.ObjectReference).Key(), Health: impact.Health.XR}
 			for _, r := range impact.Health.Composed {
-				c.Composed = append(c.Composed, health.Item{ID: refKey(r.ObjectReference), Health: r.Health})
+				c.Composed = append(c.Composed, health.Item{ID: objref.FromObjectReference(r.ObjectReference).Key(), Health: r.Health})
 			}
 
 			composites = append(composites, c)
 
 			for _, d := range impact.Diffs {
-				shown = append(shown, health.Item{ID: diffKey(d), Health: health.Of(d.Current.Raw)})
+				shown = append(shown, health.Item{ID: d.Key(), Health: health.Of(d.Current.Raw)})
 			}
 		}
 	}
@@ -99,9 +100,9 @@ func TestRenderDiffsHealth(t *testing.T) {
 		return corev1.ObjectReference{APIVersion: "example.org/v1", Kind: kind, Name: name}
 	}
 	group := func(name string, xr *health.Health, composed []dt.ResourceHealth, diffs ...*dt.ResourceDiff) dt.XRDiffGroup {
-		g := xrGroup("XNetwork", name, map[string]*dt.ResourceDiff{})
+		g := xrGroup("XNetwork", name, map[objref.Ref]*dt.ResourceDiff{})
 		for _, d := range diffs {
-			g.Diffs[d.GetDiffKey()] = d
+			g.Diffs[d.Ref] = d
 		}
 
 		g.Health = dt.CompositeHealth{XR: xr, Composed: composed}
@@ -768,7 +769,7 @@ Health: 1 of 2 XRs unhealthy before apply; 1 resource failing (Synced=False).
 				{
 					ObjectReference: p, Status: dt.XRStatusChanged,
 					Health: dt.CompositeHealth{XR: failing},
-					Diffs:  map[string]*dt.ResourceDiff{"p": liveWith(modifiedDiffFor("XBucket", "p"), "boom")},
+					Diffs:  map[objref.Ref]*dt.ResourceDiff{liveWith(modifiedDiffFor("XBucket", "p"), "boom").Ref: liveWith(modifiedDiffFor("XBucket", "p"), "boom")},
 				},
 			}},
 			want: `=== Composition Changes ===
@@ -869,7 +870,7 @@ Health: 1 of 1 XR unhealthy before apply; 1 resource not ready.
 }
 
 func TestRenderHealthMismatch(t *testing.T) {
-	g := xrGroup("XNetwork", "net", map[string]*dt.ResourceDiff{})
+	g := xrGroup("XNetwork", "net", map[objref.Ref]*dt.ResourceDiff{})
 	impact := dt.XRImpact{APIVersion: "example.org/v1", Kind: "XNetwork", Name: "net", Status: dt.XRStatusUnchanged}
 
 	type args struct {
@@ -889,7 +890,7 @@ func TestRenderHealthMismatch(t *testing.T) {
 		},
 		"XRDiffGrouped": {
 			reason: "A run's health for another number of groups is an error in the grouped layout too.",
-			args:   args{groups: []dt.XRDiffGroup{g, xrGroup("XNetwork", "qa", map[string]*dt.ResourceDiff{}), xrGroup("XNetwork", "dev", map[string]*dt.ResourceDiff{})}},
+			args:   args{groups: []dt.XRDiffGroup{g, xrGroup("XNetwork", "qa", map[objref.Ref]*dt.ResourceDiff{}), xrGroup("XNetwork", "dev", map[objref.Ref]*dt.ResourceDiff{})}},
 			want:   "run's health has 2 composites, but the report has 3",
 		},
 		"CompDiff": {
@@ -904,7 +905,7 @@ func TestRenderHealthMismatch(t *testing.T) {
 		},
 		"XRDiffGroupedIndexOutOfRange": {
 			reason: "A negative composed resource index is an error in the grouped layout too.",
-			args:   args{groups: []dt.XRDiffGroup{g, xrGroup("XNetwork", "qa", map[string]*dt.ResourceDiff{})}, owned: [][]int{nil, {-1}}},
+			args:   args{groups: []dt.XRDiffGroup{g, xrGroup("XNetwork", "qa", map[objref.Ref]*dt.ResourceDiff{})}, owned: [][]int{nil, {-1}}},
 			want:   "run's health lists composed resource -1 of composite 1, but the report has 0",
 		},
 		"CompDiffIndexOutOfRange": {

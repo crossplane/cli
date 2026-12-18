@@ -42,6 +42,7 @@ import (
 
 	k8client "github.com/crossplane/cli/v2/internal/diff/client/kubernetes"
 	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/internal/plan"
 	clixpkg "github.com/crossplane/cli/v2/internal/xpkg"
 )
@@ -301,16 +302,11 @@ func (p *Planner) fetchLive(ctx context.Context, desired *unstructured.Unstructu
 // Missing objects are cached too: a reference the cluster cannot resolve is
 // not refetched for every resource that carries it.
 type objectStoreCache struct {
-	cache map[objectStoreKey][]*structpb.Struct
-}
-
-type objectStoreKey struct {
-	gvk schema.GroupVersionKind
-	key client.ObjectKey
+	cache map[objref.Ref][]*structpb.Struct
 }
 
 func newObjectStoreCache() *objectStoreCache {
-	return &objectStoreCache{cache: map[objectStoreKey][]*structpb.Struct{}}
+	return &objectStoreCache{cache: map[objref.Ref][]*structpb.Struct{}}
 }
 
 // gather returns the cluster objects the diff server needs to resolve
@@ -336,7 +332,7 @@ func (c *objectStoreCache) gather(ctx context.Context, kubeClient client.Client,
 	}
 
 	var store []*structpb.Struct
-	seen := map[objectStoreKey]bool{}
+	seen := map[objref.Ref]bool{}
 	for _, src := range srcs {
 		ck, ok := providerConfigKey(rmapper, defaultNamespace, desired, src)
 		if !ok || seen[ck] {
@@ -351,7 +347,7 @@ func (c *objectStoreCache) gather(ctx context.Context, kubeClient client.Client,
 // providerConfigKey resolves the ProviderConfig that src's providerConfigRef
 // names, or false when no group serves its kind. Scope and group come from the
 // desired resource, which shares its type with the live one.
-func providerConfigKey(rmapper meta.RESTMapper, defaultNamespace string, desired, src *unstructured.Unstructured) (objectStoreKey, bool) {
+func providerConfigKey(rmapper meta.RESTMapper, defaultNamespace string, desired, src *unstructured.Unstructured) (objref.Ref, bool) {
 	name, _, _ := unstructured.NestedString(src.Object, "spec", "providerConfigRef", "name")
 	if name == "" {
 		name = "default"
@@ -370,7 +366,7 @@ func providerConfigKey(rmapper meta.RESTMapper, defaultNamespace string, desired
 
 	mapping := providerConfigMapping(rmapper, desired.GroupVersionKind().Group, kind)
 	if mapping == nil {
-		return objectStoreKey{}, false
+		return objref.Ref{}, false
 	}
 
 	key := client.ObjectKey{Name: name}
@@ -380,20 +376,20 @@ func providerConfigKey(rmapper meta.RESTMapper, defaultNamespace string, desired
 			key.Namespace = defaultNamespace
 		}
 	}
-	return objectStoreKey{gvk: mapping.GroupVersionKind, key: key}, true
+	return objref.Ref{GroupVersionKind: mapping.GroupVersionKind, NamespacedName: key}, true
 }
 
 // fetch returns the cached store for ck, fetching it on a miss and caching
 // found and NotFound results. Other errors are not cached.
-func (c *objectStoreCache) fetch(ctx context.Context, kubeClient client.Client, ck objectStoreKey) []*structpb.Struct {
+func (c *objectStoreCache) fetch(ctx context.Context, kubeClient client.Client, ck objref.Ref) []*structpb.Struct {
 	if store, ok := c.cache[ck]; ok {
 		return store
 	}
 
 	var store []*structpb.Struct
 	pc := &unstructured.Unstructured{}
-	pc.SetGroupVersionKind(ck.gvk)
-	switch err := kubeClient.Get(ctx, ck.key, pc); {
+	pc.SetGroupVersionKind(ck.GroupVersionKind)
+	switch err := kubeClient.Get(ctx, ck.NamespacedName, pc); {
 	case err == nil:
 		if s, err := structpb.NewStruct(pc.Object); err == nil {
 			store = []*structpb.Struct{s}

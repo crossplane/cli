@@ -266,16 +266,11 @@ func RenderPlan(w io.Writer, p *ResourcePlan, note string, fullMessages bool) {
 // header returns the per-resource line, e.g.
 // "[~] Key.kms.aws.upbound.io my-key (update)".
 func header(p *ResourcePlan) string {
-	gvk := p.GroupVersionKind()
-	name := p.Name
-	if p.Namespace != "" {
-		name = p.Namespace + "/" + name
-	}
 	what := string(p.Action)
 	if p.Error != "" {
 		what = "error"
 	}
-	return fmt.Sprintf("%s %s.%s %s (%s)", symbol(p), gvk.Kind, gvk.Group, name, what)
+	return fmt.Sprintf("%s %s (%s)", symbol(p), objref.RefOf(p.APIVersion, p.Kind, p.Namespace, p.Name).KindGroupName(), what)
 }
 
 func symbol(p *ResourcePlan) string {

@@ -26,6 +26,7 @@ import (
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	tu "github.com/crossplane/cli/v2/internal/diff/testutils"
 	dtypes "github.com/crossplane/cli/v2/internal/diff/types"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/pkg/render"
 	"github.com/crossplane/cli/v2/pkg/resource"
 )
@@ -141,9 +142,9 @@ func TestDefaultDiffCalculator_CalculateDiff(t *testing.T) {
 			composite: nil,
 			desired:   modifiedResource,
 			wantDiff: &dt.ResourceDiff{
-				Gvk:          schema.GroupVersionKind{Kind: "TestResource", Group: "example.org", Version: "v1"},
-				ResourceName: "existing-resource",
-				DiffType:     dt.DiffTypeModified,
+				Kind: "TestResource", Group: "example.org", Version: "v1",
+				Name:     "existing-resource",
+				DiffType: dt.DiffTypeModified,
 			},
 		},
 		"NewResource": {
@@ -173,9 +174,9 @@ func TestDefaultDiffCalculator_CalculateDiff(t *testing.T) {
 			composite: nil,
 			desired:   newResource,
 			wantDiff: &dt.ResourceDiff{
-				Gvk:          schema.GroupVersionKind{Kind: "TestResource", Group: "example.org", Version: "v1"},
-				ResourceName: "new-resource",
-				DiffType:     dt.DiffTypeAdded,
+				Kind: "TestResource", Group: "example.org", Version: "v1",
+				Name:     "new-resource",
+				DiffType: dt.DiffTypeAdded,
 			},
 		},
 		"ComposedResource": {
@@ -212,9 +213,9 @@ func TestDefaultDiffCalculator_CalculateDiff(t *testing.T) {
 				}).
 				Build(),
 			wantDiff: &dt.ResourceDiff{
-				Gvk:          schema.GroupVersionKind{Kind: "ComposedResource", Group: "example.org", Version: "v1"},
-				ResourceName: "cpd-resource",
-				DiffType:     dt.DiffTypeModified,
+				Kind: "ComposedResource", Group: "example.org", Version: "v1",
+				Name:     "cpd-resource",
+				DiffType: dt.DiffTypeModified,
 			},
 		},
 		"NoChanges": {
@@ -242,9 +243,9 @@ func TestDefaultDiffCalculator_CalculateDiff(t *testing.T) {
 			composite: nil,
 			desired:   existingResource.DeepCopy(),
 			wantDiff: &dt.ResourceDiff{
-				Gvk:          schema.GroupVersionKind{Kind: "TestResource", Group: "example.org", Version: "v1"},
-				ResourceName: "existing-resource",
-				DiffType:     dt.DiffTypeEqual,
+				Kind: "TestResource", Group: "example.org", Version: "v1",
+				Name:     "existing-resource",
+				DiffType: dt.DiffTypeEqual,
 			},
 		},
 		// --- dry-run-create of additions (crossplane-diff#334) -------------------------------------
@@ -277,9 +278,9 @@ func TestDefaultDiffCalculator_CalculateDiff(t *testing.T) {
 			composite: nil,
 			desired:   newResource,
 			wantDiff: &dt.ResourceDiff{
-				Gvk:          schema.GroupVersionKind{Kind: "TestResource", Group: "example.org", Version: "v1"},
-				ResourceName: "new-resource",
-				DiffType:     dt.DiffTypeAdded,
+				Kind: "TestResource", Group: "example.org", Version: "v1",
+				Name:     "new-resource",
+				DiffType: dt.DiffTypeAdded,
 			},
 			wantServerField: "server-assigned",
 		},
@@ -302,9 +303,9 @@ func TestDefaultDiffCalculator_CalculateDiff(t *testing.T) {
 				WithControllerReference("XR", ParentXRName, "example.org/v1", "parent-xr-uid").
 				Build(),
 			wantDiff: &dt.ResourceDiff{
-				Gvk:          schema.GroupVersionKind{Kind: "TestResource", Group: "example.org", Version: "v1"},
-				ResourceName: "new-resource",
-				DiffType:     dt.DiffTypeAdded,
+				Kind: "TestResource", Group: "example.org", Version: "v1",
+				Name:     "new-resource",
+				DiffType: dt.DiffTypeAdded,
 			},
 			wantControllerOf: ParentXRName,
 		},
@@ -325,9 +326,9 @@ func TestDefaultDiffCalculator_CalculateDiff(t *testing.T) {
 			desired:   newResource,
 			dryRunOn:  DryRunOnExisting,
 			wantDiff: &dt.ResourceDiff{
-				Gvk:          schema.GroupVersionKind{Kind: "TestResource", Group: "example.org", Version: "v1"},
-				ResourceName: "new-resource",
-				DiffType:     dt.DiffTypeAdded,
+				Kind: "TestResource", Group: "example.org", Version: "v1",
+				Name:     "new-resource",
+				DiffType: dt.DiffTypeAdded,
 			},
 			wantLocallyDefaulted: true,
 			wantDryRun:           &dt.DryRunInfo{SkipReason: dt.DryRunSkipDisabled},
@@ -350,9 +351,9 @@ func TestDefaultDiffCalculator_CalculateDiff(t *testing.T) {
 			dryRunOn:  DryRunOnExisting,
 			storedAt:  "v2",
 			wantDiff: &dt.ResourceDiff{
-				Gvk:          schema.GroupVersionKind{Kind: "TestResource", Group: "example.org", Version: "v1"},
-				ResourceName: "new-resource",
-				DiffType:     dt.DiffTypeAdded,
+				Kind: "TestResource", Group: "example.org", Version: "v1",
+				Name:     "new-resource",
+				DiffType: dt.DiffTypeAdded,
 			},
 			wantLocallyDefaulted: true,
 			wantDryRun:           &dt.DryRunInfo{SkipReason: dt.DryRunSkipDisabled, StorageVersion: "v2"},
@@ -379,9 +380,9 @@ func TestDefaultDiffCalculator_CalculateDiff(t *testing.T) {
 			storedAt:      "v2",
 			accessChecker: tu.NewMockAccessChecker().WithDenied("no create on testresources").Build(),
 			wantDiff: &dt.ResourceDiff{
-				Gvk:          schema.GroupVersionKind{Kind: "TestResource", Group: "example.org", Version: "v1"},
-				ResourceName: "new-resource",
-				DiffType:     dt.DiffTypeAdded,
+				Kind: "TestResource", Group: "example.org", Version: "v1",
+				Name:     "new-resource",
+				DiffType: dt.DiffTypeAdded,
 			},
 			wantLocallyDefaulted: true,
 			wantDryRun:           &dt.DryRunInfo{SkipReason: dt.DryRunSkipForbidden, Detail: "no create on testresources", StorageVersion: "v2"},
@@ -407,9 +408,9 @@ func TestDefaultDiffCalculator_CalculateDiff(t *testing.T) {
 			desired:       newResource,
 			accessChecker: tu.NewMockAccessChecker().WithDenied("no create on testresources").Build(),
 			wantDiff: &dt.ResourceDiff{
-				Gvk:          schema.GroupVersionKind{Kind: "TestResource", Group: "example.org", Version: "v1"},
-				ResourceName: "new-resource",
-				DiffType:     dt.DiffTypeAdded,
+				Kind: "TestResource", Group: "example.org", Version: "v1",
+				Name:     "new-resource",
+				DiffType: dt.DiffTypeAdded,
 			},
 			wantLocallyDefaulted: true,
 			wantDryRun:           &dt.DryRunInfo{SkipReason: dt.DryRunSkipForbidden, Detail: "no create on testresources"},
@@ -486,9 +487,9 @@ func TestDefaultDiffCalculator_CalculateDiff(t *testing.T) {
 			composite: nil,
 			desired:   newResource,
 			wantDiff: &dt.ResourceDiff{
-				Gvk:          schema.GroupVersionKind{Kind: "TestResource", Group: "example.org", Version: "v1"},
-				ResourceName: "new-resource",
-				DiffType:     dt.DiffTypeAdded,
+				Kind: "TestResource", Group: "example.org", Version: "v1",
+				Name:     "new-resource",
+				DiffType: dt.DiffTypeAdded,
 			},
 			wantLocallyDefaulted: true,
 			wantDryRun: &dt.DryRunInfo{
@@ -613,9 +614,9 @@ func TestDefaultDiffCalculator_CalculateDiff(t *testing.T) {
 			composite: nil,
 			desired:   newResource,
 			wantDiff: &dt.ResourceDiff{
-				Gvk:          schema.GroupVersionKind{Kind: "TestResource", Group: "example.org", Version: "v1"},
-				ResourceName: "new-resource",
-				DiffType:     dt.DiffTypeAdded,
+				Kind: "TestResource", Group: "example.org", Version: "v1",
+				Name:     "new-resource",
+				DiffType: dt.DiffTypeAdded,
 			},
 			wantLocallyDefaulted: true,
 			wantDryRun: &dt.DryRunInfo{
@@ -821,9 +822,9 @@ func TestDefaultDiffCalculator_CalculateDiff(t *testing.T) {
 				WithSpecField("field", "new-value").
 				Build(),
 			wantDiff: &dt.ResourceDiff{
-				Gvk:          schema.GroupVersionKind{Kind: "TestResource", Group: "example.org", Version: "v1"},
-				ResourceName: "existing-resource",
-				DiffType:     dt.DiffTypeModified,
+				Kind: "TestResource", Group: "example.org", Version: "v1",
+				Name:     "existing-resource",
+				DiffType: dt.DiffTypeModified,
 			},
 		},
 		"FieldOwnerDefaultsWhenNotInManagedFields": {
@@ -869,9 +870,9 @@ func TestDefaultDiffCalculator_CalculateDiff(t *testing.T) {
 				WithSpecField("field", "new-value").
 				Build(),
 			wantDiff: &dt.ResourceDiff{
-				Gvk:          schema.GroupVersionKind{Kind: "TestResource", Group: "example.org", Version: "v1"},
-				ResourceName: "existing-resource",
-				DiffType:     dt.DiffTypeModified,
+				Kind: "TestResource", Group: "example.org", Version: "v1",
+				Name:     "existing-resource",
+				DiffType: dt.DiffTypeModified,
 			},
 		},
 		"FindAndDiffResourceWithGenerateName": {
@@ -955,9 +956,9 @@ func TestDefaultDiffCalculator_CalculateDiff(t *testing.T) {
 				WithGenerateName("test-resource-").
 				Build(),
 			wantDiff: &dt.ResourceDiff{
-				Gvk:          schema.GroupVersionKind{Kind: "ComposedResource", Group: "example.org", Version: "v1"},
-				ResourceName: "test-resource-abc123", // Should have found the existing resource name
-				DiffType:     dt.DiffTypeModified,    // Should be modified, not added
+				Kind: "ComposedResource", Group: "example.org", Version: "v1",
+				Name:     "test-resource-abc123", // Should have found the existing resource name
+				DiffType: dt.DiffTypeModified,    // Should be modified, not added
 			},
 		},
 	}
@@ -1027,12 +1028,12 @@ func TestDefaultDiffCalculator_CalculateDiff(t *testing.T) {
 			}
 
 			// Check the basics of the diff
-			if diff := gcmp.Diff(tt.wantDiff.Gvk, diff.Gvk); diff != "" {
-				t.Errorf("Gvk mismatch (-want +got):\n%s", diff)
+			if diff := gcmp.Diff(tt.wantDiff.GroupVersionKind, diff.GroupVersionKind); diff != "" {
+				t.Errorf("GroupVersionKind mismatch (-want +got):\n%s", diff)
 			}
 
-			if diff := gcmp.Diff(tt.wantDiff.ResourceName, diff.ResourceName); diff != "" {
-				t.Errorf("ResourceName mismatch (-want +got):\n%s", diff)
+			if diff := gcmp.Diff(tt.wantDiff.Name, diff.Name); diff != "" {
+				t.Errorf("Name mismatch (-want +got):\n%s", diff)
 			}
 
 			if diff := gcmp.Diff(tt.wantDiff.DiffType, diff.DiffType); diff != "" {
@@ -1509,7 +1510,7 @@ func TestDefaultDiffCalculator_CalculateDiffs(t *testing.T) {
 			// Removal detection is the second step, after the non-removal diffs.
 			diffs, rendered, err := calculator.CalculateNonRemovalDiffs(ctx, tt.inputXR, tt.renderedOut, nil)
 			if err == nil {
-				var removed map[string]*dt.ResourceDiff
+				var removed map[objref.Ref]*dt.ResourceDiff
 
 				removed, err = calculator.CalculateRemovedResourceDiffs(ctx, tt.inputXR.GetUnstructured(), rendered)
 				maps.Copy(diffs, removed)
@@ -1540,9 +1541,14 @@ func TestDefaultDiffCalculator_CalculateDiffs(t *testing.T) {
 				}
 			}
 
+			byKey := make(map[string]*dt.ResourceDiff, len(diffs))
+			for key, diff := range diffs {
+				byKey[key.DiffKey()] = diff
+			}
+
 			// Check each expected diff
 			for expectedKey, expectedType := range tt.expectedDiffs {
-				diff, found := diffs[expectedKey]
+				diff, found := byKey[expectedKey]
 				if !found {
 					t.Errorf("CalculateDiffs() missing expected diff for key %s", expectedKey)
 					continue
@@ -1561,7 +1567,7 @@ func TestDefaultDiffCalculator_CalculateDiffs(t *testing.T) {
 
 			// Check for unexpected diffs
 			for key := range diffs {
-				if _, expected := tt.expectedDiffs[key]; !expected {
+				if _, expected := tt.expectedDiffs[key.DiffKey()]; !expected {
 					t.Errorf("CalculateDiffs() returned unexpected diff for key %s", key)
 				}
 			}
@@ -1612,7 +1618,7 @@ func TestDefaultDiffCalculator_CalculateRemovedResourceDiffs(t *testing.T) {
 		for _, rd := range renders {
 			for _, d := range rd.desired {
 				r.AddDesired(identityOf(rd.composite), d.GetAnnotations()["crossplane.io/composition-resource-name"])
-				r.AddKey(dt.MakeDiffKeyFromResource(d))
+				r.AddKey(objref.FromUnstructured(d))
 			}
 		}
 
@@ -1774,7 +1780,7 @@ func TestDefaultDiffCalculator_CalculateRemovedResourceDiffs(t *testing.T) {
 					t.Errorf("%s\nCalculateRemovedResourceDiffs(): %s has diff type %s, want %s", tt.reason, key, d.DiffType, dt.DiffTypeRemoved)
 				}
 
-				got.Removed = append(got.Removed, key)
+				got.Removed = append(got.Removed, key.DiffKey())
 			}
 
 			sort.Strings(got.Removed)
@@ -2406,7 +2412,7 @@ func TestDefaultDiffCalculator_CalculateNonRemovalDiffsRendered(t *testing.T) {
 		}
 
 		for _, k := range keys {
-			r.AddKey(dt.MakeDiffKeyFromResource(k))
+			r.AddKey(objref.FromUnstructured(k))
 		}
 
 		return r
@@ -2562,14 +2568,19 @@ func TestDefaultDiffCalculator_KeepEqualDiffs(t *testing.T) {
 
 			got := make(map[string]dt.DiffType, len(diffs))
 			for k, d := range diffs {
-				got[k] = d.DiffType
+				got[k.DiffKey()] = d.DiffType
 			}
 
 			if diff := gcmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("%s\nCalculateNonRemovalDiffs(): -want, +got:\n%s", tt.reason, diff)
 			}
 
-			gotUnchanged := slices.Sorted(maps.Keys(renderedResources.Unchanged()))
+			var gotUnchanged []string
+			for k := range renderedResources.Unchanged() {
+				gotUnchanged = append(gotUnchanged, k.DiffKey())
+			}
+
+			slices.Sort(gotUnchanged)
 			if diff := gcmp.Diff(tt.wantUnchanged, gotUnchanged, cmpopts.EquateEmpty()); diff != "" {
 				t.Errorf("%s\nCalculateNonRemovalDiffs(): unchanged renderings -want, +got:\n%s", tt.reason, diff)
 			}

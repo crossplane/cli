@@ -562,6 +562,8 @@ func (c *Cmd) loadFunctionsFromProject(ctx context.Context, log logging.Logger, 
 		Spinner:        sp,
 		Generators:     generators,
 		MaxConcurrency: c.MaxConcurrency,
+
+		PipelineOCIReferences: cfg.Features.EnablePipelineOCIReferences,
 	})
 	return fns, err
 }

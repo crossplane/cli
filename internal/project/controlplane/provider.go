@@ -73,6 +73,9 @@ type EnsureOptions struct {
 	ExtraHelmValues map[string]any
 	// ExtraFlags are additional flags to pass to Crossplane.
 	ExtraFlags []string
+	// PipelineOCIReferences runs Crossplane with alpha support for
+	// referencing functions by OCI reference in pipelines.
+	PipelineOCIReferences bool
 }
 
 // KindOptions are the kind provider's provider-specific options, mirroring
@@ -187,6 +190,7 @@ func (*KindProvider) Ensure(ctx context.Context, o EnsureOptions, po any) (DevCo
 		WithCustomCABundle(ko.CABundlePath),
 		WithExtraHelmValues(o.ExtraHelmValues),
 		WithExtraFlags(o.ExtraFlags),
+		WithPipelineOCIReferences(o.PipelineOCIReferences),
 	)
 }
 

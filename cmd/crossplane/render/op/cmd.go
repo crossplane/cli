@@ -478,6 +478,7 @@ func (c *Cmd) loadNamedFunctions(ctx context.Context, log logging.Logger, sp ter
 			project.BuildWithDependencyManager(depMgr),
 			project.BuildWithTempDir(tempDir),
 			project.BuildWithBaseImageCacheDir(functions.DefaultBaseImageCacheDir()),
+			project.BuildWithPipelineOCIReferences(cfg.Features.EnablePipelineOCIReferences),
 		)
 
 		imgMap, _, err := b.Build(ctx, proj, projFS,

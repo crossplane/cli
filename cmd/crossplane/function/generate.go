@@ -37,6 +37,8 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/xpkg"
 
+	apiextv1 "github.com/crossplane/crossplane/apis/v2/apiextensions/v1"
+
 	v1alpha1 "github.com/crossplane/cli/v2/apis/dev/v1alpha1"
 	"github.com/crossplane/cli/v2/internal/config"
 	"github.com/crossplane/cli/v2/internal/filesystem"
@@ -212,12 +214,19 @@ func (c *generateCmd) Run(sp terminal.SpinnerPrinter, cfg *config.Config) error 
 
 	if c.PipelinePath != "" {
 		if err := sp.WrapWithSuccessSpinner("Adding pipeline step to composition", func() error {
-			repo, err := name.NewRepository(c.projectRepository + "_" + c.Name)
-			if err != nil {
-				return errors.Wrapf(err, "cannot build function reference from repository %q", c.projectRepository)
+			step := apiextv1.PipelineStep{Step: c.Name}
+			if cfg.Features.EnablePipelineOCIReferences {
+				// Reference the function by path. The project build
+				// rewrites the path to the function's OCI reference.
+				step.Function = project.EmbeddedFunctionPath(c.proj, c.Name)
+			} else {
+				repo, err := name.NewRepository(c.projectRepository + "_" + c.Name)
+				if err != nil {
+					return errors.Wrapf(err, "cannot build function reference from repository %q", c.projectRepository)
+				}
+				step.FunctionRef = &apiextv1.FunctionReference{Name: xpkg.ToDNSLabel(repo.RepositoryStr())}
 			}
-			functionRef := xpkg.ToDNSLabel(repo.RepositoryStr())
-			return addStepToComposition(c.projFS, c.PipelinePath, c.Name, functionRef)
+			return addStepToComposition(c.projFS, c.PipelinePath, step)
 		}); err != nil {
 			return errors.Wrap(err, "cannot add pipeline step to composition")
 		}

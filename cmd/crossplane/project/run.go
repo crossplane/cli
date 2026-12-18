@@ -247,6 +247,7 @@ func (c *RunCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter, cfg *con
 		project.BuildWithDependencyManager(depMgr),
 		project.BuildWithTempDir(tempDir),
 		project.BuildWithBaseImageCacheDir(functions.DefaultBaseImageCacheDir()),
+		project.BuildWithPipelineOCIReferences(cfg.Features.EnablePipelineOCIReferences),
 	)
 
 	var (
@@ -286,14 +287,15 @@ func (c *RunCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter, cfg *con
 				}
 			}
 			devCtp, ctpErr = provider.Ensure(egCtx, controlplane.EnsureOptions{
-				Name:              c.ControlPlaneName,
-				CrossplaneVersion: c.CrossplaneVersion,
-				ClusterAdmin:      c.ClusterAdmin,
-				DefaultMRAP:       c.DefaultMRAP,
-				Logger:            logger,
-				Project:           c.proj,
-				ExtraHelmValues:   c.xpHelmValues,
-				ExtraFlags:        c.proj.Spec.Runtime.Crossplane.ExtraFlags,
+				Name:                  c.ControlPlaneName,
+				CrossplaneVersion:     c.CrossplaneVersion,
+				ClusterAdmin:          c.ClusterAdmin,
+				DefaultMRAP:           c.DefaultMRAP,
+				Logger:                logger,
+				Project:               c.proj,
+				ExtraHelmValues:       c.xpHelmValues,
+				ExtraFlags:            c.proj.Spec.Runtime.Crossplane.ExtraFlags,
+				PipelineOCIReferences: cfg.Features.EnablePipelineOCIReferences,
 			}, po)
 			if ctpErr != nil {
 				ch.SendEvent("Setting up control plane", async.EventStatusFailure)

@@ -203,49 +203,55 @@ func (l *documentLoader) load() ([]Document, error) {
 		}
 		return docs, errors.Wrap(err, "cannot load YAML stream from stdin")
 	case l.dir:
-		var (
-			docs    []Document
-			skipped bool // there are subdirectories that were not searched
-		)
-		root := l.source
-		// Walk does not follow a symbolic link, not even the one that it starts at. With
-		// a separator at the end of it, the system resolves it as the directory that it
-		// is a link to, as it did when the loader was created.
-		if fi, err := os.Lstat(root); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-			root += string(filepath.Separator)
-		}
-
-		err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-			// Skip subdirectories even if Walk could not read their contents.
-			if info != nil && info.IsDir() && l.shallow && path != root {
-				skipped = true
-				return filepath.SkipDir
-			}
-			if err != nil {
-				if l.unreadable {
-					docs = append(docs, Document{Source: path, Err: systemError(err)})
-					return nil
-				}
-				return err
-			}
-			if !isYamlFile(info) {
-				return nil
-			}
-			d, err := l.readFile(path)
-			if err != nil {
-				return err
-			}
-			docs = append(docs, d...)
-			return nil
-		})
-		if err == nil && l.unreadable && len(docs) == 0 {
-			return []Document{{Source: l.source, Err: &NoYAMLFilesError{SubdirectoriesSkipped: skipped}}}, nil
-		}
-		return docs, errors.Wrap(err, "cannot read folder")
+		return l.loadDirectory()
 	default:
 		docs, err := l.readFile(l.source)
 		return docs, errors.Wrap(err, "cannot read file")
 	}
+}
+
+// loadDirectory returns the documents of the files in the directory that was
+// named, and in its subdirectories unless the loader is shallow.
+func (l *documentLoader) loadDirectory() ([]Document, error) {
+	var (
+		docs    []Document
+		skipped bool // there are subdirectories that were not searched
+	)
+	root := l.source
+	// Walk does not follow a symbolic link, not even the one that it starts at. With
+	// a separator at the end of it, the system resolves it as the directory that it
+	// is a link to, as it did when the loader was created.
+	if fi, err := os.Lstat(root); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		root += string(filepath.Separator)
+	}
+
+	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		// Skip subdirectories even if Walk could not read their contents.
+		if info != nil && info.IsDir() && l.shallow && path != root {
+			skipped = true
+			return filepath.SkipDir
+		}
+		if err != nil {
+			if l.unreadable {
+				docs = append(docs, Document{Source: path, Err: systemError(err)})
+				return nil
+			}
+			return err
+		}
+		if !isYamlFile(info) {
+			return nil
+		}
+		d, err := l.readFile(path)
+		if err != nil {
+			return err
+		}
+		docs = append(docs, d...)
+		return nil
+	})
+	if err == nil && l.unreadable && len(docs) == 0 {
+		return []Document{{Source: l.source, Err: &NoYAMLFilesError{SubdirectoriesSkipped: skipped}}}, nil
+	}
+	return docs, errors.Wrap(err, "cannot read folder")
 }
 
 // readFile returns the documents of a file, or with ReportUnreadable, what that

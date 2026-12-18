@@ -94,7 +94,7 @@ A directory of tests can hold anything, such as fixtures, CI workflows and Helm 
 - A document that the decoder rejects, such as a `kind` that isn't a string, and that declares a test suite the same way. The reasons are `invalid manifest: <the error of the decoder>`, and a `possible test suite` line for each field that matches.
 - A file that the command can't open or split into documents, or a directory that it can't read, inside a target. The other files are still linted. The reason is `cannot read: open tests/a.yaml: permission denied`, the error of the system, unchanged.
 
-A target that you name on the command line must exist and be readable. If it isn't, `test lint` stops before it lints anything, with an error such as `cannot load the test suites: cannot access input source: stat tests/typo: no such file or directory`, and a non zero exit code. What is inside a directory is data, and is reported, but doesn't stop the run.
+A target that you name on the command line must exist and be readable. If it isn't, `test lint` stops before it lints anything, with an error such as `cannot load the test suites: cannot access input source: stat tests/typo: no such file or directory`, and a non zero exit code. `test lint` treats what it finds inside a directory as data: it reports a problem there, but doesn't stop the run.
 
 ### Unknown documents
 
@@ -118,7 +118,7 @@ A reason line is `<label>: <detail>`, or only a label when there is nothing to a
 
 If a test suite has problems and a warning or an unknown document also fails the command, the exit code is `2`. The codes follow the simulate commands, such as `crossplane resource simulate`: `2` is an input that fails validation, and `3` is a result that the command found.
 
-A warning isn't a test, so as with a missing schema in `crossplane resource validate`, it doesn't fail the command by default. In CI, set `--error-on-warnings` so that a test suite with a mistake in it, or a file that can't be read in a directory, doesn't pass unchecked.
+A warning isn't a test, so as with a missing schema in `crossplane resource validate`, it doesn't fail the command by default. In CI, set `--error-on-warnings` so that a test suite with a mistake in it, or a file in a directory that `test lint` can't open, doesn't pass unchecked.
 
 ## Output formats
 

@@ -24,6 +24,7 @@ import (
 	un "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
+	"github.com/crossplane/cli/v2/internal/exitcode"
 	pkgvalidate "github.com/crossplane/cli/v2/pkg/validate"
 )
 
@@ -36,10 +37,10 @@ const (
 	ExitCodeToolError = 1
 
 	// ExitCodeSchemaValidation indicates a schema validation error.
-	ExitCodeSchemaValidation = 2
+	ExitCodeSchemaValidation = exitcode.ExitCodeInvalid
 
 	// ExitCodeDiffDetected indicates that differences were detected.
-	ExitCodeDiffDetected = 3
+	ExitCodeDiffDetected = exitcode.ExitCodeFound
 
 	// ExitCodeFailing indicates that a resource was failing (Synced=False) before apply. It is a bit
 	// that composes with ExitCodeDiffDetected: a run that finds changes and a failing resource exits

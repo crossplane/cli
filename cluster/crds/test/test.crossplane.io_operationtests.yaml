@@ -58,6 +58,19 @@ spec:
                       description: Inputs are the inputs handed to the render pipeline
                         for this test case.
                       properties:
+                        contextFiles:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            ContextFiles are the keys of the context of the Function pipeline, each with
+                            the path to a file that has its value, as JSON or YAML. Paths are resolved relative to the
+                            directory containing the enclosing test file. Optional.
+                          minProperties: 1
+                          type: object
+                          x-kubernetes-validations:
+                          - message: keys and paths must not be blank
+                            rule: self.all(k, k.trim() != '' && self[k].trim() !=
+                              '')
                         functionCredentials:
                           description: FunctionCredentials are the credentials to
                             use for the Functions. Optional.
@@ -163,6 +176,15 @@ spec:
                           x-kubernetes-validations:
                           - message: exactly one of raw or path must be set
                             rule: has(self.raw) != has(self.path)
+                        requiredSchemas:
+                          description: |-
+                            RequiredSchemas is the path to a directory of JSON files with OpenAPI schemas
+                            for the Functions. Resolved relative to the directory containing the enclosing
+                            test file. Optional.
+                          type: string
+                          x-kubernetes-validations:
+                          - message: must not be blank
+                            rule: self.trim() != ''
                         watchedResource:
                           description: |-
                             WatchedResource is the resource that triggered the Operation, when it is the

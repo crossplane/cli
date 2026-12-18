@@ -57,8 +57,13 @@ type OperationTestCase struct {
 
 // OperationTestInputs are the inputs of an OperationTest test case. They are the
 // arguments of `crossplane operation render`, the Operation and the Functions, and
-// some of its optional inputs: the required resources, the watched resource and the
-// function credentials.
+// some of its optional inputs: the required resources, the watched resource, the
+// required schemas, the context files and the function credentials.
+//
+// The other flags of render are not inputs of a test case. --context-values is
+// --context-files with the values inline, so it is left out. The flags that say
+// how render runs (the Crossplane image, the cache, the timeout) and the ones
+// that shape its output are decided by the test run.
 type OperationTestInputs struct {
 	// Operation is the Operation to render. The Operation must use mode Pipeline.
 	Operation Resource `json:"operation"`
@@ -77,6 +82,23 @@ type OperationTestInputs struct {
 	// functions find it under the reserved name of the watched resource, and it need
 	// not be in RequiredResources. Optional.
 	WatchedResource *Resource `json:"watchedResource,omitempty"`
+
+	// RequiredSchemas is the path to a directory of JSON files with OpenAPI schemas
+	// for the Functions. Resolved relative to the directory containing the enclosing
+	// test file. Optional.
+	//
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="self.trim() != ''",message="must not be blank"
+	RequiredSchemas string `json:"requiredSchemas,omitempty"`
+
+	// ContextFiles are the keys of the context of the Function pipeline, each with
+	// the path to a file that has its value, as JSON or YAML. Paths are resolved relative to the
+	// directory containing the enclosing test file. Optional.
+	//
+	// +optional
+	// +kubebuilder:validation:MinProperties=1
+	// +kubebuilder:validation:XValidation:rule="self.all(k, k.trim() != '' && self[k].trim() != '')",message="keys and paths must not be blank"
+	ContextFiles map[string]string `json:"contextFiles,omitempty"`
 
 	// FunctionCredentials are the credentials to use for the Functions. Optional.
 	FunctionCredentials *Resources `json:"functionCredentials,omitempty"`

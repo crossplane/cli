@@ -46,6 +46,8 @@ func TestRoundTrip(t *testing.T) {
 				`"xrd":{"path":"xrd.yaml"},` +
 				`"observedResources":{"raw":[{"apiVersion":"v1","kind":"ConfigMap"}]},` +
 				`"requiredResources":{"path":"required"},` +
+				`"requiredSchemas":"schemas",` +
+				`"contextFiles":{"example.org/key":"context.json"},` +
 				`"functionCredentials":{"path":"credentials.yaml"}}}]}}`,
 			into: func() any { return &CompositionTest{} },
 		},
@@ -61,6 +63,8 @@ func TestRoundTrip(t *testing.T) {
 				`"functions":{"path":"functions.yaml"},` +
 				`"requiredResources":{"raw":[{"apiVersion":"v1","kind":"ConfigMap"}]},` +
 				`"watchedResource":{"path":"watched.yaml"},` +
+				`"requiredSchemas":"schemas",` +
+				`"contextFiles":{"example.org/key":"context.json"},` +
 				`"functionCredentials":{"path":"credentials.yaml"}}}]}}`,
 			into: func() any { return &OperationTest{} },
 		},

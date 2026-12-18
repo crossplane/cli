@@ -91,6 +91,13 @@ func (in *CompositionTestInputs) DeepCopyInto(out *CompositionTestInputs) {
 		*out = new(Resources)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.ContextFiles != nil {
+		in, out := &in.ContextFiles, &out.ContextFiles
+		*out = make(map[string]string, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
+		}
+	}
 	if in.FunctionCredentials != nil {
 		in, out := &in.FunctionCredentials, &out.FunctionCredentials
 		*out = new(Resources)
@@ -222,6 +229,13 @@ func (in *OperationTestInputs) DeepCopyInto(out *OperationTestInputs) {
 		in, out := &in.WatchedResource, &out.WatchedResource
 		*out = new(Resource)
 		(*in).DeepCopyInto(*out)
+	}
+	if in.ContextFiles != nil {
+		in, out := &in.ContextFiles, &out.ContextFiles
+		*out = make(map[string]string, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
+		}
 	}
 	if in.FunctionCredentials != nil {
 		in, out := &in.FunctionCredentials, &out.FunctionCredentials

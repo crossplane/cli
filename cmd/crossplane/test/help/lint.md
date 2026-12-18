@@ -113,12 +113,12 @@ A reason line is `<label>: <detail>`, or only a label when there is nothing to a
 - `0`: `test lint` ran, and found nothing that fails it.
 - `1`: `test lint` couldn't run: an error.
 - `2`: `test lint` ran, and a test suite has problems: it's `[x]`.
-- `3`: `test lint` ran, and found something that isn't a test suite and fails it: with `--error-on-warnings`, a `[!]`, and with `--error-on-unknown`, a `[?]`.
+- `3`: `test lint` ran, and found something that isn't a test suite and fails it: with `--error-on-warnings`, a `[!]`, and with `--error-on-unknown`, a `[?]`. It also exits with `3` if it validated no test suite: every result is a `[!]` or a `[?]`, or there are none, even without those options.
 - `80`: the command line is wrong: a usage error.
 
 If a test suite has problems and a warning or an unknown document also fails the command, the exit code is `2`. The codes follow the simulate commands, such as `crossplane resource simulate`: `2` is an input that fails validation, and `3` is a result that the command found.
 
-A warning isn't a test, so as with a missing schema in `crossplane resource validate`, it doesn't fail the command by default. In CI, set `--error-on-warnings` so that a test suite with a mistake in it, or a file in a directory that `test lint` can't open, doesn't pass unchecked.
+A warning isn't a test, so as with a missing schema in `crossplane resource validate`, it doesn't fail the command by default, as long as `test lint` validated at least one test suite. A run that validated none checked nothing, so it fails. This catches a directory that has no test suites, or a test suite that's too broken to validate. In CI, set `--error-on-warnings` so that a test suite with a mistake in it, or a file in a directory that `test lint` can't open, doesn't pass unchecked.
 
 ## Output formats
 

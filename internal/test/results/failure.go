@@ -27,7 +27,7 @@ const (
 	ExitCodeInvalid = 2
 
 	// ExitCodeFound is a warning or an unknown document, which fails the command
-	// only with the option that asks for it.
+	// only with the option that asks for it, or no test suite that was validated.
 	ExitCodeFound = 3
 )
 
@@ -42,7 +42,9 @@ type Failure struct {
 
 // Failure returns why the summary fails the command, or nil. A test suite with
 // problems always does. A warning or an unknown document does not, as a missing
-// schema does not in crossplane resource validate, unless the options ask for it.
+// schema does not in crossplane resource validate, unless the options ask for it:
+// but if there is nothing else, no test suite that was validated, the command has
+// checked nothing, and fails, as a test runner does that finds no tests.
 // With several reasons, the first is the one: it has the lowest exit status.
 func (s LintSummary) Failure(opts options.Options) *Failure {
 	switch {
@@ -52,6 +54,8 @@ func (s LintSummary) Failure(opts options.Options) *Failure {
 		return &Failure{Code: ExitCodeFound, Reason: "warnings found"}
 	case opts.ErrorOnUnknown && s.Unknown > 0:
 		return &Failure{Code: ExitCodeFound, Reason: "documents that are not test suites found"}
+	case s.Valid == 0:
+		return &Failure{Code: ExitCodeFound, Reason: "no test suite was validated"}
 	default:
 		return nil
 	}

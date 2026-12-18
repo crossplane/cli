@@ -37,6 +37,7 @@ func TestLintSummaryFailure(t *testing.T) {
 	invalid := &Failure{Code: 2, Reason: "some have problems"}
 	warnings := &Failure{Code: 3, Reason: "warnings found"}
 	unknown := &Failure{Code: 3, Reason: "documents that are not test suites found"}
+	nothing := &Failure{Code: 3, Reason: "no test suite was validated"}
 
 	cases := map[string]struct {
 		reason string
@@ -44,7 +45,8 @@ func TestLintSummaryFailure(t *testing.T) {
 		want   *Failure
 	}{
 		"Nothing": {
-			reason: "An empty result does not fail the command.",
+			reason: "An empty result checked nothing, and fails the command.",
+			want:   nothing,
 		},
 		"AllValid": {
 			reason: "Test suites that are all valid do not fail it, whatever the options.",
@@ -56,8 +58,13 @@ func TestLintSummaryFailure(t *testing.T) {
 			want:   invalid,
 		},
 		"WarningByDefault": {
-			reason: "A warning does not fail it, unless it is asked to.",
+			reason: "A warning does not fail it unless it is asked to, but if it is all there is, nothing was validated.",
 			args:   args{summary: LintSummary{Total: 1, Warnings: 1}},
+			want:   nothing,
+		},
+		"WarningNextToAValidSuite": {
+			reason: "A warning does not fail it, unless it is asked to, if a test suite was validated.",
+			args:   args{summary: LintSummary{Total: 2, Valid: 1, Warnings: 1}},
 		},
 		"WarningAsked": {
 			reason: "With ErrorOnWarnings, a warning fails it.",
@@ -65,8 +72,18 @@ func TestLintSummaryFailure(t *testing.T) {
 			want:   warnings,
 		},
 		"UnknownByDefault": {
-			reason: "An unknown document does not fail it, unless it is asked to.",
+			reason: "An unknown document does not fail it unless it is asked to, but if it is all there is, nothing was validated.",
 			args:   args{summary: LintSummary{Total: 1, Unknown: 1}},
+			want:   nothing,
+		},
+		"UnknownNextToAValidSuite": {
+			reason: "An unknown document does not fail it, unless it is asked to, if a test suite was validated.",
+			args:   args{summary: LintSummary{Total: 2, Valid: 1, Unknown: 1}},
+		},
+		"WarningsAndUnknown": {
+			reason: "Warnings and unknown documents with no test suite validated is nothing validated.",
+			args:   args{summary: LintSummary{Total: 2, Warnings: 1, Unknown: 1}},
+			want:   nothing,
 		},
 		"UnknownAsked": {
 			reason: "With ErrorOnUnknown, an unknown document fails it.",
@@ -76,7 +93,7 @@ func TestLintSummaryFailure(t *testing.T) {
 		"WarningOptionDoesNotCountUnknown": {
 			reason: "ErrorOnWarnings is not about unknown documents, and ErrorOnUnknown is not about warnings.",
 			args: args{
-				summary: LintSummary{Total: 2, Warnings: 1, Unknown: 1},
+				summary: LintSummary{Total: 3, Valid: 1, Warnings: 1, Unknown: 1},
 				opts:    options.Options{ErrorOnUnknown: true},
 			},
 			want: unknown,

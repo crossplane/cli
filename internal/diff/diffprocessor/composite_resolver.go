@@ -103,7 +103,20 @@ func (r *CompositeResolver) Resolve(ctx context.Context, authored *cmp.Unstructu
 	}
 
 	if !r.defs.IsClaimResource(ctx, authored.GetUnstructured()) {
-		c.Effective = inheritClusterFields(authored.GetUnstructured(), c.Cluster)
+		// The XRD's scope gives the paths the composite holds the inherited fields at. Guessing them could
+		// read a business spec.crossplane field as one, so a failed lookup fails.
+		apiVersion := xp.CrossplaneAPIExtGroupV2
+		if c.Cluster != nil {
+			xrd, err := r.defs.GetXRDForXR(ctx, authored.GroupVersionKind())
+			if err != nil {
+				return EffectiveComposite{}, errors.Wrapf(err, "cannot get the XRD of %s %q", authored.GetKind(), authored.GetName())
+			}
+
+			apiVersion = xp.SelectionAPIVersion(xrd)
+		}
+
+		c.Effective = inheritClusterFields(authored.GetUnstructured(), c.Cluster, apiVersion)
+
 		return c, nil
 	}
 
@@ -245,21 +258,25 @@ func (r *CompositeResolver) synthesizeBackingXR(ctx context.Context, claim *cmp.
 	return xr.GetUnstructured(), nil
 }
 
-// isManualPolicy reports whether xr's compositionUpdatePolicy is Manual.
+// isManualPolicy reports whether xr, a claim's backing XR, has a Manual compositionUpdatePolicy. It
+// reads at the legacy paths: only a LegacyCluster XRD may offer claims (the XRD CRD's v1 schema rule
+// `self.scope == 'LegacyCluster' || !has(self.claimNames)`, and its v2 rule `!has(self.claimNames)`),
+// so a backing XR holds the policy at spec, and a spec.crossplane field is the user's own.
 func isManualPolicy(xr *un.Unstructured) (bool, error) {
-	policy, err := xp.XRUpdatePolicy(xr.Object, xr.GetAPIVersion())
+	policy, err := xp.XRUpdatePolicy(xr.Object, xp.CrossplaneAPIExtGroupV1)
 	return policy == compositionUpdatePolicyManual, err
 }
 
 // inheritClusterFields returns a copy of authored carrying cluster's UID and each of
 // clusterWrittenFields that authored leaves out, copied to the path cluster holds it at. A field
-// authored sets at either path is authored's opinion about it, so it always wins: that is how a
-// Manual composite is moved to another revision.
+// authored sets at a path its composite is read at is authored's opinion about it, so it always wins:
+// that is how a Manual composite is moved to another revision. apiVersion selects those paths (see
+// xp.SelectionAPIVersion).
 //
 // The UID matters because render keeps an input UID (crossplane internal/render/composite.Render), so
 // it is what composition functions observe and what render checks observed resources' controller
 // references against, rather than a fake one derived from the XR's name.
-func inheritClusterFields(authored, cluster *un.Unstructured) *un.Unstructured {
+func inheritClusterFields(authored, cluster *un.Unstructured, apiVersion string) *un.Unstructured {
 	effective := authored.DeepCopy()
 	if cluster == nil {
 		return effective
@@ -268,17 +285,21 @@ func inheritClusterFields(authored, cluster *un.Unstructured) *un.Unstructured {
 	effective.SetUID(cluster.GetUID())
 
 	for _, field := range clusterWrittenFields {
-		inheritField(cluster, effective, field)
+		inheritField(cluster, effective, apiVersion, field)
 	}
 
 	return effective
 }
 
-// inheritField copies source's value of a Crossplane machinery field onto target, at each of the
-// modern (spec.crossplane.<field>) and legacy (spec.<field>) paths source has it at, unless target
-// already has it at either path.
-func inheritField(source, target *un.Unstructured, field string) {
+// inheritField copies source's value of a Crossplane machinery field onto target, at each of the paths
+// apiVersion reads it at that source has it at, unless target already has it at one of them: the
+// modern (spec.crossplane.<field>) and legacy (spec.<field>) paths, or only the legacy one for a
+// LegacyCluster composite, whose spec.crossplane.<field> is a business field.
+func inheritField(source, target *un.Unstructured, apiVersion, field string) {
 	paths := [][]string{{"spec", "crossplane", field}, {"spec", field}}
+	if apiVersion == xp.CrossplaneAPIExtGroupV1 {
+		paths = paths[1:]
+	}
 
 	for _, path := range paths {
 		if _, found, _ := un.NestedFieldNoCopy(target.Object, path...); found {

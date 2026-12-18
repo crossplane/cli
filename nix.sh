@@ -134,6 +134,14 @@ extra-substituters = https://crossplane.cachix.org
 extra-trusted-public-keys = crossplane.cachix.org-1:NJluVUN9TX0rY/zAxHYaT19Y5ik4ELH4uFuxje+62d4=
 "
 
+# On macOS with ARM64, Docker's Linux VM can reject Nix's seccomp BPF syscall filter with
+# EINVAL when setting up the build sandbox.
+if [ "$(uname -s)" = "Darwin" ]; then
+	NIX_CONFIG="${NIX_CONFIG}
+filter-syscalls = false
+"
+fi
+
 # Only allocate a TTY if stdout is a terminal. TTY mode corrupts binary
 # output. The -i flag keeps stdin open for interactive commands like 'nix
 # develop'.
@@ -171,12 +179,26 @@ if [ -n "${DOCS_DIR:-}" ]; then
 	DOCS_FLAGS=(-e "DOCS_DIR=${docs_dir}" -v "${docs_dir}:${docs_dir}")
 fi
 
+# Pass through a custom CA bundle (e.g. for corporate TLS-inspecting proxies)
+# when NIX_SSL_CERT_FILE or SSL_CERT_FILE points to a regular file on the host.
+SSL_CERT_FLAGS=()
+cert_file="${NIX_SSL_CERT_FILE:-${SSL_CERT_FILE:-}}"
+if [ -n "${cert_file}" ] && [ -f "${cert_file}" ]; then
+	SSL_CERT_FLAGS=(
+		-v "${cert_file}:/etc/ssl/certs/custom-ca-bundle.crt:ro"
+		-e "NIX_SSL_CERT_FILE=/etc/ssl/certs/custom-ca-bundle.crt"
+		-e "SSL_CERT_FILE=/etc/ssl/certs/custom-ca-bundle.crt"
+		-e "GIT_SSL_CAINFO=/etc/ssl/certs/custom-ca-bundle.crt"
+	)
+fi
+
 # Run with --privileged for Docker-in-Docker (required for kind clusters).
 docker run --rm --privileged --cgroupns=host ${INTERACTIVE_FLAGS} \
 	-v "$(pwd):/crossplane-cli" \
 	-v "crossplane-cli-nix:/nix" \
 	${WORKTREE_FLAGS[@]+"${WORKTREE_FLAGS[@]}"} \
 	${DOCS_FLAGS[@]+"${DOCS_FLAGS[@]}"} \
+	${SSL_CERT_FLAGS[@]+"${SSL_CERT_FLAGS[@]}"} \
 	-w /crossplane-cli \
 	-e "NIX_SH_CONTAINER=1" \
 	-e "NIX_CONFIG=${NIX_CONFIG}" \

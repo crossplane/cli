@@ -24,8 +24,6 @@ import (
 
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 
-	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
-
 	"github.com/crossplane/cli/v2/internal/test/discovery/notsuite"
 	"github.com/crossplane/cli/v2/internal/test/results"
 	"github.com/crossplane/cli/v2/pkg/load"
@@ -58,7 +56,7 @@ func Discover(ctx context.Context, docs []load.Document, crds []*extv1.CustomRes
 	// lint: a Composition is not a test suite.
 	outcomes, err := validate.SchemaValidateDocuments(ctx, docs, crds, validate.WithoutBuiltInSchemas(), validate.WithoutPipelineInputs())
 	if err != nil {
-		return nil, errors.Wrap(err, "cannot validate the test suites")
+		return nil, err
 	}
 
 	// A source with a document that is not empty is not empty: only one that has

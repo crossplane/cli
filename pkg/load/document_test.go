@@ -508,6 +508,11 @@ func TestNewExactDocumentLoader_NamedSymlinkDirectory(t *testing.T) {
 			opts:   []DocumentLoaderOption{ReportUnreadable()},
 			want:   []string{"link/a.yaml", "link/sub/b.yaml"},
 		},
+		"RequireSources": {
+			reason: "A named directory that is a link is a source that can be opened, and its files are read.",
+			opts:   []DocumentLoaderOption{ReportUnreadable(), RequireSources()},
+			want:   []string{"link/a.yaml", "link/sub/b.yaml"},
+		},
 	}
 
 	for name, tc := range cases {
@@ -1034,5 +1039,239 @@ func TestReportUnreadableDefault(t *testing.T) {
 
 	if _, err := NewExactDocumentLoader([]string{filepath.Join(dir, "missing.yaml")}); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("NewExactDocumentLoader(...): want %v, got %v", fs.ErrNotExist, err)
+	}
+}
+
+// TestRequireSources tests that a source that was named must be readable, and that
+// what is found inside a directory, and what is wrong in a file that was opened, is
+// still reported.
+func TestRequireSources(t *testing.T) {
+	t.Parallel()
+
+	// Permissions do not stop root, and are not the same on Windows, so the cases that
+	// need them are skipped there, and the others are not.
+	permissionsStop := os.Geteuid() != 0 && runtime.GOOS != "windows"
+
+	dir := t.TempDir()
+
+	write := func(path string, mode os.FileMode, content string) string {
+		t.Helper()
+
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(path, []byte(content), mode); err != nil {
+			t.Fatal(err)
+		}
+
+		return path
+	}
+
+	// A directory that the system does not let be read, which is made readable again
+	// so that the directory of the test can be removed.
+	locked := func(path string) string {
+		t.Helper()
+
+		if err := os.MkdirAll(path, 0o000); err != nil {
+			t.Fatal(err)
+		}
+
+		t.Cleanup(func() { _ = os.Chmod(path, 0o755) })
+
+		return path
+	}
+
+	good := write(filepath.Join(dir, "good.yaml"), 0o600, "a: 1\n")
+	badSeparator := write(filepath.Join(dir, "bad.yaml"), 0o600, "a: 1\n--- foo\nb: 2\n")
+	denied := write(filepath.Join(dir, "denied.yaml"), 0o000, "a: 1\n")
+	lockedDir := locked(filepath.Join(dir, "locked"))
+
+	// A symbolic link to it, which is not always allowed to be created.
+	lockedLink := filepath.Join(dir, "lockedlink")
+	canLink := os.Symlink(lockedDir, lockedLink) == nil
+
+	// A directory that is reached through a symbolic link and a .., which are only
+	// where they say to the system: a path that is cleaned goes somewhere else.
+	if err := os.MkdirAll(filepath.Join(dir, "real", "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.MkdirAll(filepath.Join(dir, "real", "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	canLink = os.Symlink(filepath.Join("real", "nested"), filepath.Join(dir, "link")) == nil && canLink
+	viaLink := strings.Join([]string{dir, "link", "..", "empty"}, string(filepath.Separator))
+
+	inside := filepath.Dir(write(filepath.Join(dir, "inside", "ok.yaml"), 0o600, "a: 1\n"))
+
+	insideDenied := filepath.Dir(write(filepath.Join(dir, "insideDenied", "ok.yaml"), 0o600, "a: 1\n"))
+	write(filepath.Join(insideDenied, "denied.yaml"), 0o000, "a: 1\n")
+
+	// A directory that has a directory that cannot be read, and a file that can.
+	tree := filepath.Dir(write(filepath.Join(dir, "tree", "ok.yaml"), 0o600, "a: 1\n"))
+	locked(filepath.Join(tree, "locked"))
+
+	// A summary is what a test looks at in a document: where it is from, why it could
+	// not be read if it could not, and whether it has the content and the line of a
+	// document that could.
+	type summary struct {
+		Name string
+		Err  string
+		Raw  bool
+		Line int
+	}
+
+	// loaded is a document that was read, and failed is one that was not: it has the
+	// error, and no content and no line.
+	loaded := func(name string) summary { return summary{Name: name, Raw: true, Line: 1} }
+	failed := func(name, err string) summary { return summary{Name: name, Err: err} }
+
+	cases := map[string]struct {
+		reason      string
+		permissions bool // The case needs the system to refuse a file or a directory.
+		symlink     bool // The case needs a symbolic link.
+		sources     []string
+		opts        []DocumentLoaderOption
+		wantErr     error
+		want        []summary
+	}{
+		"Fine": {
+			reason:  "Sources that can be read are loaded, and so is what is found inside a directory.",
+			sources: []string{good, inside},
+			opts:    []DocumentLoaderOption{ReportUnreadable(), RequireSources()},
+			want:    []summary{loaded("good.yaml"), loaded("ok.yaml")},
+		},
+		"Missing": {
+			reason:  "A source that does not exist fails, with the others fine, even if unreadable sources are reported.",
+			sources: []string{good, filepath.Join(dir, "typo.yaml")},
+			opts:    []DocumentLoaderOption{ReportUnreadable(), RequireSources()},
+			wantErr: fs.ErrNotExist,
+		},
+		"Denied": {
+			reason:      "A file that the system does not let be opened fails.",
+			permissions: true,
+			sources:     []string{denied},
+			opts:        []DocumentLoaderOption{ReportUnreadable(), RequireSources()},
+			wantErr:     fs.ErrPermission,
+		},
+		"DirectoryDenied": {
+			reason:      "A directory that the system does not let be opened fails.",
+			permissions: true,
+			sources:     []string{lockedDir},
+			opts:        []DocumentLoaderOption{ReportUnreadable(), RequireSources()},
+			wantErr:     fs.ErrPermission,
+		},
+		"SymlinkDenied": {
+			reason:      "A directory that is a symbolic link to one that the system does not let be opened fails, as the directory does.",
+			permissions: true,
+			symlink:     true,
+			sources:     []string{lockedLink},
+			opts:        []DocumentLoaderOption{ReportUnreadable(), RequireSources()},
+			wantErr:     fs.ErrPermission,
+		},
+		"SymlinkAndParent": {
+			reason:  "A directory is opened as it was named, so a symbolic link followed by .. goes where the system says, not where a cleaned path does.",
+			symlink: true,
+			sources: []string{viaLink},
+			opts:    []DocumentLoaderOption{ReportUnreadable(), RequireSources()},
+			want:    []summary{failed("empty", "other")},
+		},
+		"FileInsideDenied": {
+			reason:      "A file that cannot be opened, inside a directory, is reported, and the others are loaded.",
+			permissions: true,
+			sources:     []string{insideDenied},
+			opts:        []DocumentLoaderOption{ReportUnreadable(), RequireSources()},
+			want:        []summary{loaded("ok.yaml"), failed("denied.yaml", "permission")},
+		},
+		"DirectoryInsideDenied": {
+			reason:      "A directory that cannot be read, inside a directory, is reported, and the others are loaded.",
+			permissions: true,
+			sources:     []string{tree},
+			opts:        []DocumentLoaderOption{ReportUnreadable(), RequireSources()},
+			want:        []summary{loaded("ok.yaml"), failed("locked", "permission")},
+		},
+		"InvalidContent": {
+			reason:  "What is wrong inside a file that can be opened is reported, not an error, even if the file was named.",
+			sources: []string{badSeparator},
+			opts:    []DocumentLoaderOption{ReportUnreadable(), RequireSources()},
+			want:    []summary{failed("bad.yaml", "other")},
+		},
+		"Stdin": {
+			reason:  "Standard input is not a path.",
+			sources: []string{StdinSource},
+			opts:    []DocumentLoaderOption{ReportUnreadable(), RequireSources(), WithStdin(strings.NewReader("a: 1\n"))},
+			want:    []summary{loaded(StdinSource)},
+		},
+		"NotRequired": {
+			reason:  "Without the option, ReportUnreadable reports a missing source as before.",
+			sources: []string{filepath.Join(dir, "typo.yaml")},
+			opts:    []DocumentLoaderOption{ReportUnreadable()},
+			want:    []summary{failed("typo.yaml", "missing")},
+		},
+	}
+
+	why := func(err error) string {
+		switch {
+		case err == nil:
+			return ""
+		case errors.Is(err, fs.ErrPermission):
+			return "permission"
+		case errors.Is(err, fs.ErrNotExist):
+			return "missing"
+		default:
+			return "other"
+		}
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if tc.permissions && !permissionsStop {
+				t.Skip("the permissions of a file do not stop this user")
+			}
+
+			if tc.symlink && !canLink {
+				t.Skip("cannot create a symbolic link")
+			}
+
+			// A source that does not exist fails when the loader is created, and one that
+			// the system does not let be opened when it is read.
+			var docs []Document
+
+			l, err := NewExactDocumentLoader(tc.sources, tc.opts...)
+			if err == nil {
+				docs, err = l.Load()
+			}
+
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("%s\nLoad(): want %v, got %v", tc.reason, tc.wantErr, err)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("%s\nLoad(): unexpected error: %v", tc.reason, err)
+			}
+
+			got := make([]summary, 0, len(docs))
+
+			for _, d := range docs {
+				name := d.Source
+				if name != StdinSource {
+					name = filepath.Base(name)
+				}
+
+				got = append(got, summary{Name: name, Err: why(d.Err), Raw: len(d.Raw) > 0, Line: d.StartLine})
+			}
+
+			if diff := cmp.Diff(tc.want, got, cmpopts.SortSlices(func(a, b summary) bool { return a.Name < b.Name })); diff != "" {
+				t.Errorf("%s\nLoad(): -want, +got:\n%s", tc.reason, diff)
+			}
+		})
 	}
 }

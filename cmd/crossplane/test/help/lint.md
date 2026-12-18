@@ -116,7 +116,7 @@ A reason line is `<label>: <detail>`, or only a label when there is nothing to a
 - `3`: `test lint` ran, and found something that isn't a test suite and fails it: with `--error-on-warnings`, a `[!]`, and with `--error-on-unknown`, a `[?]`.
 - `80`: the command line is wrong: a usage error.
 
-If a test suite has problems and a warning or an unknown document also fails the command, the exit code is `2`. The codes are those of `crossplane simulate`: `2` is an input that fails validation, and `3` is something that the command found.
+If a test suite has problems and a warning or an unknown document also fails the command, the exit code is `2`. The codes follow the simulate commands, such as `crossplane resource simulate`: `2` is an input that fails validation, and `3` is a result that the command found.
 
 A warning isn't a test, so as with a missing schema in `crossplane resource validate`, it doesn't fail the command by default. In CI, set `--error-on-warnings` so that a test suite with a mistake in it, or a target that has a typo, doesn't pass unchecked.
 

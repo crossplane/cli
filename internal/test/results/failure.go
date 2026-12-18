@@ -18,9 +18,10 @@ package results
 
 import "github.com/crossplane/cli/v2/internal/test/options"
 
-// The exit statuses of a test command that found something that fails it, as in
-// crossplane simulate: 2 is an input that fails its schema, and 3 is a result that
-// the command found. It exits 0 if it found nothing, and 1 if it could not run.
+// The exit statuses of a test command that found something that fails it, as in the
+// simulate commands, such as crossplane resource simulate: 2 is an input that fails
+// its schema, and 3 is a result that the command found. It exits 0 if it found
+// nothing, and 1 if it could not run.
 const (
 	// ExitCodeInvalid is a test suite, or a test case, that has problems.
 	ExitCodeInvalid = 2

@@ -43,7 +43,7 @@ A test suite follows these rules, and `test lint` reports a problem for each one
 
 Each argument can be a file, a directory, or `-` for standard input. A file can have more than one YAML document, and `test lint` lints each document on its own. The results come in the order of the arguments.
 
-For a directory, `test lint` lints the files with the extension `.yaml` or `.yml` directly in it. A test directory often has the fixtures of the tests next to the test suites, in subdirectories, so `test lint` searches subdirectories only with `--recursive` / `-r`.
+For a directory, `test lint` lints the files with the extension `.yaml` or `.yml` directly in it. A test directory often has the fixtures of the tests next to the test suites, in subdirectories, so `test lint` searches subdirectories only with `--recursive` / `-r`. Extensions are case-sensitive, so `A.YAML` isn't linted. Hidden files and directories are included. A `.json` file isn't searched for, but JSON content in a `.yaml` file is linted, and so is a file that is named as a target, whatever its extension.
 
 A target that `test lint` can't read, such as one that doesn't exist, doesn't stop the command: it's a warning, and `test lint` still lints the other targets.
 

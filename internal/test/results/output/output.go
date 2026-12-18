@@ -29,9 +29,9 @@ import (
 	validateoutput "github.com/crossplane/cli/v2/pkg/validate/output"
 )
 
-// A LintFormatter writes a LintResult to an io.Writer, as the options say.
+// A LintFormatter writes a LintResult to an io.Writer.
 type LintFormatter interface {
-	Format(result *results.LintResult, w io.Writer, opts options.Options) error
+	Format(result *results.LintResult, w io.Writer) error
 }
 
 // LintFormatterFor returns the formatter for the format of the options. The empty

@@ -102,7 +102,7 @@ func (c *LintCmd) Run(ctx context.Context, k *kong.Context) error {
 		return errors.Wrap(err, "cannot lint the test suites")
 	}
 
-	if err := formatter.Format(result, k.Stdout, opts); err != nil {
+	if err := formatter.Format(result, k.Stdout); err != nil {
 		return err
 	}
 

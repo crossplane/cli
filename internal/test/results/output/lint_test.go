@@ -69,7 +69,7 @@ func format(t *testing.T, f validateoutput.Format, r *results.LintResult) string
 	}
 
 	buf := &bytes.Buffer{}
-	if err := formatter.Format(r, buf, opts); err != nil {
+	if err := formatter.Format(r, buf); err != nil {
 		t.Fatalf("Format(...): unexpected error: %v", err)
 	}
 

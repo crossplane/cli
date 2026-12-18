@@ -27,7 +27,6 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 
 	"github.com/crossplane/cli/v2/internal/plural"
-	"github.com/crossplane/cli/v2/internal/test/options"
 	"github.com/crossplane/cli/v2/internal/test/results"
 	"github.com/crossplane/cli/v2/pkg/symbols"
 	"github.com/crossplane/cli/v2/pkg/validate"
@@ -37,7 +36,7 @@ import (
 type lintJSONFormatter struct{}
 
 // Format implements LintFormatter.
-func (lintJSONFormatter) Format(result *results.LintResult, w io.Writer, _ options.Options) error {
+func (lintJSONFormatter) Format(result *results.LintResult, w io.Writer) error {
 	out, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
 		return errors.Wrap(err, "cannot marshal the lint result as JSON")
@@ -52,7 +51,7 @@ func (lintJSONFormatter) Format(result *results.LintResult, w io.Writer, _ optio
 type lintYAMLFormatter struct{}
 
 // Format implements LintFormatter.
-func (lintYAMLFormatter) Format(result *results.LintResult, w io.Writer, _ options.Options) error {
+func (lintYAMLFormatter) Format(result *results.LintResult, w io.Writer) error {
 	out, err := yaml.Marshal(result)
 	if err != nil {
 		return errors.Wrap(err, "cannot marshal the lint result as YAML")
@@ -70,7 +69,7 @@ func (lintYAMLFormatter) Format(result *results.LintResult, w io.Writer, _ optio
 type lintTextFormatter struct{}
 
 // Format implements LintFormatter.
-func (lintTextFormatter) Format(result *results.LintResult, w io.Writer, _ options.Options) error {
+func (lintTextFormatter) Format(result *results.LintResult, w io.Writer) error {
 	var b strings.Builder
 
 	for _, ts := range result.TestSuites {

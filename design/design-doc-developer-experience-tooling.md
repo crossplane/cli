@@ -378,15 +378,24 @@ metadata:
 spec:
   tests:
     - name: "First reconciliation loop"
+      id: first-loop
       patches:
-        # The XRD, for schema validation.
-        xrd:
-          path: apis/cluster/definition.yaml
         # Add fields to the input XR
         addFields:
           "spec.something": "value"
           "metadata.labels": "mylabel"
+      # Optional. IDs of the test cases that must run (and pass) before this
+      # one. If one of them fails or is skipped, this one is skipped.
+      needs: []
+      options:
+        # Timeout for the test.
+        timeoutSeconds: 120
+        # Skip validation of the rendered resources against their schemas.
+        skipValidate: false
       inputs:
+        # The XRD, for schema validation and for the scope of the XR.
+        xrd:
+          path: apis/cluster/definition.yaml
         # The XR to render as input to the test.
         xr:
           path: examples/cluster/xr.yaml
@@ -396,10 +405,6 @@ spec:
         # Optional observed resources for the composition pipeline, e.g. to test
         # conditional logic.
         observedResources: []
-        # Timeout for the test.
-        timeoutSeconds: 120
-        # Whether to validate the output of the render.
-        validate: false
       # Assertions on the resources rendered by the test, which can include any
       # expected updates to the XR as well as composed resources.
       assertions:
@@ -498,14 +503,66 @@ executed against the test cluster. The tooling takes care of cleaning up
 resources after the test runs, to try and avoid potentially leaving behind any
 cloud resources that were created.
 
+#### Test Case Chaining and Dependency Graph
+
+Test cases of a file can depend on each other through `needs`, a list of the
+`id`s of other test cases of the same file, like `needs` in GitHub Actions. A
+test case runs after the test cases it needs, and is skipped (not failed) if any
+of them failed or was skipped, so only the test case that really failed is
+reported as a failure. A test case can't need itself, the dependencies can't
+form a cycle, and every ID must belong to a test case of the file. `crossplane
+test lint` reports these problems. Test cases without dependencies run in the
+order of the file.
+
+`crossplane test graph` prints the dependency graph of one or more test suite
+files without running anything. Example output:
+
+```
+$ crossplane test graph tests/cluster.yaml
+tests/cluster.yaml
+└── Base layer [base]
+    ├── GCP layer [gcp]
+    │   └── GCP second loop
+    └── AWS layer [aws]
+        └── AWS second loop
+```
+
+#### Parallelism
+
+The tooling uses the graph to run test cases in parallel. By default test cases
+run one at a time; the user can ask for up to N to run at the same time, across
+all the files of the run, and a test case only waits for the ones it needs.
+Results are printed in the order of a sequential run, so the output of two test
+cases never mixes, and a failure doesn't stop the run.
+
+#### Function Container reuse
+
+Function containers are reused. Instead of starting and removing the containers
+of the functions for every render, the tooling keeps one container per function
+image for the whole run, on a shared network, and removes them when the run
+ends. In xprin, which has this feature, it cut a run of 22 test suites from 72s
+to 35s. With parallel runs, the first render that uses an image creates its
+container while the others using it wait.
+
+#### Graceful stop
+
+A run can be stopped gracefully with Ctrl-C (or `SIGTERM`). Test cases that are
+running finish, the ones that did not start are not run and are reported as
+interrupted (not as skipped), and the containers, the network and the temporary
+directories are removed. A second Ctrl-C quits at once, without cleanup, and can
+leave containers behind. For this to work, the tooling runs every command it
+executes (such as `crossplane composition render`) in its own process group, so
+the terminal's Ctrl-C reaches only the tooling and not the renders, which would
+otherwise stop without removing their containers.
+
 #### Extensibility
 
-Composition tests have two phases: render and assertion. The render phase is a
-core part of the tooling, but assertion could be open to extension. The API
-above includes a `type` field for assertions, allowing for other assertion
-frameworks to be added. A new type could be introduced that runs an arbitrary
-command and provides the results of the render on standard input, allowing for
-assertions to be written using any tool the user prefers.
+Composition tests have three phases: render, validate and assertion. The render
+phase is a core part of the tooling, but assertion could be open to extension.
+The API above includes a `type` field for assertions, allowing for other
+assertion frameworks to be added. A new type could be introduced that runs an
+arbitrary command and provides the results of the render on standard input,
+allowing for assertions to be written using any tool the user prefers.
 
 E2E tests are less extensible, since they are executed using uptest. Given the
 comparatively higher complexity of e2e tests (which deal with actual clusters
@@ -551,9 +608,11 @@ structure:
   * `validate` - Existing `crossplane beta validate` command.
 * `crossplane test`
   * `generate` - Scaffold a composition, operation, or e2e test.
+  * `lint` - Lint / check that the testsuite files are valid.
   * `run` - Execute one or more composition, operation, or e2e tests. For e2e
     tests, optionally create a local control plane and use it (like `crossplane
     project run`).
+  * `graph` - Print the dependency graph of one or more testsuite files.
 * `crossplane xrd`
   * `convert` - Convert an XRD to a CRD.
   * `generate` - Scaffold an XRD, optionally using an example, OpenAPI spec, or
@@ -810,6 +869,19 @@ type CompositionTestCase struct {
 	// +kubebuilder:validation:Optional
 	ID string `json:"id,omitempty"`
 
+	// Needs lists the IDs of the test cases of the same file that must run
+	// (and pass) before this one. A test case whose needs failed or were
+	// skipped is skipped. Cannot form a cycle.
+	// Optional.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MinItems=1
+	Needs []string `json:"needs,omitempty"`
+
+	// Options specifies how the test case runs.
+	// Optional.
+	// +kubebuilder:validation:Optional
+	Options CompositionTestOptions `json:"options,omitempty"`
+
 	// Patches specifies patching configuration for the input XR.
 	// Optional.
 	// +kubebuilder:validation:Optional
@@ -825,13 +897,37 @@ type CompositionTestCase struct {
 	Assertions []runtime.RawExtension `json:"assertions,omitempty"`
 }
 
+// CompositionTestOptions defines the options for a single test case
+//
+// +k8s:deepcopy-gen=true
+type CompositionTestOptions struct {
+	// Timeout for the test in seconds
+	// Optional. Default is 30s.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:default=30
+	TimeoutSeconds *int `json:"timeoutSeconds"`
+
+	// Skip indicates whether to skip this test case
+	// Optional.
+	// +kubebuilder:validation:Optional
+	Skip *bool `json:"skip,omitempty"`
+
+	// SkipRender indicates whether to skip the crossplane composition render command
+	// Optional.
+	// +kubebuilder:validation:Optional
+	SkipRender *bool `json:"skipRender,omitempty"`
+
+	// SkipValidate indicates whether to skip validate of managed resources against schemas even if CRDs are specified
+	// Optional.
+	// +kubebuilder:validation:Optional
+	SkipValidate *bool `json:"skipValidate,omitempty"`
+}
+
 // CompositionTestPatches defines the patches for a single test case
 //
 // +k8s:deepcopy-gen=true
 type CompositionTestPatches struct {
-	// XRD specifies the XRD.
-	XRD Resource `json:"xrd,omitempty"`
-
 	// AddFields specifies a map of fields:value that should be added to the input XR.
 	// Optional.
 	AddFields map[string]string `json:"addFields,omitempty"`
@@ -845,31 +941,19 @@ type CompositionTestPatches struct {
 //
 // +k8s:deepcopy-gen=true
 type CompositionTestInputs struct {
-	// Timeout for the test in seconds
-	// Optional. Default is 30s.
-	// +kubebuilder:validation:Optional
-	// +kubebuilder:validation:Minimum=1
-	// +kubebuilder:default=30
-	TimeoutSeconds *int `json:"timeoutSeconds"`
-
-	// Validate indicates whether to validate managed resources against schemas.
-	// Optional.
-	// +kubebuilder:validation:Optional
-	Validate *bool `json:"validate,omitempty"`
-
 	// XR specifies the composite resource.
-    //
-    // +kubebuilder:validation:Required
+	//
+	// +kubebuilder:validation:Required
 	XR Resource `json:"xr"`
 
 	// Composition specifies the composition.
-    //
-    // +kubebuilder:validation:Required
+	//
+	// +kubebuilder:validation:Required
 	Composition Resource `json:"composition"`
 
 	// Functions specifies the functions.
-    //
-    // +kubebuilder:validation:Required
+	//
+	// +kubebuilder:validation:Required
 	Functions Resources `json:"functions"`
 
 	// ObservedResources specifies additional observed resources.
@@ -882,10 +966,20 @@ type CompositionTestInputs struct {
 	// +kubebuilder:validation:Optional
 	ExtraResources Resources `json:"extraResources,omitempty"`
 
-	// FunctionCredentialsPath specifies a path to a credentials file to be passed to tests.
+	// FunctionCredentials specifies the credentials to be passed to the functions.
 	// Optional.
 	// +kubebuilder:validation:Optional
-	FunctionCredentialsPath string `json:"functionCredentialsPath,omitempty"`
+	FunctionCredentials Resources `json:"functionCredentials,omitempty"`
+
+	// XRD specifies the XRD.
+	// Optional.
+	// +kubebuilder:validation:Optional
+	XRD Resource `json:"xrd,omitempty"`
+
+	// CRDs specifies additional CRDs for schema validation.
+	// Optional.
+	// +kubebuilder:validation:Optional
+	CRDs Resource `json:"crds,omitempty"`
 
 	// Context specifies context for the Function Pipeline inline as key-value pairs.
 	// Keys are context keys, values are JSON data.
@@ -964,6 +1058,19 @@ type OperationTestCase struct {
 	// +kubebuilder:validation:Optional
 	ID string `json:"id,omitempty"`
 
+	// Needs lists the IDs of the test cases of the same file that must run
+	// (and pass) before this one. A test case whose needs failed or were
+	// skipped is skipped. Cannot form a cycle.
+	// Optional.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MinItems=1
+	Needs []string `json:"needs,omitempty"`
+
+	// Options specifies how the test case runs.
+	// Optional.
+	// +kubebuilder:validation:Optional
+	Options OperationTestOptions `json:"options,omitempty"`
+
 	// Inputs specifies the inputs paths or inline definitions.
 	// Required.
 	Inputs OperationTestInputs `json:"inputs"`
@@ -974,10 +1081,10 @@ type OperationTestCase struct {
 	Assertions []runtime.RawExtension `json:"assertions,omitempty"`
 }
 
-// OperationTestInputs defines the inputs for a single test case
+// OperationTestOptions defines the options for a single test case
 //
 // +k8s:deepcopy-gen=true
-type OperationTestInputs struct {
+type OperationTestOptions struct {
 	// Timeout for the test in seconds
 	// Optional. Default is 30s.
 	// +kubebuilder:validation:Optional
@@ -985,9 +1092,24 @@ type OperationTestInputs struct {
 	// +kubebuilder:default=30
 	TimeoutSeconds *int `json:"timeoutSeconds"`
 
+	// Skip indicates whether to skip this test case
+	// Optional.
+	// +kubebuilder:validation:Optional
+	Skip *bool `json:"skip,omitempty"`
+
+	// SkipRender indicates whether to skip the crossplane operation render command
+	// Optional.
+	// +kubebuilder:validation:Optional
+	SkipRender *bool `json:"skipRender,omitempty"`
+}
+
+// OperationTestInputs defines the inputs for a single test case
+//
+// +k8s:deepcopy-gen=true
+type OperationTestInputs struct {
 	// Operation specifies the Operation definition.
-    //
-    // +kubebuilder:validation:Required
+	//
+	// +kubebuilder:validation:Required
 	Operation Resource `json:"operation"`
 
 	// RequiredResources specifies additional required resources inline.
@@ -996,14 +1118,14 @@ type OperationTestInputs struct {
 	RequiredResources Resources `json:"requiredResources,omitempty"`
 
 	// Functions specifies the functions.
-    //
-    // +kubebuilder:validation:Required
+	//
+	// +kubebuilder:validation:Required
 	Functions Resources `json:"functions"`
 
-	// FunctionCredentialsPath specifies a path to a credentials file to be passed to tests.
+	// FunctionCredentials specifies the credentials to be passed to the functions.
 	// Optional.
 	// +kubebuilder:validation:Optional
-	FunctionCredentialsPath string `json:"functionCredentialsPath,omitempty"`
+	FunctionCredentials Resources `json:"functionCredentials,omitempty"`
 
 	// Context specifies context for the Function Pipeline inline as key-value pairs.
 	// Keys are context keys, values are JSON data.

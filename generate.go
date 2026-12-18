@@ -34,6 +34,7 @@ limitations under the License.
 
 // Generate the CRDs of the test API group, which crossplane test lint embeds
 // to validate test suite files.
+//go:generate rm -rf ./cluster/crds
 //go:generate controller-gen crd:crdVersions=v1 paths=./apis/test/v1alpha1 output:crd:dir=./cluster/crds/test
 
 package generate

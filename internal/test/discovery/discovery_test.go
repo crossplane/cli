@@ -26,6 +26,7 @@ import (
 	"github.com/crossplane/cli/v2/cluster"
 	"github.com/crossplane/cli/v2/internal/test/results"
 	"github.com/crossplane/cli/v2/pkg/load"
+	"github.com/crossplane/cli/v2/pkg/validate"
 )
 
 // A summary is what a test looks at in a finding.
@@ -37,14 +38,35 @@ type summary struct {
 	Name    string
 	Status  string
 	Reasons []string
-	Errors  []string
+	Errors  []errorSummary
 	Cases   []caseSummary
 }
 
 type caseSummary struct {
 	Name   string
 	Status string
-	Errors []string
+	Errors []errorSummary
+}
+
+// An errorSummary is the field of an error and its type, such as a schema error or
+// a CEL rule, and not the message.
+type errorSummary struct {
+	Field string
+	Type  validate.FieldErrorType
+}
+
+func summarizeErrors(errs []validate.FieldValidationError) []errorSummary {
+	if len(errs) == 0 {
+		return nil
+	}
+
+	out := make([]errorSummary, 0, len(errs))
+
+	for _, e := range errs {
+		out = append(out, errorSummary{Field: e.Field, Type: e.Type})
+	}
+
+	return out
 }
 
 func summarize(findings []Finding) []summary {
@@ -60,17 +82,10 @@ func summarize(findings []Finding) []summary {
 			Reasons: f.Result.Reasons,
 		}
 
-		for _, e := range f.Result.Errors {
-			s.Errors = append(s.Errors, e.Field)
-		}
+		s.Errors = summarizeErrors(f.Result.Errors)
 
 		for _, c := range f.Result.TestCases {
-			cs := caseSummary{Name: c.Name, Status: string(c.Status)}
-			for _, e := range c.Errors {
-				cs.Errors = append(cs.Errors, e.Field)
-			}
-
-			s.Cases = append(s.Cases, cs)
+			s.Cases = append(s.Cases, caseSummary{Name: c.Name, Status: string(c.Status), Errors: summarizeErrors(c.Errors)})
 		}
 
 		out = append(out, s)
@@ -123,6 +138,20 @@ kind: COmpositionTest
 metadata:
   name: typo
 `
+		unknownField = `apiVersion: test.crossplane.io/v1alpha1
+kind: CompositionTest
+metadata:
+  name: typo
+spec:
+  testz: []
+  tests:
+  - name: first
+    inputs:
+      xr: {path: xr.yaml}
+      composition: {path: composition.yaml}
+`
+		noKind      = "apiVersion: v1\nname: x\n"
+		undecodable = "apiVersion: v1\nkind: 5\nmetadata:\n  name: x\n"
 		brokenSuite = "apiVersion: test.crossplane.io/v1alpha1\nkind: CompositionTest\nspec: [\n"
 		helm        = "name: {{ .Release.Name }}\n"
 		list        = "- a\n- b\n"
@@ -171,7 +200,7 @@ spec:
 				Suite: true, Source: "a.yaml", Kind: "CompositionTest", Name: "bad", Status: "invalid",
 				Cases: []caseSummary{
 					{Name: "first", Status: "valid"},
-					{Name: "", Status: "invalid", Errors: []string{"spec.tests[1].name"}},
+					{Name: "", Status: "invalid", Errors: []errorSummary{{Field: "spec.tests[1].name", Type: validate.FieldErrorTypeSchema}}},
 				},
 			}},
 		},
@@ -190,7 +219,16 @@ spec:
 `)},
 			want: []summary{{
 				Suite: true, Source: "a.yaml", Kind: "CompositionTest", Name: "bad", Status: "invalid",
-				Cases: []caseSummary{{Name: "5", Status: "invalid", Errors: []string{"spec.tests[0].name", "spec.tests[0].name"}}},
+				Cases: []caseSummary{{Name: "5", Status: "invalid", Errors: []errorSummary{{Field: "spec.tests[0].name", Type: validate.FieldErrorTypeSchema}, {Field: "spec.tests[0].name", Type: validate.FieldErrorTypeCEL}}}},
+			}},
+		},
+		"UnknownField": {
+			reason: "A field that the test suite does not have is an error of the type unknownField.",
+			docs:   []load.Document{doc("a.yaml", unknownField)},
+			want: []summary{{
+				Suite: true, Source: "a.yaml", Kind: "CompositionTest", Name: "typo", Status: "invalid",
+				Errors: []errorSummary{{Field: "spec.testz", Type: validate.FieldErrorTypeUnknownField}},
+				Cases:  []caseSummary{{Name: "first", Status: "valid"}},
 			}},
 		},
 		"EmptyMapping": {
@@ -205,7 +243,7 @@ spec:
 			docs:   []load.Document{doc("a.yaml", noTests)},
 			want: []summary{{
 				Suite: true, Source: "a.yaml", Kind: "CompositionTest", Name: "empty", Status: "invalid",
-				Errors: []string{"spec.tests"},
+				Errors: []errorSummary{{Field: "spec.tests", Type: validate.FieldErrorTypeSchema}},
 			}},
 		},
 		"NotATestSuite": {
@@ -298,6 +336,81 @@ spec:
 				Reasons: []string{"not a test suite"},
 			}},
 		},
+		"MappingWithoutAKind": {
+			reason: "A mapping with no kind is unknown, and says what is missing.",
+			docs:   []load.Document{doc("a.yaml", noKind)},
+			want: []summary{{
+				Source: "a.yaml", Status: "unknown", Reasons: []string{"missing kind"},
+			}},
+		},
+		"Undecodable": {
+			reason: "A manifest that cannot be decoded is unknown, with the error of the decoder.",
+			docs:   []load.Document{doc("a.yaml", undecodable)},
+			want: []summary{{
+				Source: "a.yaml", Status: "unknown", Reasons: []string{`invalid manifest: cannot parse YAML manifest: error unmarshaling JSON: while decoding JSON: Object 'Kind' is missing in '{"apiVersion":"v1","kind":5,"metadata":{"name":"x"}}'`},
+			}},
+		},
+		"TwoSuitesInAFile": {
+			reason: "Each of the suites of a file is a finding of its own, with its own result, and the one that is wrong does not change the other.",
+			docs:   []load.Document{doc("a.yaml", valid), {Source: "a.yaml", StartLine: 12, Raw: []byte(noTests)}},
+			want: []summary{
+				{
+					Suite: true, Source: "a.yaml", Kind: "CompositionTest", Name: "ok", Status: "valid",
+					Cases: []caseSummary{{Name: "first", Status: "valid"}},
+				},
+				{
+					Suite: true, Source: "a.yaml", Kind: "CompositionTest", Name: "empty", Status: "invalid",
+					Errors: []errorSummary{{Field: "spec.tests", Type: validate.FieldErrorTypeSchema}},
+				},
+			},
+		},
+		"SuiteThenBrokenDocument": {
+			reason: "A suite followed by a document that cannot be parsed in the same file: the suite is valid, and the document is a warning.",
+			docs:   []load.Document{doc("a.yaml", valid), {Source: "a.yaml", StartLine: 12, Raw: []byte(brokenSuite)}},
+			want: []summary{
+				{
+					Suite: true, Source: "a.yaml", Kind: "CompositionTest", Name: "ok", Status: "valid",
+					Cases: []caseSummary{{Name: "first", Status: "valid"}},
+				},
+				{
+					Source: "a.yaml", Status: "warning",
+					Reasons: []string{
+						"invalid YAML: yaml: line 14: did not find expected node content",
+						`possible test suite: apiVersion is "test.crossplane.io/v1alpha1"`,
+						`possible test suite: kind is "CompositionTest"`,
+					},
+				},
+			},
+		},
+		"SuiteThenNotASuite": {
+			reason: "A suite followed by a manifest that is not a suite in the same file: the suite is valid, and the manifest is unknown.",
+			docs:   []load.Document{doc("a.yaml", valid), {Source: "a.yaml", StartLine: 12, Raw: []byte(deployment)}},
+			want: []summary{
+				{
+					Suite: true, Source: "a.yaml", Kind: "CompositionTest", Name: "ok", Status: "valid",
+					Cases: []caseSummary{{Name: "first", Status: "valid"}},
+				},
+				{Source: "a.yaml", Kind: "Deployment", Name: "workload", Status: "unknown", Reasons: []string{"not a test suite"}},
+			},
+		},
+		"SourceRepeated": {
+			reason: "A source that is given twice is two findings: the results of one do not replace those of the other.",
+			docs:   []load.Document{doc("a.yaml", valid), doc("b.yaml", noTests), doc("a.yaml", valid)},
+			want: []summary{
+				{
+					Suite: true, Source: "a.yaml", Kind: "CompositionTest", Name: "ok", Status: "valid",
+					Cases: []caseSummary{{Name: "first", Status: "valid"}},
+				},
+				{
+					Suite: true, Source: "b.yaml", Kind: "CompositionTest", Name: "empty", Status: "invalid",
+					Errors: []errorSummary{{Field: "spec.tests", Type: validate.FieldErrorTypeSchema}},
+				},
+				{
+					Suite: true, Source: "a.yaml", Kind: "CompositionTest", Name: "ok", Status: "valid",
+					Cases: []caseSummary{{Name: "first", Status: "valid"}},
+				},
+			},
+		},
 		"UnreadableSource": {
 			reason: "A source that could not be read is a warning, with the error.",
 			docs:   []load.Document{{Source: "missing.yaml", Err: notFoundError{}}},
@@ -318,7 +431,7 @@ spec:
 				{Source: "b.yaml", Kind: "Deployment", Name: "workload", Status: "unknown", Reasons: []string{"not a test suite"}},
 				{
 					Suite: true, Source: "c.yaml", Kind: "CompositionTest", Name: "empty", Status: "invalid",
-					Errors: []string{"spec.tests"},
+					Errors: []errorSummary{{Field: "spec.tests", Type: validate.FieldErrorTypeSchema}},
 				},
 				{Source: "d.yaml", Status: "unknown", Reasons: []string{"not a Kubernetes manifest: a list or a single value"}},
 			},

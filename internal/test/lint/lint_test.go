@@ -31,16 +31,37 @@ func TestResults(t *testing.T) {
 	first := &results.TestSuiteResult{Source: "a.yaml"}
 	second := &results.TestSuiteResult{Source: "b.yaml"}
 
-	got := Results([]discovery.Finding{{Result: first}, {Suite: nil, Result: second}})
+	cases := map[string]struct {
+		reason   string
+		findings []discovery.Finding
+		want     []*results.TestSuiteResult
+	}{
+		"InOrder": {
+			reason:   "The results are those of the findings, whatever each is, in order.",
+			findings: []discovery.Finding{{Result: first}, {Suite: nil, Result: second}},
+			want:     []*results.TestSuiteResult{first, second},
+		},
+		"None": {
+			reason:   "No findings are no results, and not nil.",
+			findings: nil,
+			want:     []*results.TestSuiteResult{},
+		},
+	}
 
-	if diff := cmp.Diff([]*results.TestSuiteResult{first, second}, got.TestSuites); diff != "" {
-		t.Errorf("Results(...): -want, +got:\n%s", diff)
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := Results(tc.findings)
+
+			if diff := cmp.Diff(tc.want, got.TestSuites); diff != "" {
+				t.Errorf("\n%s\nResults(...): -want, +got:\n%s", tc.reason, diff)
+			}
+		})
 	}
 }
 
 func TestLint(t *testing.T) {
-	docs := []load.Document{
-		{Source: "suite.yaml", StartLine: 1, Raw: []byte(`apiVersion: test.crossplane.io/v1alpha1
+	const (
+		suite = `apiVersion: test.crossplane.io/v1alpha1
 kind: CompositionTest
 metadata:
   name: ok
@@ -50,8 +71,47 @@ spec:
     inputs:
       xr: {path: xr.yaml}
       composition: {path: composition.yaml}
-`)},
-		{Source: "deployment.yaml", StartLine: 1, Raw: []byte("apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: x\n")},
+`
+		deployment = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: x\n"
+	)
+
+	doc := func(source, raw string) load.Document {
+		return load.Document{Source: source, StartLine: 1, Raw: []byte(raw)}
+	}
+
+	validSuite := func(source string) *results.TestSuiteResult {
+		return &results.TestSuiteResult{
+			Source: source, APIVersion: "test.crossplane.io/v1alpha1", Kind: "CompositionTest", Name: "ok",
+			Status:    results.StatusValid,
+			TestCases: []*results.TestCaseResult{{Position: 1, Name: "first", Status: results.StatusValid}},
+		}
+	}
+
+	notSuite := func(source string) *results.TestSuiteResult {
+		return &results.TestSuiteResult{
+			Source: source, APIVersion: "apps/v1", Kind: "Deployment", Name: "x",
+			Status: results.StatusUnknown, Reasons: []string{"not a test suite"},
+		}
+	}
+
+	cases := map[string]struct {
+		reason  string
+		docs    []load.Document
+		want    []*results.TestSuiteResult
+		summary results.LintSummary
+	}{
+		"SuiteAndDeployment": {
+			reason:  "The test suite is validated, the Deployment is not a test suite, and they are in the order of the documents.",
+			docs:    []load.Document{doc("suite.yaml", suite), doc("deployment.yaml", deployment)},
+			want:    []*results.TestSuiteResult{validSuite("suite.yaml"), notSuite("deployment.yaml")},
+			summary: results.LintSummary{Total: 2, Valid: 1, Unknown: 1, TestCases: results.TestCaseSummary{Total: 1, Valid: 1}},
+		},
+		"DeploymentAndSuite": {
+			reason:  "The order is the one of the documents, and not the one of the statuses.",
+			docs:    []load.Document{doc("deployment.yaml", deployment), doc("suite.yaml", suite)},
+			want:    []*results.TestSuiteResult{notSuite("deployment.yaml"), validSuite("suite.yaml")},
+			summary: results.LintSummary{Total: 2, Valid: 1, Unknown: 1, TestCases: results.TestCaseSummary{Total: 1, Valid: 1}},
+		},
 	}
 
 	crds, err := cluster.TestCRDs()
@@ -59,18 +119,20 @@ spec:
 		t.Fatalf("cannot get the CRDs of the test API: %v", err)
 	}
 
-	got, err := Lint(t.Context(), docs, crds)
-	if err != nil {
-		t.Fatalf("Lint(...): unexpected error: %v", err)
-	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got, err := Lint(t.Context(), tc.docs, crds)
+			if err != nil {
+				t.Fatalf("\n%s\nLint(...): unexpected error: %v", tc.reason, err)
+			}
 
-	// The test suite is validated, the Deployment is not a test suite, and they are in order.
-	want := results.LintSummary{Total: 2, Valid: 1, Unknown: 1, TestCases: results.TestCaseSummary{Total: 1, Valid: 1}}
-	if diff := cmp.Diff(want, got.Summary); diff != "" {
-		t.Errorf("Lint(...).Summary: -want, +got:\n%s", diff)
-	}
+			if diff := cmp.Diff(tc.want, got.TestSuites); diff != "" {
+				t.Errorf("\n%s\nLint(...).TestSuites: -want, +got:\n%s", tc.reason, diff)
+			}
 
-	if got.TestSuites[0].Source != "suite.yaml" || got.TestSuites[1].Source != "deployment.yaml" {
-		t.Errorf("Lint(...): the results are not in the order of the documents: %s, %s", got.TestSuites[0].Source, got.TestSuites[1].Source)
+			if diff := cmp.Diff(tc.summary, got.Summary); diff != "" {
+				t.Errorf("\n%s\nLint(...).Summary: -want, +got:\n%s", tc.reason, diff)
+			}
+		})
 	}
 }

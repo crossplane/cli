@@ -322,14 +322,38 @@ func TestClassifierSkipped(t *testing.T) {
 }
 
 func TestClassifierManifest(t *testing.T) {
-	c := testClassifier()
-
-	if got := c.Manifest("test.crossplane.io/v1alpha1", "COmpositionTest"); !got.Warning {
-		t.Errorf("Manifest(...): a typo in the kind of a test suite should be a warning, got %+v", got)
+	cases := map[string]struct {
+		reason     string
+		apiVersion string
+		kind       string
+		want       Classification
+	}{
+		"TypoInTheKind": {
+			reason:     "A typo in the kind of a test suite is a warning, with the reasons.",
+			apiVersion: "test.crossplane.io/v1alpha1",
+			kind:       "COmpositionTest",
+			want: Classification{Warning: true, Reasons: []string{
+				"wrong kind: COmpositionTest",
+				`possible test suite: apiVersion is "test.crossplane.io/v1alpha1"`,
+				`possible test suite: kind is "COmpositionTest"`,
+			}},
+		},
+		"Deployment": {
+			reason:     "A Deployment is unknown.",
+			apiVersion: "apps/v1",
+			kind:       "Deployment",
+			want:       Classification{Reasons: []string{"not a test suite"}},
+		},
 	}
 
-	if got := c.Manifest("apps/v1", "Deployment"); got.Warning {
-		t.Errorf("Manifest(...): a Deployment should be unknown, got %+v", got)
+	c := testClassifier()
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if diff := cmp.Diff(tc.want, c.Manifest(tc.apiVersion, tc.kind)); diff != "" {
+				t.Errorf("\n%s\nManifest(%q, %q): -want, +got:\n%s", tc.reason, tc.apiVersion, tc.kind, diff)
+			}
+		})
 	}
 }
 

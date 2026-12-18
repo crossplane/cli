@@ -133,6 +133,9 @@ const (
 	// matchCase is a value that is a valid one, except for the case.
 	matchCase
 
+	// matchGroup is an apiVersion of the group of a CRD, with a version it does not have.
+	matchGroup
+
 	// matchExact is a valid value.
 	matchExact
 )
@@ -157,11 +160,18 @@ func compare(value string, valid map[string]bool) fieldMatch {
 
 // check says what to say of a document that is not a test suite, by its apiVersion
 // and kind, which are empty if it has none. It is possibly one when at least one of
-// them is valid, or valid except for the case: the reasons then say what is missing
+// them is valid, valid except for the case, or an apiVersion of a group of the API with
+// another version: the reasons then say what is missing
 // or wrong in each field, and quote the lines that match. When neither is, they say
 // what is missing, or that it is not a test suite.
 func (c Classifier) check(apiVersion, kind string) (possible bool, reasons []string) {
 	apiVersionMatch, kindMatch := compare(apiVersion, c.apiVersions), compare(kind, c.kinds)
+
+	// A group of the API with a version it does not have is a mistake in a test suite,
+	// as it is for a document that cannot be parsed (see declares).
+	if declared, _ := c.declares(apiVersion, ""); declared && apiVersionMatch == matchNone {
+		apiVersionMatch = matchGroup
+	}
 
 	if apiVersionMatch == matchNone && kindMatch == matchNone {
 		if apiVersion == "" {

@@ -124,11 +124,30 @@ func TestClassifierCheck(t *testing.T) {
 				`possible test suite: has the line "kind: OperationTest"`,
 			}},
 		},
+		"UnknownVersionOfTheGroup": {
+			reason: "A document of the group with a version that no CRD has is possibly a test suite, as it is when it cannot be parsed.",
+			args:   args{apiVersion: "test.crossplane.io/v1beta1", kind: "CompositionTset"},
+			want: want{possible: true, reasons: []string{
+				"wrong apiVersion: test.crossplane.io/v1beta1",
+				"wrong kind: CompositionTset",
+				`possible test suite: has the line "apiVersion: test.crossplane.io/v1beta1"`,
+			}},
+		},
+		"UnknownVersionOfTheGroupNoKind": {
+			reason: "A document of the group with an unknown version and no kind says that the kind is missing.",
+			args:   args{apiVersion: "test.crossplane.io/v1beta1"},
+			want: want{possible: true, reasons: []string{
+				"wrong apiVersion: test.crossplane.io/v1beta1",
+				"missing kind",
+				`possible test suite: has the line "apiVersion: test.crossplane.io/v1beta1"`,
+			}},
+		},
 		"VersionOfAnotherKind": {
 			reason: "A version of the group that no CRD has is wrong, since each group is valid with its versions only.",
 			args:   args{apiVersion: "test.crossplane.io/v2", kind: "OperationTest"},
 			want: want{possible: true, reasons: []string{
 				"wrong apiVersion: test.crossplane.io/v2",
+				`possible test suite: has the line "apiVersion: test.crossplane.io/v2"`,
 				`possible test suite: has the line "kind: OperationTest"`,
 			}},
 		},

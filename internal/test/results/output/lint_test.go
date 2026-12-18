@@ -124,10 +124,10 @@ const structured = `{
       ]
     },
     {
-      "source": "c.yaml", "kind": "COmpositionTest", "status": "warning",
+      "source": "c.yaml", "apiVersion": "", "kind": "COmpositionTest", "name": "", "status": "warning",
       "reasons": ["wrong kind: COmpositionTest", "possible test suite: kind is \"COmpositionTest\""]
     },
-    {"source": "d.yaml", "status": "unknown", "reasons": ["no content"]}
+    {"source": "d.yaml", "apiVersion": "", "kind": "", "name": "", "status": "unknown", "reasons": ["no content"]}
   ]
 }`
 

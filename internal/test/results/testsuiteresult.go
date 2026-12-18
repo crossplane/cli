@@ -24,9 +24,12 @@ type TestSuiteResult struct {
 	// Source is the file the document was read from, as it was given.
 	Source string `json:"source,omitempty"`
 
-	APIVersion string `json:"apiVersion,omitempty"`
-	Kind       string `json:"kind,omitempty"`
-	Name       string `json:"name,omitempty"`
+	// APIVersion, Kind and Name are always in the output, as in crossplane resource
+	// validate: they are empty for a document that is not a manifest, or a target
+	// that could not be read.
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Name       string `json:"name"`
 	Namespace  string `json:"namespace,omitempty"`
 
 	Status Status `json:"status"`

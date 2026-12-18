@@ -122,7 +122,7 @@ A warning isn't a test, so as with a missing schema in `crossplane resource vali
 
 ## Output formats
 
-With `--output text`, the default, the command prints the results as in Read the results. With `--output json` or `--output yaml` it prints structured data, with the names that `crossplane resource validate` uses: a `summary` with the same counts as the last lines, and the `resources`. Each resource has its `source`, `apiVersion`, `kind`, `name` and `status` (`valid`, `invalid`, `warning` or `unknown`), its `reasons` if it's a warning or unknown, its `errors`, and its `testCases`. Each test case has its `position`, `name` and `status`, and its `errors`. Each error has the same `type`, `field` (the full path), `message` and `value` as in `crossplane resource validate`.
+With `--output text`, the default, the command prints the results as in Read the results. With `--output json` or `--output yaml` it prints structured data, with the names that `crossplane resource validate` uses: a `summary` with the same counts as the last lines (`total`, `valid`, `invalid`, `warnings` and `unknown`), and the `resources`. Each resource has its `source`, `apiVersion`, `kind`, `name` and `status` (`valid`, `invalid`, `warning` or `unknown`), which are empty for a document that isn't a manifest and for a target that can't be read, its `reasons` if it's a warning or unknown, its `errors`, and its `testCases`. `errors`, `reasons` and `testCases` are left out when there are none. Each test case has its `position`, `name` and `status`, and its `errors`. Each error has the same `type`, `field` (the full path), `message` and `value` as in `crossplane resource validate`.
 
 ## Examples
 

@@ -103,7 +103,7 @@ A directory of tests can hold anything, such as fixtures, CI workflows and Helm 
 - A manifest with an `apiVersion` and a `kind`, and neither belongs to the API, such as a `Deployment`: `not a test suite`.
 - A list, or a single value: `not a Kubernetes manifest: a list or a single value`.
 - A mapping with no `apiVersion`, no `kind`, or neither, and the other doesn't belong to the API: `missing apiVersion` and `missing kind`, one on each line.
-- A directory with no YAML files: `no YAML files found`, and if `test lint` doesn't search its subdirectories, `subdirectories are searched only with --recursive`.
+- A directory with no YAML files: `no YAML files found`, and, if it has subdirectories that `test lint` doesn't search, `subdirectories are searched only with --recursive`.
 - An empty file, or empty standard input: `empty file`, or `empty input`.
 
 A reason line is `<label>: <detail>`, or only a label when there is nothing to add. The label is one of those in the preceding lists. The detail of `invalid YAML` and `invalid manifest` is the error of the parser or of the decoder, unchanged, and the one of `invalid manifest` can include a dump of the document. A `possible test suite` line quotes the line of the document that matched, as in the example in Read the results.

@@ -182,6 +182,13 @@ type ProcessorConfig struct {
 	// diffs against the live object. Nil, the default, adds none.
 	SuppliedComposites map[string][]*un.Unstructured
 
+	// CompositionDefaulter predicts the CRD defaults the apiserver applies to a Composition when it
+	// stores one. DiffComposition applies them to each supplied Composition before comparing it with
+	// the cluster's copy and predicting the CompositionRevision it would produce, since the cluster's
+	// copy carries them and Crossplane hashes what is stored. Nil, the default, applies none, so a
+	// defaulted field the file omits is reported as a removal.
+	CompositionDefaulter Defaulter
+
 	// FunctionCredentials holds Secret credentials to pass to Functions during rendering
 	FunctionCredentials []corev1.Secret
 
@@ -311,6 +318,14 @@ func WithChangedFunctions(names ...string) ProcessorOption {
 func WithSuppliedComposites(byComposition map[string][]*un.Unstructured) ProcessorOption {
 	return func(config *ProcessorConfig) {
 		config.SuppliedComposites = byComposition
+	}
+}
+
+// WithCompositionDefaulter sets the Defaulter that predicts the CRD defaults the apiserver applies to
+// a Composition (see ProcessorConfig.CompositionDefaulter). Only the Composition processor uses it.
+func WithCompositionDefaulter(d Defaulter) ProcessorOption {
+	return func(config *ProcessorConfig) {
+		config.CompositionDefaulter = d
 	}
 }
 

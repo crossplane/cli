@@ -565,6 +565,202 @@ func TestDefaultCompDiffProcessor_DiffComposition(t *testing.T) {
 	}
 }
 
+// TestDefaultCompDiffProcessor_runCompositionsAppliesDefaults pins that a Composition is compared with
+// the cluster's copy, and its revision predicted, as the apiserver would store it. The cluster's copy
+// carries the CRD's defaults (spec.mode, spec.unusedRevisionHistoryLimit), so a file that omits a
+// defaulted field must not read as removing it, nor predict a revision other than the one the cluster
+// would produce.
+func TestDefaultCompDiffProcessor_runCompositionsAppliesDefaults(t *testing.T) {
+	ctx := t.Context()
+
+	const name = "test-composition"
+
+	limit := func(v int64) *int64 { return &v }
+
+	// The cluster's copy, as the apiserver stores it: with the CRD's defaults for mode and
+	// unusedRevisionHistoryLimit.
+	clusterComp := tu.NewComposition(name).
+		WithCompositeTypeRef("example.org/v1", "XResource").
+		WithPipelineMode().
+		Build()
+	clusterComp.Spec.UnusedRevisionHistoryLimit = limit(1)
+
+	type file struct {
+		omitMode                   bool
+		unusedRevisionHistoryLimit *int64
+	}
+
+	fileComp := func(f file) *un.Unstructured {
+		b := tu.NewComposition(name).WithCompositeTypeRef("example.org/v1", "XResource")
+		if !f.omitMode {
+			b = b.WithPipelineMode()
+		}
+
+		u := b.BuildAsUnstructured()
+		if f.unusedRevisionHistoryLimit != nil {
+			_ = un.SetNestedField(u.Object, *f.unusedRevisionHistoryLimit, "spec", "unusedRevisionHistoryLimit")
+		}
+
+		return u
+	}
+
+	// crdDefaults applies the Composition CRD's defaults for spec.mode and
+	// spec.unusedRevisionHistoryLimit, as the CRDDefaulter does from the real schema.
+	crdDefaults := &tu.MockDefaulter{DefaultFn: func(_ context.Context, obj *un.Unstructured) (*un.Unstructured, string, error) {
+		out := obj.DeepCopy()
+		if m, _, _ := un.NestedString(out.Object, "spec", "mode"); m == "" {
+			_ = un.SetNestedField(out.Object, "Pipeline", "spec", "mode")
+		}
+
+		if _, found, _ := un.NestedFieldNoCopy(out.Object, "spec", "unusedRevisionHistoryLimit"); !found {
+			_ = un.SetNestedField(out.Object, int64(1), "spec", "unusedRevisionHistoryLimit")
+		}
+
+		return out, "", nil
+	}}
+
+	type want struct {
+		err     bool
+		hasDiff bool
+		scope   ChangeScope
+		// sameRevision is whether the predicted revision is the one the cluster's copy already has.
+		sameRevision bool
+	}
+
+	// appliedWith returns the cluster's copy as a client-side kubectl apply of f leaves it: kubectl
+	// records the file as written, without the CRD's defaults, in its last-applied-configuration.
+	appliedWith := func(f file) *apiextensionsv1.Composition {
+		raw, err := json.Marshal(fileComp(f).Object)
+		if err != nil {
+			t.Fatalf("cannot encode last-applied-configuration: %v", err)
+		}
+
+		c := clusterComp.DeepCopy()
+		c.SetAnnotations(map[string]string{corev1.LastAppliedConfigAnnotation: string(raw)})
+
+		return c
+	}
+
+	tests := map[string]struct {
+		// cluster is the cluster's copy, when not clusterComp.
+		cluster   *apiextensionsv1.Composition
+		input     *un.Unstructured
+		defaulter Defaulter
+		want      want
+		// ignoreRevision skips sameRevision. The cluster's copy carries an annotation the file doesn't,
+		// so the hashes differ whatever the defaults; that is the unpredictable-name case of #474.
+		ignoreRevision bool
+	}{
+		"UnusedRevisionHistoryLimitOmitted_Unchanged": {
+			input:     fileComp(file{}),
+			defaulter: crdDefaults,
+			want:      want{hasDiff: false, scope: ChangeScopeNone, sameRevision: true},
+		},
+		"ModeOmitted_Unchanged": {
+			input:     fileComp(file{omitMode: true}),
+			defaulter: crdDefaults,
+			want:      want{hasDiff: false, scope: ChangeScopeNone, sameRevision: true},
+		},
+		"DefaultsSetInFile_Unchanged": {
+			input:     fileComp(file{unusedRevisionHistoryLimit: limit(1)}),
+			defaulter: crdDefaults,
+			want:      want{hasDiff: false, scope: ChangeScopeNone, sameRevision: true},
+		},
+		// A file that sets a value other than the default changes the composition, defaults or not.
+		// Composition.Hash() leaves unusedRevisionHistoryLimit out, so the revision is the same.
+		"UnusedRevisionHistoryLimitChanged_Changed": {
+			input:     fileComp(file{unusedRevisionHistoryLimit: limit(5)}),
+			defaulter: crdDefaults,
+			want:      want{hasDiff: true, scope: ChangeScopeSpec, sameRevision: true},
+		},
+		// Without a Defaulter the file is compared as written: an omitted default reads as a removal,
+		// and, for a hashed field such as mode, predicts a revision the cluster would not produce. This
+		// is what a caller that does not set WithCompositionDefaulter gets.
+		"NoDefaulter_ModeOmitted_ReadsAsChanged": {
+			input: fileComp(file{omitMode: true}),
+			want:  want{hasDiff: true, scope: ChangeScopeSpec, sameRevision: false},
+		},
+		// The file was applied with client-side kubectl apply, so the cluster's copy also carries the
+		// last-applied-configuration annotation, which records the file without the default. Applying
+		// the file again writes the same annotation, so nothing changes. The annotation must be compared
+		// with the file as supplied: compared with the defaulted file it would never match, and the
+		// Composition would read as one that creates a new revision.
+		"ClientSideApplied_UnusedRevisionHistoryLimitOmitted_Unchanged": {
+			cluster:        appliedWith(file{}),
+			input:          fileComp(file{}),
+			defaulter:      crdDefaults,
+			want:           want{hasDiff: false, scope: ChangeScopeNone},
+			ignoreRevision: true,
+		},
+		// The same cluster, but the file now sets the default explicitly. Client-side kubectl apply
+		// rewrites the annotation to include it, which changes the Composition's hash, so this one does
+		// create a revision even though the spec is the same.
+		"ClientSideApplied_DefaultNowSetInFile_Changed": {
+			cluster:        appliedWith(file{}),
+			input:          fileComp(file{unusedRevisionHistoryLimit: limit(1)}),
+			defaulter:      crdDefaults,
+			want:           want{hasDiff: false, scope: ChangeScopeMetadata},
+			ignoreRevision: true,
+		},
+		"DefaulterError_Reported": {
+			input: fileComp(file{}),
+			defaulter: &tu.MockDefaulter{DefaultFn: func(context.Context, *un.Unstructured) (*un.Unstructured, string, error) {
+				return nil, "", errors.New("boom")
+			}},
+			want: want{err: true},
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			cluster := clusterComp
+			if tt.cluster != nil {
+				cluster = tt.cluster
+			}
+
+			processor := &DefaultCompDiffProcessor{
+				compositionClient: tu.NewMockCompositionClient().
+					WithSuccessfulCompositionFetch(cluster).
+					Build(),
+				config: ProcessorConfig{
+					Logger:               tu.TestLogger(t, false),
+					CompositionDefaulter: tt.defaulter,
+				},
+			}
+
+			rc, ok := processor.runCompositions(ctx, []*un.Unstructured{tt.input})[tt.input.GetName()]
+			if !ok {
+				t.Fatalf("runCompositions() did not return composition %q", tt.input.GetName())
+			}
+
+			if tt.want.err {
+				if rc.err == nil {
+					t.Fatal("runCompositions() expected an error, got none")
+				}
+
+				return
+			}
+
+			if rc.err != nil {
+				t.Fatalf("runCompositions() unexpected error: %v", rc.err)
+			}
+
+			got := want{
+				hasDiff:      rc.comparison.diff != nil,
+				scope:        rc.comparison.scope,
+				sameRevision: rc.pred == predictRevision(cluster),
+			}
+			if tt.ignoreRevision {
+				got.sameRevision = tt.want.sameRevision
+			}
+
+			if diff := gcmp.Diff(tt.want, got, gcmp.AllowUnexported(want{})); diff != "" {
+				t.Errorf("runCompositions() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 // TestDefaultCompDiffProcessor_calculateCompositionDiff pins the split between the diff the user is
 // shown and whether the composition changed at all (issue #453).
 //
@@ -749,7 +945,7 @@ func TestDefaultCompDiffProcessor_calculateCompositionDiff(t *testing.T) {
 				},
 			}
 
-			got, err := processor.calculateCompositionDiff(ctx, tt.input)
+			got, err := processor.calculateCompositionDiff(ctx, tt.input, nil)
 			if err != nil {
 				t.Fatalf("calculateCompositionDiff() unexpected error: %v", err)
 			}

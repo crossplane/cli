@@ -114,32 +114,36 @@ func TestApplyCRDDefaultsCaching(t *testing.T) {
 	rm := meta.NewDefaultRESTMapper([]schema.GroupVersion{vpcGVK.GroupVersion()})
 	rm.Add(vpcGVK, meta.RESTScopeRoot)
 
-	policy := func(u *unstructured.Unstructured) string {
+	policy := func(crds CRDs) (string, error) {
+		u, err := applyCRDDefaults(ctx, rm, crds, vpc("a", "10.0.0.0/16"))
 		s, _, _ := unstructured.NestedString(u.Object, "spec", "deletionPolicy")
-		return s
+		return s, err
 	}
 
 	t.Run("TransientErrorNotCached", func(t *testing.T) {
 		crds, dc := newCRDs(t, vpcCRD(""))
 		failing := true
-		failCRDGets(dc, &failing, errors.New("throttled"))
-		if got := policy(applyCRDDefaults(ctx, rm, crds, vpc("a", "10.0.0.0/16"))); got != "" {
-			t.Errorf("applyCRDDefaults(...) during the failure: deletionPolicy = %q, want undefaulted", got)
+		throttled := errors.New("throttled")
+		failCRDGets(dc, &failing, throttled)
+		if got, err := policy(crds); got != "" || !errors.Is(err, throttled) {
+			t.Errorf("applyCRDDefaults(...) during the failure: got (%q, %v), want no deletionPolicy and the lookup error", got, err)
 		}
 		failing = false
-		if got := policy(applyCRDDefaults(ctx, rm, crds, vpc("a", "10.0.0.0/16"))); got != "Delete" {
-			t.Errorf("applyCRDDefaults(...) after recovery: deletionPolicy = %q, want Delete", got)
+		if got, err := policy(crds); got != "Delete" || err != nil {
+			t.Errorf("applyCRDDefaults(...) after recovery: got (%q, %v), want (Delete, nil)", got, err)
 		}
 	})
 
 	t.Run("NotFoundCached", func(t *testing.T) {
 		crds, dc := newCRDs(t)
-		_ = applyCRDDefaults(ctx, rm, crds, vpc("a", "10.0.0.0/16"))
+		if _, err := policy(crds); err != nil {
+			t.Fatalf("applyCRDDefaults(...) with a missing CRD: %v", err)
+		}
 		if err := dc.Tracker().Add(vpcCRD("")); err != nil {
 			t.Fatalf("Add(CRD): %v", err)
 		}
-		if got := policy(applyCRDDefaults(ctx, rm, crds, vpc("a", "10.0.0.0/16"))); got != "" {
-			t.Errorf("applyCRDDefaults(...) after the CRD appeared: deletionPolicy = %q, want the cached NotFound (undefaulted)", got)
+		if got, err := policy(crds); got != "" || err != nil {
+			t.Errorf("applyCRDDefaults(...) after the CRD appeared: got (%q, %v), want the cached NotFound with no error", got, err)
 		}
 	})
 }

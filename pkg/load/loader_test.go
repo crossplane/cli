@@ -641,6 +641,7 @@ spec:
 		hasErr     bool
 		apiVersion string
 		kind       string
+		notString  bool // the apiVersion is there and is not a string
 	}
 
 	type want struct {
@@ -682,6 +683,16 @@ spec:
 			reason: "A mapping with an apiVersion and no kind is not a manifest, and says what it declares.",
 			args:   args{doc: Document{Source: "a.yaml", Raw: []byte("apiVersion: test.crossplane.io/v1alpha1\nspec: {}\n")}},
 			want:   want{skipped: &skip{reason: SkipNotManifest, apiVersion: "test.crossplane.io/v1alpha1"}},
+		},
+		"NotManifestAPIVersionNotString": {
+			reason: "An apiVersion that is not a string is not declared, and is not missing either.",
+			args:   args{doc: Document{Source: "a.yaml", Raw: []byte("apiVersion: 5\nspec: {}\n")}},
+			want:   want{skipped: &skip{reason: SkipNotManifest, notString: true}},
+		},
+		"NotManifestAPIVersionNull": {
+			reason: "An apiVersion with no value is missing.",
+			args:   args{doc: Document{Source: "a.yaml", Raw: []byte("apiVersion:\nspec: {}\n")}},
+			want:   want{skipped: &skip{reason: SkipNotManifest}},
 		},
 		"InvalidYAML": {
 			reason: "YAML that cannot be parsed is skipped, with the error of the parser.",
@@ -773,6 +784,10 @@ spec:
 			// What it declares, so that the caller can tell a mistake from another thing.
 			if skipped.APIVersion != tc.want.skipped.apiVersion || skipped.Kind != tc.want.skipped.kind {
 				t.Errorf("%s\nDecodeDocument(...): want it to declare %q and %q, got %q and %q", tc.reason, tc.want.skipped.apiVersion, tc.want.skipped.kind, skipped.APIVersion, skipped.Kind)
+			}
+
+			if skipped.APIVersionNotString != tc.want.skipped.notString {
+				t.Errorf("%s\nDecodeDocument(...): want APIVersionNotString %t, got %t", tc.reason, tc.want.skipped.notString, skipped.APIVersionNotString)
 			}
 
 			// The document says where it was, so that the caller can.

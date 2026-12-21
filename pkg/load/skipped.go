@@ -76,6 +76,10 @@ type Skipped struct {
 	// for a caller that looks at what a document claims to be, even if it is not
 	// one, as a linter does to tell a mistake from a file that is something else.
 	APIVersion, Kind string
+
+	// APIVersionNotString is true if the apiVersion is there and is not a string,
+	// such as apiVersion: 5, in which case APIVersion is empty.
+	APIVersionNotString bool
 }
 
 // newSkipped returns the Skipped for a document that the decoder failed on,
@@ -98,7 +102,11 @@ func newSkipped(d Document, decodeErr error) *Skipped {
 	apiVersion, _ := fields["apiVersion"].(string)
 	kind, _ := fields["kind"].(string)
 
-	s := &Skipped{Document: d, APIVersion: apiVersion, Kind: kind}
+	// An apiVersion with no value is a null, and is missing as much as an absent one.
+	_, isString := fields["apiVersion"].(string)
+	notString := fields["apiVersion"] != nil && !isString
+
+	s := &Skipped{Document: d, APIVersion: apiVersion, Kind: kind, APIVersionNotString: notString}
 
 	switch _, hasKind := fields["kind"]; {
 	case isMapping && len(fields) == 0:

@@ -31,6 +31,9 @@ spec:
                     type: string
               providerConfigRef:
                 type: object
+                default:
+                  kind: ClusterProviderConfig
+                  name: new-config
                 properties:
                   kind:
                     type: string

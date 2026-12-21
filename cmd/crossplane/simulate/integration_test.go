@@ -293,6 +293,8 @@ func TestResourceSimulateApplier(t *testing.T) {
 type providerConfigDiffServer struct {
 	diffv1alpha1.UnimplementedPlanServiceServer
 
+	wantName string
+
 	mu     sync.Mutex
 	stores [][]string
 }
@@ -312,9 +314,13 @@ func (s *providerConfigDiffServer) Plan(_ context.Context, req *diffv1alpha1.Pla
 	s.stores = append(s.stores, names)
 	s.mu.Unlock()
 
-	want, _, _ := unstructured.NestedString(desired, "spec", "providerConfigRef", "name")
-	if !slices.Contains(names, want) {
-		return nil, status.Errorf(codes.Internal, "cannot get referenced ProviderConfig: ClusterProviderConfig.pc.example.org %q not found", want)
+	kind, _, _ := unstructured.NestedString(desired, "spec", "providerConfigRef", "kind")
+	name, _, _ := unstructured.NestedString(desired, "spec", "providerConfigRef", "name")
+	if kind != "ClusterProviderConfig" || name != s.wantName {
+		return nil, status.Errorf(codes.InvalidArgument, "want ClusterProviderConfig %q, got %q %q", s.wantName, kind, name)
+	}
+	if !slices.Contains(names, name) {
+		return nil, status.Errorf(codes.Internal, "cannot get referenced ProviderConfig: ClusterProviderConfig.pc.example.org %q not found", name)
 	}
 	region := &diffv1alpha1.FieldChange{
 		Field:   "spec.forProvider.region",
@@ -332,6 +338,7 @@ func TestResourceSimulateProviderConfigRef(t *testing.T) {
 		manifest string
 	}
 	type want struct {
+		name string
 		// store are the ProviderConfig names the request's object store holds.
 		store []string
 	}
@@ -343,12 +350,17 @@ func TestResourceSimulateProviderConfigRef(t *testing.T) {
 		"RefChanged": {
 			reason: "A manifest that moves the live resource from old-config to new-config sends both, so the server resolves new-config and plans.",
 			args:   args{manifest: "testdata/providerconfig/bucket-new-config.yaml"},
-			want:   want{store: []string{"new-config", "old-config"}},
+			want:   want{name: "new-config", store: []string{"new-config", "old-config"}},
+		},
+		"RefOmitted": {
+			reason: "When the manifest omits providerConfigRef, the server resolves the CRD's default new-config even though live references old-config.",
+			args:   args{manifest: "testdata/providerconfig/bucket-no-config.yaml"},
+			want:   want{name: "new-config", store: []string{"new-config", "old-config"}},
 		},
 		"RefUnchanged": {
 			reason: "A manifest that keeps old-config sends it once, and the server plans.",
 			args:   args{manifest: "testdata/providerconfig/bucket-old-config.yaml"},
-			want:   want{store: []string{"old-config"}},
+			want:   want{name: "old-config", store: []string{"old-config"}},
 		},
 	}
 
@@ -362,7 +374,7 @@ func TestResourceSimulateProviderConfigRef(t *testing.T) {
 				},
 			})
 
-			srv := &providerConfigDiffServer{}
+			srv := &providerConfigDiffServer{wantName: tc.want.name}
 			argv := []string{"-f", tc.args.manifest, "--providers", developmentProviders(t, srv, "s3.pc.example.org"), "-o", "json"}
 			var stdout, stderr bytes.Buffer
 			code := runResourceSimulate(t, cluster.Kubeconfig, argv, &stdout, &stderr)

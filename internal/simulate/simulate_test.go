@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,6 +34,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -315,8 +317,22 @@ func TestPlanner(t *testing.T) {
 
 		got := NewPlanner(kube, rm, noCRDs(t), "default", &fakeRouter{client: pc}, time.Second).Plan(ctx, vpc("my-vpc", "10.1.0.0/16"))
 
-		if got.Error == "" {
-			t.Errorf("Plan(...): want a per-resource error, got %+v", got)
+		if got.Error != "diff server cannot plan: "+pc.err.Error() {
+			t.Errorf("Plan(...): want only the server error for a missing CRD, got %q", got.Error)
+		}
+	})
+
+	t.Run("ServerErrorIncludesForbiddenCRDLookup", func(t *testing.T) {
+		kube := fake.NewClientBuilder().WithScheme(s).Build()
+		crds, dc := newCRDs(t)
+		denied := apierrors.NewForbidden(schema.GroupResource{Resource: "customresourcedefinitions"}, "vpcs.ec2.aws.upbound.io", errors.New("denied"))
+		failCRDGets(dc, new(true), denied)
+		pc := &fakePlanClient{err: status.Error(codes.Internal, "no providerConfigRef provided")}
+
+		got := NewPlanner(kube, rm, crds, "default", &fakeRouter{client: pc}, time.Second).Plan(ctx, vpc("my-vpc", "10.1.0.0/16"))
+
+		if !strings.Contains(got.Error, pc.err.Error()) || !strings.Contains(got.Error, denied.Error()) {
+			t.Errorf("Plan(...): want both the server error and the forbidden CRD lookup, got %q", got.Error)
 		}
 	})
 

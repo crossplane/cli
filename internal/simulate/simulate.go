@@ -189,18 +189,16 @@ func (p *Planner) planWithLive(ctx context.Context, desired, live *unstructured.
 	// removed.
 	plan.MergeExternalTags(desired, live)
 
-	// The fallback diffs desired against live verbatim, but live was
-	// defaulted by the API server on admission and applying the manifest
-	// would default it again. So defaulted fields the manifest omits must not
-	// plan as removals, and a plan's After is always the defaulted desired
-	// state, whichever path planned it.
-	defaulted := applyCRDDefaults(ctx, p.rmapper, p.crds, desired)
+	// Plan against the resource as the API server would admit it. The diff
+	// server resolves providerConfigRef from desired, and the fallback must
+	// not report omitted fields the CRD defaults as removals.
+	desired = applyCRDDefaults(ctx, p.rmapper, p.crds, desired)
 
 	fallback := func(reason string) *plan.ResourcePlan {
 		if onFallback != nil {
 			onFallback()
 		}
-		return plan.Fallback(defaulted, live, a, reason)
+		return plan.Fallback(desired, live, a, reason)
 	}
 
 	gvk := desired.GroupVersionKind()
@@ -227,9 +225,6 @@ func (p *Planner) planWithLive(ctx context.Context, desired, live *unstructured.
 		rp.Error = fmt.Sprintf("diff server cannot plan: %s", err)
 		return rp
 	}
-	// Plan sends desired as written; its After is the defaulted view, and the
-	// views hide what the provider marks sensitive, as the changes do.
-	rp.After = plan.CleanView(defaulted)
 	rp.Before, rp.After = redactViews(rp.Before, rp.After, rp.Changes)
 	return rp
 }

@@ -862,6 +862,31 @@ func TestCompositionDiff_HasChanges_FilteredOnly(t *testing.T) {
 	}
 }
 
+// TestRenderCompDiff_SharedDiffShownOnce: a nested managed resource is
+// rendered in full only in the first Composition; later sections list it as
+// already shown, naming that Composition.
+func TestRenderCompDiff_SharedDiffShownOnce(t *testing.T) {
+	diff := &dt.ResourceDiff{Gvk: schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: "SecurityGroupRule"}, ResourceName: "rule-1", Namespace: "ns", DiffType: dt.DiffTypeModified, LineDiffs: []diffmatchpatch.Diff{{Type: diffmatchpatch.DiffDelete, Text: "- spec: old\n"}, {Type: diffmatchpatch.DiffInsert, Text: "+ spec: new\n"}}}
+	comp := func(name, xr string) dt.CompositionDiff {
+		return dt.CompositionDiff{Name: name, AffectedResources: dt.AffectedResourcesSummary{Total: 1, WithChanges: 1}, ImpactAnalysis: []dt.XRImpact{{APIVersion: "example.org/v1", Kind: "XSecurityGroup", Name: xr, Namespace: "ns", Status: dt.XRStatusChanged, Diffs: map[string]*dt.ResourceDiff{"rule": diff}}}}
+	}
+	var stdout bytes.Buffer
+	opts := DefaultDiffOptions()
+	opts.Stdout = &stdout
+	opts.Stderr = &bytes.Buffer{}
+	opts.UseColors = false
+	r := NewDefaultCompDiffRenderer(tu.TestLogger(t, false), NewDiffRenderer(tu.TestLogger(t, false), opts), opts)
+	if err := r.RenderCompDiff(&dt.CompDiffOutput{Compositions: []dt.CompositionDiff{comp("rds.example.org", "db"), comp("security.example.org", "sg")}}); err != nil {
+		t.Fatalf("RenderCompDiff() unexpected error: %v", err)
+	}
+	if n := strings.Count(stdout.String(), "+ spec: new"); n != 1 {
+		t.Errorf("shared diff rendered %d times, want 1:\n%s", n, stdout.String())
+	}
+	if !strings.Contains(stdout.String(), `SecurityGroupRule/ns/rule-1 (already shown under composition "rds.example.org")`) {
+		t.Errorf("later section missing already-shown reference:\n%s", stdout.String())
+	}
+}
+
 func TestBuildXRStatusListSuppliedLabel(t *testing.T) {
 	type args struct {
 		impact dt.XRImpact
@@ -927,7 +952,7 @@ func TestRenderImpactAnalysisEmpty(t *testing.T) {
 			opts.Stderr = &bytes.Buffer{}
 			opts.UseColors = false
 			r := NewDefaultCompDiffRenderer(tu.TestLogger(t, false), NewDiffRenderer(tu.TestLogger(t, false), opts), opts)
-			if err := r.(*DefaultCompDiffRenderer).renderImpactAnalysis(&dt.CompositionDiff{ImpactAnalysis: tc.impacts}, make([][]int, len(tc.impacts))); err != nil {
+			if err := r.(*DefaultCompDiffRenderer).renderImpactAnalysis(&dt.CompositionDiff{ImpactAnalysis: tc.impacts}, make([][]int, len(tc.impacts)), map[string]string{}); err != nil {
 				t.Fatalf("\n%s\nrenderImpactAnalysis(...): unexpected error: %v", tc.reason, err)
 			}
 			if !strings.Contains(stdout.String(), tc.want.message) {

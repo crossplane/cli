@@ -36,7 +36,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/serializer/json"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/kube-openapi/pkg/spec3"
-	"k8s.io/utils/ptr"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
@@ -182,7 +181,7 @@ func (c *Cmd) Run(baseCtx context.Context, k *kong.Context, log logging.Logger, 
 		if err != nil {
 			return errors.Wrapf(err, "cannot load XRD from %q", c.XRD)
 		}
-		legacy = ptr.Deref(xrd.Spec.Scope, "") == apiextensionsv1.CompositeResourceScopeLegacyCluster
+		legacy = legacyXRD(xrd)
 
 		if err := xrpkg.ApplyXRDDefaults(xr.GetUnstructured(), xrd); err != nil {
 			return errors.Wrapf(err, "cannot apply XRD defaults to XR %q", xr.GetName())

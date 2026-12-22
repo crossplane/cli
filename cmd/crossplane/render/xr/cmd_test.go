@@ -31,6 +31,7 @@ import (
 	"github.com/spf13/afero"
 	"google.golang.org/protobuf/types/known/structpb"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
@@ -1061,6 +1062,63 @@ func TestIgnoredDeletionPolicyWarning(t *testing.T) {
 			got := ignoredDeletionPolicyWarning(tc.args.xr, tc.args.comp, tc.args.legacy, tc.args.enabled)
 			if diff := cmp.Diff(tc.want.warning, got); diff != "" {
 				t.Errorf("\n%s\nignoredDeletionPolicyWarning(...): -want, +got:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}
+
+func TestLegacyXRD(t *testing.T) {
+	const v2 = "apiextensions.crossplane.io/v2"
+
+	type args struct {
+		apiVersion string
+		scope      *apiextensionsv1.CompositeResourceScope
+	}
+	type want struct {
+		legacy bool
+	}
+
+	cases := map[string]struct {
+		reason string
+		args   args
+		want   want
+	}{
+		"V1NoScope": {
+			reason: "A v1 XRD without a scope defaults to LegacyCluster.",
+			args:   args{apiVersion: apiextensionsv1.SchemeGroupVersion.String()},
+			want:   want{legacy: true},
+		},
+		"V1LegacyCluster": {
+			reason: "A v1 XRD with scope LegacyCluster defines legacy XRs.",
+			args:   args{apiVersion: apiextensionsv1.SchemeGroupVersion.String(), scope: ptr.To(apiextensionsv1.CompositeResourceScopeLegacyCluster)},
+			want:   want{legacy: true},
+		},
+		"V1Cluster": {
+			reason: "A v1 XRD with scope Cluster doesn't define legacy XRs.",
+			args:   args{apiVersion: apiextensionsv1.SchemeGroupVersion.String(), scope: ptr.To(apiextensionsv1.CompositeResourceScopeCluster)},
+			want:   want{legacy: false},
+		},
+		"V2NoScope": {
+			reason: "A v2 XRD without a scope defaults to Namespaced.",
+			args:   args{apiVersion: v2},
+			want:   want{legacy: false},
+		},
+		"V2LegacyCluster": {
+			reason: "A v2 XRD with scope LegacyCluster defines legacy XRs.",
+			args:   args{apiVersion: v2, scope: ptr.To(apiextensionsv1.CompositeResourceScopeLegacyCluster)},
+			want:   want{legacy: true},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			xrd := &apiextensionsv1.CompositeResourceDefinition{}
+			xrd.APIVersion = tc.args.apiVersion
+			xrd.Spec.Scope = tc.args.scope
+
+			got := legacyXRD(xrd)
+			if diff := cmp.Diff(tc.want.legacy, got); diff != "" {
+				t.Errorf("\n%s\nlegacyXRD(...): -want, +got:\n%s", tc.reason, diff)
 			}
 		})
 	}

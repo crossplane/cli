@@ -153,9 +153,10 @@ Deleting an XR can take several reconciles. Crossplane keeps the
 `composite.apiextensions.crossplane.io` finalizer on the XR until it's done
 deleting it. To render the next reconcile, pass the output of the previous
 render as `--observed-resources`. `render` ignores the XR and the documents of
-`apiVersion: render.crossplane.io/v1beta1` in it. The output holds what
-Crossplane applied to the composed resources, without their status, so add any
-status your functions read.
+`apiVersion: render.crossplane.io/v1beta1` in it, so to carry the XR forward, for
+example a status your functions record, pass the rendered XR as the input XR
+too. The output holds what Crossplane applied to the composed resources, without
+their status, so add any status your functions read.
 
 Function-controlled deletion requires Crossplane v2.5.0 or later.
 

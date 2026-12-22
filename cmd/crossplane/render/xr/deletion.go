@@ -19,6 +19,8 @@ package xr
 import (
 	"fmt"
 
+	"k8s.io/utils/ptr"
+
 	ucomposite "github.com/crossplane/crossplane-runtime/v2/pkg/resource/unstructured/composite"
 
 	apiextensionsv1 "github.com/crossplane/crossplane/apis/v2/apiextensions/v1"
@@ -47,4 +49,14 @@ func ignoredDeletionPolicyWarning(xr *ucomposite.Unstructured, comp *apiextensio
 	default:
 		return ""
 	}
+}
+
+// legacyXRD returns true if the XRD defines legacy XRs. Like Crossplane, it
+// treats a v1 XRD without a scope as LegacyCluster, which is the v1 default.
+func legacyXRD(xrd *apiextensionsv1.CompositeResourceDefinition) bool {
+	scope := ptr.Deref(xrd.Spec.Scope, "")
+	if xrd.APIVersion == apiextensionsv1.SchemeGroupVersion.String() {
+		scope = ptr.Deref(xrd.Spec.Scope, apiextensionsv1.CompositeResourceScopeLegacyCluster)
+	}
+	return scope == apiextensionsv1.CompositeResourceScopeLegacyCluster
 }

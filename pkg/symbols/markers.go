@@ -27,4 +27,8 @@ const (
 
 	// MarkerFail indicates an operation failed.
 	MarkerFail = "[x]"
+
+	// MarkerUnknown indicates something with nothing to check, or that could not
+	// be checked.
+	MarkerUnknown = "[?]"
 )

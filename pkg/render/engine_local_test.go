@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -114,6 +115,14 @@ func runRenderHelper(mode string) {
 		}
 		fmt.Fprintln(os.Stdout, "v2.5.0")
 		os.Exit(0)
+	case "flags":
+		want := []string{"internal", "render", "--enable-function-controlled-deletion"}
+		if !slices.Equal(os.Args[1:], want) {
+			fmt.Fprintf(os.Stderr, "helper: want args %v, got %v\n", want, os.Args[1:])
+			os.Exit(127)
+		}
+		_, _ = os.Stdout.Write(rspBytes)
+		os.Exit(0)
 	case "stale":
 		fmt.Fprint(os.Stderr, "crossplane: error: unexpected argument internal")
 		os.Exit(80)
@@ -142,7 +151,8 @@ func helperResponse() *renderv1alpha1.RenderResponse {
 
 func TestLocalRenderEngineRender(t *testing.T) {
 	type args struct {
-		mode string
+		mode  string
+		flags []string
 	}
 
 	type want struct {
@@ -162,6 +172,11 @@ func TestLocalRenderEngineRender(t *testing.T) {
 		"Success": {
 			reason: "Render returns the unmarshaled response and no error on a clean exit.",
 			args:   args{mode: "success"},
+			want:   want{rsp: helperResponse()},
+		},
+		"Flags": {
+			reason: "Render runs crossplane internal render with the engine's flags.",
+			args:   args{mode: "flags", flags: []string{"--enable-function-controlled-deletion"}},
 			want:   want{rsp: helperResponse()},
 		},
 		"FatalWithPartialOutput": {
@@ -221,7 +236,7 @@ func TestLocalRenderEngineRender(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(envHelperMode, tc.args.mode)
 
-			e := &localRenderEngine{BinaryPath: os.Args[0]}
+			e := &localRenderEngine{BinaryPath: os.Args[0], flags: tc.args.flags}
 
 			rsp, err := e.Render(context.Background(), &renderv1alpha1.RenderRequest{})
 

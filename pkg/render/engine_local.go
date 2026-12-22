@@ -39,6 +39,9 @@ type localRenderEngine struct {
 	// session is the render session ID applied to Function containers. When
 	// empty, the per-process session ID is used.
 	session string
+
+	// flags are extra flags for crossplane internal render.
+	flags []string
 }
 
 func (e *localRenderEngine) CheckContextSupport() error {
@@ -85,7 +88,7 @@ func (e *localRenderEngine) Render(ctx context.Context, req *renderv1alpha1.Rend
 
 	var stderr bytes.Buffer
 
-	cmd := exec.CommandContext(ctx, e.BinaryPath, "internal", "render") //nolint:gosec // The binary path is user-supplied via CLI flag.
+	cmd := exec.CommandContext(ctx, e.BinaryPath, append([]string{"internal", "render"}, e.flags...)...) //nolint:gosec // The binary path is user-supplied via CLI flag.
 	cmd.Stdin = bytes.NewReader(data)
 	cmd.Stderr = &stderr
 

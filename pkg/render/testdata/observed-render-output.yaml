@@ -1,0 +1,22 @@
+---
+apiVersion: example.org/v1alpha1
+kind: ComposedResource
+metadata:
+  name: test-render-a
+---
+apiVersion: render.crossplane.io/v1beta1
+kind: DeletedResource
+resource:
+  apiVersion: example.org/v1alpha1
+  kind: ComposedResource
+  metadata:
+    name: test-render-b
+---
+apiVersion: render.crossplane.io/v1beta1
+kind: Result
+severity: Normal
+message: hello
+---
+apiVersion: render.crossplane.io/v1beta1
+kind: Context
+fields: {}

@@ -24,6 +24,9 @@ import (
 
 	"github.com/alecthomas/kong"
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
+
+	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 
 	pkgv1 "github.com/crossplane/crossplane/apis/v2/pkg/v1"
 )
@@ -124,5 +127,95 @@ func TestEngineFlagsAfterApplyIgnoresResolved(t *testing.T) {
 	}
 	if stderr.Len() != 0 {
 		t.Errorf("AfterApply(...) with a resolver-sourced network: want no warning, got %q", stderr.String())
+	}
+}
+
+func TestEngineFlagsRenderFlags(t *testing.T) {
+	type want struct {
+		flags []string
+	}
+
+	cases := map[string]struct {
+		reason string
+		flags  EngineFlags
+		want   want
+	}{
+		"NoFeatures": {
+			reason: "Without features enabled render should run with no extra flags.",
+		},
+		"FunctionControlledDeletion": {
+			reason: "Function-controlled deletion should run render with --enable-function-controlled-deletion.",
+			flags:  EngineFlags{FunctionControlledDeletion: true},
+			want:   want{flags: []string{"--enable-function-controlled-deletion"}},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if diff := cmp.Diff(tc.want.flags, tc.flags.renderFlags()); diff != "" {
+				t.Errorf("\n%s\nrenderFlags(): -want, +got:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}
+
+func TestEngineFlagsNoFunctionControlledDeletionFlag(t *testing.T) {
+	// Function-controlled deletion only applies to XRs, so commands that embed
+	// EngineFlags, like operation render, mustn't get a flag for it.
+	var cli struct {
+		Render struct {
+			EngineFlags `prefix:""`
+		} `cmd:""`
+	}
+	parser, err := kong.New(&cli, kong.Vars{"session_id_help": "Session ID."}, kong.Exit(func(int) {}), kong.Writers(&bytes.Buffer{}, &bytes.Buffer{}))
+	if err != nil {
+		t.Fatalf("kong.New(...): %v", err)
+	}
+	if _, err := parser.Parse([]string{"render", "--enable-function-controlled-deletion"}); err == nil {
+		t.Errorf("Parse(--enable-function-controlled-deletion): want an unknown flag error, got nil")
+	}
+}
+
+func TestNewEngineFromFlags(t *testing.T) {
+	type want struct {
+		engine Engine
+	}
+
+	cases := map[string]struct {
+		reason string
+		flags  EngineFlags
+		want   want
+	}{
+		"LocalFunctionControlledDeletion": {
+			reason: "A local engine should run render with the flags for the enabled features.",
+			flags:  EngineFlags{CrossplaneBinary: "/crossplane", SessionID: "s", FunctionControlledDeletion: true},
+			want: want{engine: &localRenderEngine{
+				BinaryPath: "/crossplane",
+				session:    "s",
+				flags:      []string{"--enable-function-controlled-deletion"},
+			}},
+		},
+		"DockerFunctionControlledDeletion": {
+			reason: "A Docker engine should run render with the flags for the enabled features.",
+			flags:  EngineFlags{CrossplaneImage: "img", CrossplaneDockerNetwork: "net", SessionID: "s", FunctionControlledDeletion: true},
+			want: want{engine: &dockerRenderEngine{
+				image:   "img",
+				network: "net",
+				session: "s",
+				flags:   []string{"--enable-function-controlled-deletion"},
+			}},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := NewEngineFromFlags(&tc.flags, logging.NewNopLogger())
+			if diff := cmp.Diff(tc.want.engine, got,
+				cmp.AllowUnexported(localRenderEngine{}, dockerRenderEngine{}),
+				cmpopts.IgnoreFields(dockerRenderEngine{}, "log"),
+			); diff != "" {
+				t.Errorf("\n%s\nNewEngineFromFlags(...): -want, +got:\n%s", tc.reason, diff)
+			}
+		})
 	}
 }

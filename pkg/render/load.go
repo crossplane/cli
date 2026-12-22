@@ -182,7 +182,13 @@ func LoadRequiredResources(fs afero.Fs, file string) ([]unstructured.Unstructure
 	return resources, nil
 }
 
-// LoadObservedResources from a stream of YAML manifests.
+// OutputGroup is the API group of the documents render adds to its output,
+// like Results, Context and DeletedResources.
+const OutputGroup = "render.crossplane.io"
+
+// LoadObservedResources from a stream of YAML manifests. It skips the
+// documents render adds to its output, like Results and DeletedResources, so
+// render's output can be passed back as observed resources.
 func LoadObservedResources(fs afero.Fs, file string) ([]composed.Unstructured, error) {
 	stream, err := LoadYAMLStream(fs, file)
 	if err != nil {
@@ -194,6 +200,10 @@ func LoadObservedResources(fs afero.Fs, file string) ([]composed.Unstructured, e
 		cd := composed.New()
 		if err := yaml.Unmarshal(y, cd); err != nil {
 			return nil, errors.Wrap(err, "cannot parse YAML composed resource manifest")
+		}
+
+		if cd.GroupVersionKind().Group == OutputGroup {
+			continue
 		}
 
 		observed = append(observed, *cd)

@@ -109,6 +109,21 @@ type EngineFlags struct {
 	CrossplaneBinary        string `help:"Path to a local crossplane binary to use instead of Docker. Ignores --crossplane-docker-network."                                                                                                                                                                                         placeholder:"PATH"                                                                                                type:"existingfile"       xor:"crossplane-selector"`
 	CrossplaneDockerNetwork string `env:"CROSSPLANE_DOCKER_NETWORK"                                                                                                                                                                                                                                                                 help:"The docker network to start the crossplane container in (also $$${env}). Ignored with --crossplane-binary."`
 	SessionID               string `help:"${session_id_help=Session ID to apply as the render.crossplane.io/session label on Docker containers and networks that render creates. Defaults to a random per-process ID. A supplied ID isn't leased, so if render exits without cleaning up, later runs don't reclaim its resources.}" placeholder:"ID"`
+
+	// FunctionControlledDeletion passes --enable-function-controlled-deletion
+	// to crossplane internal render. It's kong:"-" so that operation render,
+	// which also embeds EngineFlags, doesn't get a flag that only applies to
+	// XRs. The XR render command has its own flag and sets this field.
+	FunctionControlledDeletion bool `kong:"-"`
+}
+
+// renderFlags returns the flags to run crossplane internal render with.
+func (f *EngineFlags) renderFlags() []string {
+	var flags []string
+	if f.FunctionControlledDeletion {
+		flags = append(flags, "--enable-function-controlled-deletion")
+	}
+	return flags
 }
 
 // AfterApply warns when --crossplane-docker-network is passed on the command
@@ -133,10 +148,10 @@ func (f *EngineFlags) AfterApply(k *kong.Context) error {
 // using the resolved image reference.
 func NewEngineFromFlags(f *EngineFlags, log logging.Logger) Engine {
 	if f.CrossplaneBinary != "" {
-		return &localRenderEngine{BinaryPath: f.CrossplaneBinary, session: f.SessionID}
+		return &localRenderEngine{BinaryPath: f.CrossplaneBinary, session: f.SessionID, flags: f.renderFlags()}
 	}
 
-	return &dockerRenderEngine{image: CrossplaneImageFromFlags(f), network: f.CrossplaneDockerNetwork, session: f.SessionID, log: log}
+	return &dockerRenderEngine{image: CrossplaneImageFromFlags(f), network: f.CrossplaneDockerNetwork, session: f.SessionID, flags: f.renderFlags(), log: log}
 }
 
 // CrossplaneImageFromFlags returns the image reference the Docker engine pulls.

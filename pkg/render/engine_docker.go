@@ -63,6 +63,8 @@ type dockerRenderEngine struct {
 	// session is the render session ID applied to the containers and network
 	// this engine creates. When empty, the per-process session ID is used.
 	session string
+	// flags are extra flags for crossplane internal render.
+	flags []string
 
 	log logging.Logger
 
@@ -203,7 +205,7 @@ func (e *dockerRenderEngine) Render(ctx context.Context, req *renderv1alpha1.Ren
 	}
 
 	opts := []docker.RunContainerOption{
-		docker.RunWithCommand([]string{"internal", "render"}),
+		docker.RunWithCommand(append([]string{"internal", "render"}, e.flags...)),
 		docker.RunWithStdin(data),
 		// Let the container access any functions running in development mode on
 		// the host.

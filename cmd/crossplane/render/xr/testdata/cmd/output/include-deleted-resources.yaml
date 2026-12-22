@@ -1,0 +1,28 @@
+---
+apiVersion: nop.example.org/v1alpha1
+kind: XNopResource
+metadata:
+  name: test-render
+spec:
+  crossplane:
+    resourceRefs: these are the resource refs
+---
+apiVersion: render.crossplane.io/v1beta1
+kind: DeletedResource
+resource:
+  apiVersion: example.org/v1alpha1
+  kind: ComposedResource
+  metadata:
+    annotations:
+      crossplane.io/composition-resource-name: resource-a
+    name: composed-second
+---
+apiVersion: render.crossplane.io/v1beta1
+kind: DeletedResource
+resource:
+  apiVersion: example.org/v1alpha1
+  kind: ComposedResource
+  metadata:
+    annotations:
+      crossplane.io/composition-resource-name: resource-b
+    name: composed-first

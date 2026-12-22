@@ -40,8 +40,7 @@ gitlab/
 # ignore AI tools settings/config
 /.claude
 /.kiro
-CLAUDE.md
-AGENTS.md
+CLAUDE.local.md
 
 # Ignore local dev environment variables
 .env

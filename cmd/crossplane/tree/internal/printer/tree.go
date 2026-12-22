@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/pkg/resource"
 	"github.com/crossplane/cli/v2/pkg/symbols"
 )
@@ -79,7 +80,7 @@ func walkResourceTree(root *resource.Resource, visit func(r *resource.Resource, 
 			childPrefix += symbols.TreePipe
 		}
 
-		fmt.Fprintf(&name, "%s/%s", item.resource.Unstructured.GetKind(), item.resource.Unstructured.GetName())
+		name.WriteString(objref.FromUnstructured(&item.resource.Unstructured).KindName())
 
 		// Append the namespace if it's not empty
 		if item.resource.Unstructured.GetNamespace() != "" {

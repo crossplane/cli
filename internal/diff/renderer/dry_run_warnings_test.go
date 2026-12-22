@@ -6,10 +6,10 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	tu "github.com/crossplane/cli/v2/internal/diff/testutils"
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 const (
@@ -21,19 +21,19 @@ const (
 // with the cluster's explanation detail.
 func unverifiedAddition(kind, name, namespace string, reason dt.DryRunSkipReason, detail string) *dt.ResourceDiff {
 	return &dt.ResourceDiff{
-		Gvk:          schema.GroupVersionKind{Group: "example.org", Version: "v1", Kind: kind},
-		Namespace:    namespace,
-		ResourceName: name,
-		DiffType:     dt.DiffTypeAdded,
-		DryRun:       &dt.DryRunInfo{SkipReason: reason, Detail: detail},
+		Group: "example.org", Version: "v1", Kind: kind,
+		Namespace: namespace,
+		Name:      name,
+		DiffType:  dt.DiffTypeAdded,
+		DryRun:    &dt.DryRunInfo{SkipReason: reason, Detail: detail},
 	}
 }
 
 // diffMap keys diffs the way the diff calculator does.
-func diffMap(diffs ...*dt.ResourceDiff) map[string]*dt.ResourceDiff {
-	out := make(map[string]*dt.ResourceDiff, len(diffs))
+func diffMap(diffs ...*dt.ResourceDiff) map[objref.Ref]*dt.ResourceDiff {
+	out := make(map[objref.Ref]*dt.ResourceDiff, len(diffs))
 	for _, d := range diffs {
-		out[d.GetDiffKey()] = d
+		out[d.Ref] = d
 	}
 
 	return out

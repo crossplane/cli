@@ -253,7 +253,7 @@ type assembler struct {
 	errors   []Error
 	// listed holds, per resource, the unredacted changes already planned,
 	// so a change two inputs reach identically is listed once.
-	listed map[string][]listedChange
+	listed map[objref.Ref][]listedChange
 }
 
 type listedChange struct {
@@ -266,7 +266,7 @@ type listedChange struct {
 }
 
 func newAssembler(provider *ProviderPlans, keep func(*unstructured.Unstructured) bool) *assembler {
-	return &assembler{provider: provider, keep: keep, plans: []*plan.ResourcePlan{}, listed: map[string][]listedChange{}}
+	return &assembler{provider: provider, keep: keep, plans: []*plan.ResourcePlan{}, listed: map[objref.Ref][]listedChange{}}
 }
 
 // addComposite adds c with the live health h the engine read for it.
@@ -283,13 +283,13 @@ func (a *assembler) addComposite(c CompositeResult, h dt.CompositeHealth) {
 func (a *assembler) unhealthy(run health.Run) {
 	planned := map[objref.Key]bool{}
 	for _, p := range a.plans {
-		planned[objref.KeyOf(p.APIVersion, p.Kind, p.Namespace, p.Name)] = true
+		planned[p.ResourceRef().Ref().Key()] = true
 	}
 
 	for i, owned := range run.Owned {
 		for _, j := range owned {
 			r := a.composed[i][j]
-			if planned[objref.KeyOf(r.APIVersion, r.Kind, r.Namespace, r.Name)] {
+			if planned[objref.FromObjectReference(r.ObjectReference).Key()] {
 				continue
 			}
 			u := UnhealthyResource{Ref: resourceRef(r.ObjectReference), Health: r.Health}
@@ -307,9 +307,9 @@ func (a *assembler) unhealthy(run health.Run) {
 func (a *assembler) run() health.Run {
 	cs := make([]health.Composite, len(a.composites))
 	for i, c := range a.composites {
-		cs[i] = health.Composite{Key: healthKey(c.Ref), Health: c.Health}
+		cs[i] = health.Composite{Key: c.Ref.Ref().Key(), Health: c.Health}
 		for _, r := range a.composed[i] {
-			cs[i].Composed = append(cs[i].Composed, health.Item{ID: objref.KeyOf(r.APIVersion, r.Kind, r.Namespace, r.Name), Health: r.Health})
+			cs[i].Composed = append(cs[i].Composed, health.Item{ID: objref.FromObjectReference(r.ObjectReference).Key(), Health: r.Health})
 		}
 	}
 	return health.Build(cs, planItems(a.plans))
@@ -318,7 +318,7 @@ func (a *assembler) run() health.Run {
 // addDiffs adds a plan per diff, in the structured renderer's canonical order.
 // It reports whether a provider plan changed any of them, which the engine's
 // verdict alone does not show.
-func (a *assembler) addDiffs(diffs map[string]*dt.ResourceDiff, composite *plan.ResourceRef) bool {
+func (a *assembler) addDiffs(diffs map[objref.Ref]*dt.ResourceDiff, composite *plan.ResourceRef) bool {
 	changed := false
 	for _, d := range slices.SortedFunc(maps.Values(diffs), diffOrder) {
 		changed = a.addDiff(d, composite) || changed
@@ -333,7 +333,7 @@ func (a *assembler) addDiffs(diffs map[string]*dt.ResourceDiff, composite *plan.
 // listed, as the structured renderer's flat view lists them. It reports
 // whether the merged plan is a change, listed or not.
 func (a *assembler) addDiff(d *dt.ResourceDiff, composite *plan.ResourceRef) bool {
-	key := d.GetDiffKey()
+	key := d.Ref
 	p := merge(d, resourcePlan(d), a.provider.For(d), a.keep)
 	if p == nil {
 		return false
@@ -353,7 +353,7 @@ func (a *assembler) addDiff(d *dt.ResourceDiff, composite *plan.ResourceRef) boo
 	// Redacted after the duplicate check, so two Secrets differing only in
 	// their redacted values are not mistaken for one change.
 	p.Before, p.After = redactViews(p.Before, p.After, p.Changes)
-	p.Changes = plan.RedactSecretChanges(d.Gvk, p.Changes)
+	p.Changes = plan.RedactSecretChanges(d.GroupVersionKind, p.Changes)
 	a.plans = append(a.plans, p)
 
 	return changed
@@ -463,10 +463,10 @@ func (a *assembler) result(warnings []dt.OutputWarning) Result {
 // on whether any field changes remain.
 func resourcePlan(d *dt.ResourceDiff) *plan.ResourcePlan {
 	p := &plan.ResourcePlan{
-		APIVersion: d.Gvk.GroupVersion().String(),
-		Kind:       d.Gvk.Kind,
-		// ResourceName carries the "(generated)" display name.
-		Name:      d.ResourceName,
+		APIVersion: d.GroupVersionKind.GroupVersion().String(),
+		Kind:       d.Kind,
+		// Name carries the "(generated)" display name.
+		Name:      d.Name,
 		Namespace: d.Namespace,
 		DryRun:    verification(d.DryRun),
 		// The views the changes are diffed from. Clean is nil for an equal
@@ -527,14 +527,14 @@ func object(u *unstructured.Unstructured) map[string]any {
 // then the full key.
 func diffOrder(a, b *dt.ResourceDiff) int {
 	return cmp.Or(
-		cmp.Compare(a.Gvk.Kind, b.Gvk.Kind),
-		cmp.Compare(a.ResourceName, b.ResourceName),
-		cmp.Compare(a.GetDiffKey(), b.GetDiffKey()),
+		cmp.Compare(a.Kind, b.Kind),
+		cmp.Compare(a.Name, b.Name),
+		cmp.Compare(a.DiffKey(), b.DiffKey()),
 	)
 }
 
 func resourceRef(o corev1.ObjectReference) plan.ResourceRef {
-	return plan.ResourceRef{APIVersion: o.APIVersion, Kind: o.Kind, Name: o.Name, Namespace: o.Namespace}
+	return plan.ResourceRefOf(objref.FromObjectReference(o))
 }
 
 func verification(d *dt.DryRunInfo) *plan.Verification {

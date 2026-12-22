@@ -29,6 +29,7 @@ import (
 	xpfieldpath "github.com/crossplane/crossplane-runtime/v2/pkg/fieldpath"
 
 	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/objref"
 )
 
 // Action is what applying a resource would do.
@@ -170,6 +171,17 @@ func (p *ResourcePlan) GroupVersionKind() schema.GroupVersionKind {
 // ResourceRef returns the plan's resource identity.
 func (p *ResourcePlan) ResourceRef() ResourceRef {
 	return ResourceRef{APIVersion: p.APIVersion, Kind: p.Kind, Name: p.Name, Namespace: p.Namespace}
+}
+
+// Ref returns r as an objref.Ref.
+func (r ResourceRef) Ref() objref.Ref {
+	return objref.RefOf(r.APIVersion, r.Kind, r.Namespace, r.Name)
+}
+
+// ResourceRefOf returns the ResourceRef of ref.
+func ResourceRefOf(ref objref.Ref) ResourceRef {
+	apiVersion, kind := ref.ToAPIVersionAndKind()
+	return ResourceRef{APIVersion: apiVersion, Kind: kind, Name: ref.Name, Namespace: ref.Namespace}
 }
 
 // ServerManagedMetadata lists the metadata fields the API server sets and

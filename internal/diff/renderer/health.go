@@ -5,8 +5,6 @@ import (
 	"io"
 	"strings"
 
-	corev1 "k8s.io/api/core/v1"
-
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
@@ -14,34 +12,19 @@ import (
 	"github.com/crossplane/cli/v2/internal/objref"
 )
 
-// refKey identifies ref across API versions.
-func refKey(ref corev1.ObjectReference) objref.Key {
-	return objref.KeyOf(ref.APIVersion, ref.Kind, ref.Namespace, ref.Name)
-}
-
-// diffKey identifies d's resource across API versions.
-func diffKey(d *dt.ResourceDiff) objref.Key {
-	return objref.KeyOf(d.Gvk.GroupVersion().String(), d.Gvk.Kind, d.Namespace, d.ResourceName)
-}
-
-// refName returns how the diff list names ref, e.g. "Bucket/my-bucket".
-func refName(ref corev1.ObjectReference) string {
-	return ref.Kind + "/" + ref.Name
-}
-
 // ownedBlock returns the lines listing the resources of h.Composed at the
 // indexes in owned, the unhealthy ones its entry lists in the run's health,
 // that have no changes in diffs, or nil when there is nothing. A resource a
 // nested composite composes is nested under that composite, as in plan
 // output.
-func ownedBlock(h dt.CompositeHealth, owned []int, diffs map[string]*dt.ResourceDiff, full bool) []string {
+func ownedBlock(h dt.CompositeHealth, owned []int, diffs map[objref.Ref]*dt.ResourceDiff, full bool) []string {
 	listed := listedDiffs(diffs)
 
 	var items []health.Item
 
 	for _, j := range owned {
 		r := h.Composed[j]
-		if listed[refKey(r.ObjectReference)] != "" {
+		if listed[objref.FromObjectReference(r.ObjectReference).Key()] != "" {
 			continue
 		}
 
@@ -53,12 +36,12 @@ func ownedBlock(h dt.CompositeHealth, owned []int, diffs map[string]*dt.Resource
 
 // listedDiffs returns, by key, how the diff list names each resource in diffs
 // with changes.
-func listedDiffs(diffs map[string]*dt.ResourceDiff) map[objref.Key]string {
+func listedDiffs(diffs map[objref.Ref]*dt.ResourceDiff) map[objref.Key]string {
 	listed := map[objref.Key]string{}
 
 	for _, d := range diffs {
 		if d.DiffType != dt.DiffTypeEqual {
-			listed[diffKey(d)] = getKindName(d)
+			listed[d.Key()] = d.KindName()
 		}
 	}
 
@@ -67,9 +50,9 @@ func listedDiffs(diffs map[string]*dt.ResourceDiff) map[objref.Key]string {
 
 // blockItem returns r as an item of an unhealthy block.
 func blockItem(r dt.ResourceHealth) health.Item {
-	it := health.Item{ID: refKey(r.ObjectReference), Name: refName(r.ObjectReference), Health: r.Health}
+	it := health.Item{ID: objref.FromObjectReference(r.ObjectReference).Key(), Name: objref.FromObjectReference(r.ObjectReference).KindName(), Health: r.Health}
 	if r.Via != nil {
-		it.Via, it.ViaName = refKey(*r.Via), refName(*r.Via)
+		it.Via, it.ViaName = objref.FromObjectReference(*r.Via).Key(), objref.FromObjectReference(*r.Via).KindName()
 	}
 
 	return it

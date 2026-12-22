@@ -49,6 +49,7 @@ import (
 	tu "github.com/crossplane/cli/v2/internal/diff/testutils"
 	"github.com/crossplane/cli/v2/internal/diff/types"
 	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/pkg/render"
 )
 
@@ -1666,7 +1667,7 @@ func TestDefaultCompDiffProcessor_partitionXRsByUpdatePolicy(t *testing.T) {
 			var gotRepointing []string
 
 			for _, xr := range kept {
-				if repointing[dt.MakeDiffKeyFromResource(xr)] {
+				if repointing[objref.FromUnstructured(xr)] {
 					gotRepointing = append(gotRepointing, xr.GetName())
 				}
 			}
@@ -1678,7 +1679,7 @@ func TestDefaultCompDiffProcessor_partitionXRsByUpdatePolicy(t *testing.T) {
 			gotUnresolved := make(map[string]error)
 
 			for _, xr := range kept {
-				if u, ok := unresolved[dt.MakeDiffKeyFromResource(xr)]; ok && u.err != nil {
+				if u, ok := unresolved[objref.FromUnstructured(xr)]; ok && u.err != nil {
 					gotUnresolved[xr.GetName()] = u.err
 				}
 			}
@@ -1718,6 +1719,7 @@ func TestDefaultCompDiffProcessor_buildImpactAnalysis(t *testing.T) {
 
 	modified := &dt.ResourceDiff{DiffType: dt.DiffTypeModified}
 	equal := &dt.ResourceDiff{DiffType: dt.DiffTypeEqual}
+	bucket := objref.RefOf("example.org/v1", "Bucket", "", "my-bucket")
 
 	tests := map[string]struct {
 		keep        func(*un.Unstructured) bool
@@ -1750,11 +1752,11 @@ func TestDefaultCompDiffProcessor_buildImpactAnalysis(t *testing.T) {
 			wantSummary: dt.AffectedResourcesSummary{Total: 1, WithErrors: 1},
 		},
 		"Changed": {
-			result: &XRDiffResult{Diffs: map[string]*dt.ResourceDiff{"Bucket/my-bucket": modified}},
+			result: &XRDiffResult{Diffs: map[objref.Ref]*dt.ResourceDiff{bucket: modified}},
 			wantImpact: dt.XRImpact{
 				ObjectReference: ref,
 				Status:          dt.XRStatusChanged,
-				Diffs:           map[string]*dt.ResourceDiff{"Bucket/my-bucket": modified},
+				Diffs:           map[objref.Ref]*dt.ResourceDiff{bucket: modified},
 			},
 			wantSummary: dt.AffectedResourcesSummary{Total: 1, WithChanges: 1},
 		},
@@ -1763,17 +1765,17 @@ func TestDefaultCompDiffProcessor_buildImpactAnalysis(t *testing.T) {
 			wantSummary: dt.AffectedResourcesSummary{Total: 1, Unchanged: 1},
 		},
 		"UnchangedCarriesNoDiffsByDefault": {
-			result:      &XRDiffResult{Diffs: map[string]*dt.ResourceDiff{"Bucket/my-bucket": equal}},
+			result:      &XRDiffResult{Diffs: map[objref.Ref]*dt.ResourceDiff{bucket: equal}},
 			wantImpact:  dt.XRImpact{ObjectReference: ref, Status: dt.XRStatusUnchanged},
 			wantSummary: dt.AffectedResourcesSummary{Total: 1, Unchanged: 1},
 		},
 		"UnchangedCarriesKeptEqualDiffs": {
 			keep:   func(*un.Unstructured) bool { return true },
-			result: &XRDiffResult{Diffs: map[string]*dt.ResourceDiff{"Bucket/my-bucket": equal}},
+			result: &XRDiffResult{Diffs: map[objref.Ref]*dt.ResourceDiff{bucket: equal}},
 			wantImpact: dt.XRImpact{
 				ObjectReference: ref,
 				Status:          dt.XRStatusUnchanged,
-				Diffs:           map[string]*dt.ResourceDiff{"Bucket/my-bucket": equal},
+				Diffs:           map[objref.Ref]*dt.ResourceDiff{bucket: equal},
 			},
 			wantSummary: dt.AffectedResourcesSummary{Total: 1, Unchanged: 1},
 		},
@@ -1783,7 +1785,7 @@ func TestDefaultCompDiffProcessor_buildImpactAnalysis(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			results := map[string]*XRDiffResult{}
 			if tt.result != nil {
-				results[dt.MakeDiffKeyFromResource(xr)] = tt.result
+				results[resultKey(xr)] = tt.result
 			}
 
 			p := &DefaultCompDiffProcessor{config: ProcessorConfig{KeepEqualDiffs: tt.keep}}
@@ -1886,12 +1888,12 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_RevisionName(t *testing.T) {
 			processor := &DefaultCompDiffProcessor{
 				definitionClient: tu.NewMockDefinitionClient().WithV2XRDForXR().Build(),
 				xrProc: &tu.MockDiffProcessor{
-					DiffSingleResourceFn: func(ctx context.Context, _ *un.Unstructured, provider types.CompositionProvider) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
+					DiffSingleResourceFn: func(ctx context.Context, _ *un.Unstructured, provider types.CompositionProvider) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
 						var err error
 
 						got, err = provider(ctx, rendered)
 
-						return map[string]*dt.ResourceDiff{}, types.RenderedResources{}, err
+						return map[objref.Ref]*dt.ResourceDiff{}, types.RenderedResources{}, err
 					},
 				},
 				config: ProcessorConfig{Logger: tu.TestLogger(t, false), IncludeManual: true},
@@ -1900,7 +1902,7 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_RevisionName(t *testing.T) {
 			comp := tu.NewComposition("comp").WithCompositeTypeRef("example.org/v1", "XResource").WithPipelineMode().Build()
 			results := processor.collectXRDiffs(t.Context(), []*un.Unstructured{tt.xr}, comp, tt.revisionName, revisionLabels, nil, nil, nil)
 
-			if err := results[dt.MakeDiffKeyFromResource(tt.xr)].Error; err != nil {
+			if err := results[resultKey(tt.xr)].Error; err != nil {
 				t.Fatalf("%s\ncollectXRDiffs(): unexpected error: %v", tt.reason, err)
 			}
 
@@ -1926,27 +1928,27 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_PerXR(t *testing.T) {
 	slow := tu.NewResource("example.org/v1", "XResource", "slow").Build()
 	fast := tu.NewResource("example.org/v1", "XResource", "fast").Build()
 	failing := tu.NewResource("example.org/v1", "XResource", "failing").Build()
-	diff := &dt.ResourceDiff{ResourceName: "cm", DiffType: dt.DiffTypeAdded}
+	diff := &dt.ResourceDiff{Name: "cm", DiffType: dt.DiffTypeAdded}
 
 	var hooked []string
 	processor := &DefaultCompDiffProcessor{
 		definitionClient: tu.NewMockDefinitionClient().WithV2XRDForXR().Build(),
 		xrProc: &tu.MockDiffProcessor{
-			DiffSingleResourceFn: func(ctx context.Context, xr *un.Unstructured, _ types.CompositionProvider) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
+			DiffSingleResourceFn: func(ctx context.Context, xr *un.Unstructured, _ types.CompositionProvider) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
 				if xr.GetName() == "slow" {
 					<-ctx.Done()
 					return nil, types.RenderedResources{}, ctx.Err()
 				}
-				return map[string]*dt.ResourceDiff{xr.GetName(): diff}, types.RenderedResources{}, nil
+				return map[objref.Ref]*dt.ResourceDiff{objref.FromUnstructured(xr): diff}, types.RenderedResources{}, nil
 			},
 		},
 		config: ProcessorConfig{
 			Logger:    tu.TestLogger(t, false),
 			XRTimeout: 50 * time.Millisecond,
-			AfterXRDiff: func(_ context.Context, diffs map[string]*dt.ResourceDiff) error {
-				for name := range diffs {
-					hooked = append(hooked, name)
-					if name == "failing" {
+			AfterXRDiff: func(_ context.Context, diffs map[objref.Ref]*dt.ResourceDiff) error {
+				for key := range diffs {
+					hooked = append(hooked, key.Name)
+					if key.Name == "failing" {
 						return errors.New("plan failed")
 					}
 				}
@@ -1960,7 +1962,7 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_PerXR(t *testing.T) {
 
 	got := map[string]string{}
 	for _, xr := range []*un.Unstructured{slow, fast, failing} {
-		r := results[dt.MakeDiffKeyFromResource(xr)]
+		r := results[resultKey(xr)]
 		if r.Error != nil {
 			if len(r.Diffs) != 0 {
 				t.Errorf("collectXRDiffs(): failed composite %s carries diffs", xr.GetName())
@@ -2228,7 +2230,7 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRCompositionLookup(t *te
 				compositionRequests := make([]string, 0)
 
 				mockXRProc := &tu.MockDiffProcessor{
-					DiffSingleResourceFn: func(ctx context.Context, res *un.Unstructured, compositionProvider types.CompositionProvider) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
+					DiffSingleResourceFn: func(ctx context.Context, res *un.Unstructured, compositionProvider types.CompositionProvider) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
 						// For the root XR, test what composition is returned
 						comp, err := compositionProvider(ctx, res)
 						if err != nil {
@@ -2246,7 +2248,7 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRCompositionLookup(t *te
 
 						compositionRequests = append(compositionRequests, fmt.Sprintf("%s/%s->%s", nestedXR.GetKind(), nestedXR.GetName(), nestedComp.Composition.GetName()))
 
-						return make(map[string]*dt.ResourceDiff), types.RenderedResources{}, nil
+						return make(map[objref.Ref]*dt.ResourceDiff), types.RenderedResources{}, nil
 					},
 				}
 
@@ -2551,10 +2553,10 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_NestedXRRunComposition(t *testi
 					}).
 					Build(),
 				xrProc: &tu.MockDiffProcessor{
-					DiffSingleResourceFn: func(ctx context.Context, _ *un.Unstructured, provider types.CompositionProvider) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
+					DiffSingleResourceFn: func(ctx context.Context, _ *un.Unstructured, provider types.CompositionProvider) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
 						got, gotErr = provider(ctx, tc.args.nested)
 
-						return map[string]*dt.ResourceDiff{}, types.RenderedResources{}, gotErr
+						return map[objref.Ref]*dt.ResourceDiff{}, types.RenderedResources{}, gotErr
 					},
 				},
 				config: ProcessorConfig{Logger: tu.TestLogger(t, false)},
@@ -2624,12 +2626,12 @@ func TestDefaultCompDiffProcessor_DiffComposition_ReportErrorOutput(t *testing.T
 
 	// Create mock XR processor that fails for one XR
 	mockXRProc := &tu.MockDiffProcessor{
-		DiffSingleResourceFn: func(_ context.Context, res *un.Unstructured, _ types.CompositionProvider) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
+		DiffSingleResourceFn: func(_ context.Context, res *un.Unstructured, _ types.CompositionProvider) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
 			if res.GetName() == "fail-xr" {
 				return nil, types.RenderedResources{}, fmt.Errorf("render pipeline failed: function timeout")
 			}
 
-			return make(map[string]*dt.ResourceDiff), types.RenderedResources{}, nil
+			return make(map[objref.Ref]*dt.ResourceDiff), types.RenderedResources{}, nil
 		},
 	}
 
@@ -2702,8 +2704,8 @@ func TestDefaultCompDiffProcessor_DiffComposition_LateWarningsReachStructuredOut
 	advisories := NewAdvisoryCollector(&stderr)
 
 	mockXRProc := &tu.MockDiffProcessor{
-		DiffSingleResourceFn: func(context.Context, *un.Unstructured, types.CompositionProvider) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
-			return map[string]*dt.ResourceDiff{}, types.RenderedResources{}, nil
+		DiffSingleResourceFn: func(context.Context, *un.Unstructured, types.CompositionProvider) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
+			return map[objref.Ref]*dt.ResourceDiff{}, types.RenderedResources{}, nil
 		},
 		// Stands in for the leftover-container advisory raised from the function provider's teardown,
 		// which reaches comp through DefaultCompDiffProcessor.Cleanup -> xrProc.Cleanup.
@@ -2759,8 +2761,8 @@ func newCompProcessorForTest(t *testing.T, compClient xp.CompositionClient, incl
 	config.SetDefaultFactories()
 
 	mockXR := &tu.MockDiffProcessor{
-		DiffSingleResourceFn: func(context.Context, *un.Unstructured, types.CompositionProvider) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
-			return map[string]*dt.ResourceDiff{}, types.RenderedResources{}, nil
+		DiffSingleResourceFn: func(context.Context, *un.Unstructured, types.CompositionProvider) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
+			return map[objref.Ref]*dt.ResourceDiff{}, types.RenderedResources{}, nil
 		},
 	}
 
@@ -3449,7 +3451,7 @@ func TestDefaultCompDiffProcessor_processSingleComposition_PinnedXRWithChangedFu
 			proc.xrProc = &tu.MockDiffProcessor{
 				ResolveCompositeFn: resolveComposite,
 				// Like the real one, the provider is handed the effective composite.
-				DiffSingleResourceFn: func(ctx context.Context, xr *un.Unstructured, provider types.CompositionProvider) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
+				DiffSingleResourceFn: func(ctx context.Context, xr *un.Unstructured, provider types.CompositionProvider) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
 					composite, err := resolveComposite(ctx, xr)
 					if err != nil {
 						return nil, types.RenderedResources{}, err
@@ -3465,7 +3467,7 @@ func TestDefaultCompDiffProcessor_processSingleComposition_PinnedXRWithChangedFu
 						gotPipeline = append(gotPipeline, step.FunctionRef.Name)
 					}
 
-					return map[string]*dt.ResourceDiff{}, types.RenderedResources{}, nil
+					return map[objref.Ref]*dt.ResourceDiff{}, types.RenderedResources{}, nil
 				},
 			}
 
@@ -3559,7 +3561,7 @@ func TestDefaultCompDiffProcessor_processSingleComposition_PinnedBackingXROfFilt
 
 			return synced, nil
 		},
-		DiffSingleResourceFn: func(ctx context.Context, xr *un.Unstructured, provider types.CompositionProvider) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
+		DiffSingleResourceFn: func(ctx context.Context, xr *un.Unstructured, provider types.CompositionProvider) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
 			resolved, err := provider(ctx, xr)
 			if err != nil {
 				return nil, types.RenderedResources{}, err
@@ -3567,7 +3569,7 @@ func TestDefaultCompDiffProcessor_processSingleComposition_PinnedBackingXROfFilt
 
 			rendered[xr.GetName()] = resolved.RevisionName
 
-			return map[string]*dt.ResourceDiff{}, types.RenderedResources{}, nil
+			return map[objref.Ref]*dt.ResourceDiff{}, types.RenderedResources{}, nil
 		},
 	}
 
@@ -3652,7 +3654,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_RenderOverlaps(t *testing.T) {
 	shared := func(v string) *dt.ResourceDiff {
 		obj := tu.NewResource("example.org/v1", "Bucket", "shared").WithSpecField("v", v).Build()
 		return &dt.ResourceDiff{
-			Gvk: obj.GroupVersionKind(), ResourceName: "shared", DiffType: dt.DiffTypeAdded,
+			GroupVersionKind: obj.GroupVersionKind(), Name: "shared", DiffType: dt.DiffTypeAdded,
 			Desired: dt.ResourceViews{Raw: obj, Clean: obj},
 		}
 	}
@@ -3661,7 +3663,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_RenderOverlaps(t *testing.T) {
 	}
 	self := func(res *un.Unstructured) *dt.ResourceDiff {
 		return &dt.ResourceDiff{
-			Gvk: res.GroupVersionKind(), Namespace: res.GetNamespace(), ResourceName: res.GetName(), DiffType: dt.DiffTypeEqual,
+			GroupVersionKind: res.GroupVersionKind(), Namespace: res.GetNamespace(), Name: res.GetName(), DiffType: dt.DiffTypeEqual,
 			Current: dt.ResourceViews{Raw: res, Clean: res}, Desired: dt.ResourceViews{Raw: res, Clean: res},
 		}
 	}
@@ -3673,7 +3675,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_RenderOverlaps(t *testing.T) {
 		clean.SetOwnerReferences(nil)
 
 		return &dt.ResourceDiff{
-			Gvk: obj.GroupVersionKind(), ResourceName: "shared", DiffType: typ,
+			GroupVersionKind: obj.GroupVersionKind(), Name: "shared", DiffType: typ,
 			Current: dt.ResourceViews{Raw: obj, Clean: clean}, Desired: dt.ResourceViews{Raw: obj, Clean: clean},
 		}
 	}
@@ -3758,15 +3760,15 @@ func TestDefaultCompDiffProcessor_DiffComposition_RenderOverlaps(t *testing.T) {
 			var rendered []string
 
 			proc := NewCompDiffProcessor(&tu.MockDiffProcessor{
-				DiffSingleResourceFn: func(_ context.Context, res *un.Unstructured, _ types.CompositionProvider) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
+				DiffSingleResourceFn: func(_ context.Context, res *un.Unstructured, _ types.CompositionProvider) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
 					rendered = append(rendered, res.GetName())
-					out := map[string]*dt.ResourceDiff{}
+					out := map[objref.Ref]*dt.ResourceDiff{}
 					for _, d := range append([]*dt.ResourceDiff{self(res)}, tc.renders[res.GetName()]...) {
-						out[d.GetDiffKey()] = d
+						out[d.Ref] = d
 					}
 					var unchanged types.RenderedResources
 					for _, d := range tc.unchanged[res.GetName()] {
-						unchanged.AddUnchanged(d.GetDiffKey(), d)
+						unchanged.AddUnchanged(d.Ref, d)
 					}
 					return out, unchanged, nil
 				},
@@ -3854,17 +3856,17 @@ func TestDefaultCompDiffProcessor_DiffComposition_Health(t *testing.T) {
 			comp := tu.NewComposition("test-composition").WithCompositeTypeRef("example.org/v1", "XResource").WithPipelineMode().Build()
 
 			proc := NewCompDiffProcessor(&tu.MockDiffProcessor{
-				DiffSingleResourceFn: func(_ context.Context, res *un.Unstructured, _ types.CompositionProvider) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
+				DiffSingleResourceFn: func(_ context.Context, res *un.Unstructured, _ types.CompositionProvider) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
 					if tc.args.renderErr != nil {
 						return nil, types.RenderedResources{}, tc.args.renderErr
 					}
 					var rendered types.RenderedResources
 					rendered.SetComposite(res)
 					rendered.AddObserved(bucket)
-					diffs := map[string]*dt.ResourceDiff{}
+					diffs := map[objref.Ref]*dt.ResourceDiff{}
 					if tc.args.changed {
-						d := &dt.ResourceDiff{Gvk: bucket.GroupVersionKind(), ResourceName: "bucket", DiffType: dt.DiffTypeModified, Current: dt.ResourceViews{Raw: bucket}, Desired: dt.ResourceViews{Raw: bucket}}
-						diffs[d.GetDiffKey()] = d
+						d := &dt.ResourceDiff{GroupVersionKind: bucket.GroupVersionKind(), Name: "bucket", DiffType: dt.DiffTypeModified, Current: dt.ResourceViews{Raw: bucket}, Desired: dt.ResourceViews{Raw: bucket}}
+						diffs[d.Ref] = d
 					}
 					return diffs, rendered, nil
 				},
@@ -3912,8 +3914,8 @@ func TestDefaultCompDiffProcessor_collectXRDiffs_ReportsProgress(t *testing.T) {
 	processor := &DefaultCompDiffProcessor{
 		definitionClient: tu.NewMockDefinitionClient().WithV2XRDForXR().Build(),
 		xrProc: &tu.MockDiffProcessor{
-			DiffSingleResourceFn: func(_ context.Context, xr *un.Unstructured, _ types.CompositionProvider) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
-				return map[string]*dt.ResourceDiff{xr.GetName(): {ResourceName: xr.GetName(), DiffType: dt.DiffTypeAdded}}, types.RenderedResources{}, nil
+			DiffSingleResourceFn: func(_ context.Context, xr *un.Unstructured, _ types.CompositionProvider) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
+				return map[objref.Ref]*dt.ResourceDiff{objref.FromUnstructured(xr): {Name: xr.GetName(), DiffType: dt.DiffTypeAdded}}, types.RenderedResources{}, nil
 			},
 		},
 		config: ProcessorConfig{
@@ -4558,7 +4560,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_SuppliedComposites(t *testing.
 				ClusterCompositeFn: tt.args.clusterComposite,
 				// Like the real one, the provider is handed the effective composite, and the live health is
 				// that of the cluster's copy.
-				DiffSingleResourceFn: func(ctx context.Context, res *un.Unstructured, provider types.CompositionProvider) (map[string]*dt.ResourceDiff, types.RenderedResources, error) {
+				DiffSingleResourceFn: func(ctx context.Context, res *un.Unstructured, provider types.CompositionProvider) (map[objref.Ref]*dt.ResourceDiff, types.RenderedResources, error) {
 					marker, _, _ := un.NestedString(res.Object, "spec", "marker")
 					got = append(got, res.GetName()+"/"+marker)
 
@@ -4579,7 +4581,7 @@ func TestDefaultCompDiffProcessor_DiffComposition_SuppliedComposites(t *testing.
 						rendered.SetComposite(xr("a", "cluster"))
 					}
 
-					return map[string]*dt.ResourceDiff{}, rendered, nil
+					return map[objref.Ref]*dt.ResourceDiff{}, rendered, nil
 				},
 			}
 

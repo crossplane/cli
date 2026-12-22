@@ -13,6 +13,7 @@ import (
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	v1 "github.com/crossplane/crossplane/apis/v2/pkg/v1"
 
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/pkg/resource"
 	"github.com/crossplane/cli/v2/pkg/resource/xpkg"
 )
@@ -199,7 +200,7 @@ func printGraphQueue(g *dot.Graph, queue []*queueItem) {
 			label = &dotLabel{
 				namespace:  item.resource.Unstructured.GetNamespace(),
 				apiVersion: item.resource.Unstructured.GetObjectKind().GroupVersionKind().GroupVersion().String(),
-				name:       fmt.Sprintf("%s/%s", item.resource.Unstructured.GetKind(), item.resource.Unstructured.GetName()),
+				name:       objref.FromUnstructured(&item.resource.Unstructured).KindName(),
 				ready:      string(item.resource.GetCondition(readyConditionType(item.resource)).Status),
 				synced:     string(item.resource.GetCondition(xpv2.TypeSynced).Status),
 				relation:   item.resource.Relation,

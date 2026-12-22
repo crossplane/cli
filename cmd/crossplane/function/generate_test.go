@@ -579,38 +579,47 @@ func TestValidateLanguageAgainstSchemas(t *testing.T) {
 
 func TestAddCompositionStep(t *testing.T) {
 	cases := map[string]struct {
-		start         []apiextv1.PipelineStep
-		step          string
-		fnRef         string
-		wantLen       int
-		wantFirstStep string
-		wantFirstFn   string
+		start []apiextv1.PipelineStep
+		step  apiextv1.PipelineStep
+		want  []apiextv1.PipelineStep
 	}{
 		"PrependsToExisting": {
 			start: []apiextv1.PipelineStep{
-				{
-					Step:        "existing",
-					FunctionRef: &apiextv1.FunctionReference{Name: "existing-fn"},
-				},
+				{Step: "existing", FunctionRef: &apiextv1.FunctionReference{Name: "existing-fn"}},
 			},
-			step:          "my-func",
-			fnRef:         "my-fn-ref",
-			wantLen:       2,
-			wantFirstStep: "my-func",
-			wantFirstFn:   "my-fn-ref",
+			step: apiextv1.PipelineStep{Step: "my-func", FunctionRef: &apiextv1.FunctionReference{Name: "my-fn-ref"}},
+			want: []apiextv1.PipelineStep{
+				{Step: "my-func", FunctionRef: &apiextv1.FunctionReference{Name: "my-fn-ref"}},
+				{Step: "existing", FunctionRef: &apiextv1.FunctionReference{Name: "existing-fn"}},
+			},
 		},
 		"DedupsWhenAlreadyPresent": {
 			start: []apiextv1.PipelineStep{
-				{
-					Step:        "my-func",
-					FunctionRef: &apiextv1.FunctionReference{Name: "my-fn-ref"},
-				},
+				{Step: "my-func", FunctionRef: &apiextv1.FunctionReference{Name: "my-fn-ref"}},
 			},
-			step:          "my-func",
-			fnRef:         "my-fn-ref",
-			wantLen:       1,
-			wantFirstStep: "my-func",
-			wantFirstFn:   "my-fn-ref",
+			step: apiextv1.PipelineStep{Step: "my-func", FunctionRef: &apiextv1.FunctionReference{Name: "my-fn-ref"}},
+			want: []apiextv1.PipelineStep{
+				{Step: "my-func", FunctionRef: &apiextv1.FunctionReference{Name: "my-fn-ref"}},
+			},
+		},
+		"PrependsFunctionPath": {
+			start: []apiextv1.PipelineStep{
+				{Step: "existing", FunctionRef: &apiextv1.FunctionReference{Name: "existing-fn"}},
+			},
+			step: apiextv1.PipelineStep{Step: "my-func", Function: "./functions/my-func"},
+			want: []apiextv1.PipelineStep{
+				{Step: "my-func", Function: "./functions/my-func"},
+				{Step: "existing", FunctionRef: &apiextv1.FunctionReference{Name: "existing-fn"}},
+			},
+		},
+		"DedupsFunctionPath": {
+			start: []apiextv1.PipelineStep{
+				{Step: "my-func", Function: "./functions/my-func"},
+			},
+			step: apiextv1.PipelineStep{Step: "my-func", Function: "./functions/my-func"},
+			want: []apiextv1.PipelineStep{
+				{Step: "my-func", Function: "./functions/my-func"},
+			},
 		},
 	}
 
@@ -623,17 +632,11 @@ func TestAddCompositionStep(t *testing.T) {
 					Pipeline: tc.start,
 				},
 			}
-			if err := addCompositionStep(comp, tc.step, tc.fnRef); err != nil {
+			if err := addCompositionStep(comp, tc.step); err != nil {
 				t.Fatal(err)
 			}
-			if len(comp.Spec.Pipeline) != tc.wantLen {
-				t.Fatalf("pipeline len = %d, want %d", len(comp.Spec.Pipeline), tc.wantLen)
-			}
-			if diff := cmp.Diff(tc.wantFirstStep, comp.Spec.Pipeline[0].Step); diff != "" {
-				t.Errorf("first step mismatch (-want +got):\n%s", diff)
-			}
-			if diff := cmp.Diff(tc.wantFirstFn, comp.Spec.Pipeline[0].FunctionRef.Name); diff != "" {
-				t.Errorf("first functionRef mismatch (-want +got):\n%s", diff)
+			if diff := cmp.Diff(tc.want, comp.Spec.Pipeline); diff != "" {
+				t.Errorf("pipeline mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}
@@ -685,7 +688,7 @@ func TestAddStepToComposition(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if err := addStepToComposition(fs, "composition.yaml", tc.step, tc.fnRef); err != nil {
+			if err := addStepToComposition(fs, "composition.yaml", apiextv1.PipelineStep{Step: tc.step, FunctionRef: &apiextv1.FunctionReference{Name: tc.fnRef}}); err != nil {
 				t.Fatal(err)
 			}
 

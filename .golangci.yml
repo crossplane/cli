@@ -163,8 +163,11 @@ linters:
       for-loops: false
     tagliatelle:
       case:
-        rules:
-          json: goCamel
+        extended-rules:
+          json:
+            case: goCamel
+            initialism-overrides:
+              OCI: true
     unparam:
       check-exported: false
     unused:

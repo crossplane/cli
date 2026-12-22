@@ -188,6 +188,7 @@ func Build(ctx context.Context, cfg *config.Config, proj *devv1alpha1.Project, p
 		internalproject.BuildWithDependencyManager(depMgr),
 		internalproject.BuildWithTempDir(tempDir),
 		internalproject.BuildWithBaseImageCacheDir(functions.DefaultBaseImageCacheDir()),
+		internalproject.BuildWithPipelineOCIReferences(cfg.Features.EnablePipelineOCIReferences),
 	)
 
 	buildOpts := []internalproject.BuildOption{

@@ -19,6 +19,7 @@ package renderer
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
@@ -81,6 +82,8 @@ func (r *DefaultCompDiffRenderer) RenderCompDiff(output *dt.CompDiffOutput) erro
 
 	base := 0
 
+	shown := map[string]string{}
+
 	for i, comp := range output.Compositions {
 		if i > 0 {
 			if _, err := fmt.Fprint(stdout, "\n"+strings.Repeat("=", 80)+"\n\n"); err != nil {
@@ -91,7 +94,7 @@ func (r *DefaultCompDiffRenderer) RenderCompDiff(output *dt.CompDiffOutput) erro
 		owned := allOwned[base : base+len(comp.ImpactAnalysis)]
 		base += len(comp.ImpactAnalysis)
 
-		if err := r.renderComposition(&comp, owned); err != nil {
+		if err := r.renderComposition(&comp, owned, shown); err != nil {
 			return err
 		}
 	}
@@ -112,7 +115,7 @@ func (r *DefaultCompDiffRenderer) RenderCompDiff(output *dt.CompDiffOutput) erro
 // followed — only if it processed successfully — by the sections describing its effect on composites.
 // A composition that failed to process has no such sections to show; renderCompositionChanges
 // reported the error in their place.
-func (r *DefaultCompDiffRenderer) renderComposition(comp *dt.CompositionDiff, owned [][]int) error {
+func (r *DefaultCompDiffRenderer) renderComposition(comp *dt.CompositionDiff, owned [][]int, shown map[string]string) error {
 	switch {
 	case r.opts.MinimizeComposition:
 		if err := r.renderMinimizedCompositionChanges(comp); err != nil {
@@ -125,7 +128,7 @@ func (r *DefaultCompDiffRenderer) renderComposition(comp *dt.CompositionDiff, ow
 	}
 
 	if comp.Error == nil {
-		return r.renderCompositionImpact(comp, owned)
+		return r.renderCompositionImpact(comp, owned, shown)
 	}
 
 	return nil
@@ -134,9 +137,9 @@ func (r *DefaultCompDiffRenderer) renderComposition(comp *dt.CompositionDiff, ow
 // renderCompositionImpact renders the sections describing how a composition affects its composites:
 // either the note standing in for them when their evaluation was skipped, or the affected-XR list and
 // the downstream impact analysis.
-func (r *DefaultCompDiffRenderer) renderCompositionImpact(comp *dt.CompositionDiff, owned [][]int) error {
+func (r *DefaultCompDiffRenderer) renderCompositionImpact(comp *dt.CompositionDiff, owned [][]int, shown map[string]string) error {
 	if comp.ImpactAnalysisSkipped {
-		return r.renderSkippedComposition(comp, owned)
+		return r.renderSkippedComposition(comp, owned, shown)
 	}
 
 	// Name the revision before the per-composite sections. A composed resource whose template reads
@@ -151,14 +154,14 @@ func (r *DefaultCompDiffRenderer) renderCompositionImpact(comp *dt.CompositionDi
 	}
 
 	// Render impact analysis (downstream diffs)
-	return r.renderImpactAnalysis(comp, owned)
+	return r.renderImpactAnalysis(comp, owned, shown)
 }
 
 // renderSkippedComposition stands in for the affected-XR and impact-analysis sections when a
 // composition's XRs were deliberately not evaluated. Both sections would be empty and misleading in
 // that case, so say so once instead — then report the composites the tool did rule out locally, which
 // no render was needed to establish.
-func (r *DefaultCompDiffRenderer) renderSkippedComposition(comp *dt.CompositionDiff, owned [][]int) error {
+func (r *DefaultCompDiffRenderer) renderSkippedComposition(comp *dt.CompositionDiff, owned [][]int, shown map[string]string) error {
 	supplied := suppliedRendered(comp.ImpactAnalysis)
 	if _, err := fmt.Fprint(r.opts.Stdout, skippedMessage(comp.RevisionImpact, supplied)); err != nil {
 		return errors.Wrap(err, "cannot write impact analysis skipped message")
@@ -179,7 +182,7 @@ func (r *DefaultCompDiffRenderer) renderSkippedComposition(comp *dt.CompositionD
 		return err
 	}
 
-	return r.renderImpactAnalysis(comp, owned)
+	return r.renderImpactAnalysis(comp, owned, shown)
 }
 
 // suppliedRendered counts the --resource-file composites that were rendered, which a skip does not
@@ -497,24 +500,34 @@ func (r *DefaultCompDiffRenderer) renderAffectedResourcesList(comp *dt.Compositi
 }
 
 // renderImpactAnalysis renders the impact analysis section with downstream diffs.
-func (r *DefaultCompDiffRenderer) renderImpactAnalysis(comp *dt.CompositionDiff, owned [][]int) error {
+func (r *DefaultCompDiffRenderer) renderImpactAnalysis(comp *dt.CompositionDiff, owned [][]int, shown map[string]string) error {
 	stdout := r.opts.Stdout
 
 	if _, err := fmt.Fprintf(stdout, headerImpactAnalysis+"\n\n"); err != nil {
 		return errors.Wrap(err, "cannot write impact analysis header")
 	}
 
-	// Collect all diffs from the impact analysis using stored ResourceDiffs.
+	// A diff already shown under an earlier Composition is held back: its
+	// section keeps the affected list, but lists it as already shown.
 	allDiffs := make(map[string]*dt.ResourceDiff)
-
+	var duplicates []alreadyShown
 	for _, impact := range comp.ImpactAnalysis {
 		if impact.Status == dt.XRStatusChanged && impact.Diffs != nil {
 			for key, diff := range impact.Diffs {
 				// Skip equal diffs (may be stored for removal detection purposes)
 				if diff.DiffType != dt.DiffTypeEqual {
-					allDiffs[key] = diff
+					if first, ok := shown[diff.GetDiffKey()]; ok && first != comp.Name {
+						duplicates = append(duplicates, alreadyShown{diff: diff, first: first})
+					} else {
+						allDiffs[key] = diff
+					}
 				}
 			}
+		}
+	}
+	for _, diff := range allDiffs {
+		if _, ok := shown[diff.GetDiffKey()]; !ok {
+			shown[diff.GetDiffKey()] = comp.Name
 		}
 	}
 
@@ -526,7 +539,7 @@ func (r *DefaultCompDiffRenderer) renderImpactAnalysis(comp *dt.CompositionDiff,
 			r.logger.Debug("Failed to render diffs", "error", err)
 			return errors.Wrap(err, "failed to render diffs")
 		}
-	} else {
+	} else if len(duplicates) == 0 {
 		// A composite that failed was not evaluated, so none can be called up-to-date.
 		msg := "All composite resources are up-to-date. No downstream resource changes detected.\n\n"
 		if failed := countErrored(comp.ImpactAnalysis); failed > 0 {
@@ -538,7 +551,36 @@ func (r *DefaultCompDiffRenderer) renderImpactAnalysis(comp *dt.CompositionDiff,
 		}
 	}
 
-	return r.renderUnhealthyBlocks(comp, owned, len(allDiffs) > 0)
+	if err := r.writeAlreadyShown(duplicates); err != nil {
+		return err
+	}
+	return r.renderUnhealthyBlocks(comp, owned, len(allDiffs) > 0 || len(duplicates) > 0)
+}
+
+// writeAlreadyShown lists diffs already shown under earlier Compositions.
+type alreadyShown struct {
+	diff  *dt.ResourceDiff
+	first string
+}
+
+func (r *DefaultCompDiffRenderer) writeAlreadyShown(duplicates []alreadyShown) error {
+	if len(duplicates) == 0 {
+		return nil
+	}
+	slices.SortFunc(duplicates, func(a, b alreadyShown) int { return strings.Compare(a.diff.GetDiffKey(), b.diff.GetDiffKey()) })
+	var sb strings.Builder
+	for _, d := range duplicates {
+		name := d.diff.ResourceName
+		if d.diff.Namespace != "" {
+			name = d.diff.Namespace + "/" + name
+		}
+		sb.WriteString(fmt.Sprintf("  %s/%s (already shown under composition %q)\n", d.diff.Gvk.Kind, name, d.first))
+	}
+	sb.WriteString("\n")
+	if _, err := fmt.Fprint(r.opts.Stdout, sb.String()); err != nil {
+		return errors.Wrap(err, "cannot write already-shown list")
+	}
+	return nil
 }
 
 // renderUnhealthyBlocks writes, for each composite the composition affects,

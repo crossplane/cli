@@ -25,6 +25,10 @@ spec:
             spec:
               type: object
               properties:
+                managementPolicies:
+                  type: array
+                  items:
+                    type: string
                 forProvider:
                   type: object
                   properties:

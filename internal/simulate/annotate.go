@@ -176,13 +176,7 @@ func annotateDiff(d *dt.ResourceDiff, pp *plan.ResourcePlan) *dt.ResourceDiff {
 	case dt.DiffTypeRemoved:
 		// Only sensitive values change a removed diff: nothing is planned
 		// or replaced on a delete.
-		var sens []plan.FieldChange
-		for _, c := range pp.Changes {
-			if (c.Actual != nil && c.Actual.Sensitive) || (c.Planned != nil && c.Planned.Sensitive) {
-				sens = append(sens, plan.FieldChange{Path: c.Path, Actual: &plan.Value{Sensitive: true}})
-			}
-		}
-		pp = &plan.ResourcePlan{Changes: sens}
+		pp = &plan.ResourcePlan{Changes: sensitivePaths(pp.Changes)}
 	}
 
 	changes := append(plan.SortedChanges(pp.Changes), secret...)

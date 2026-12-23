@@ -334,7 +334,8 @@ func (a *assembler) addDiffs(diffs map[string]*dt.ResourceDiff, composite *plan.
 // whether the merged plan is a change, listed or not.
 func (a *assembler) addDiff(d *dt.ResourceDiff, composite *plan.ResourceRef) bool {
 	key := d.GetDiffKey()
-	p := merge(d, resourcePlan(d), a.provider.For(d), a.keep)
+	pp := a.provider.For(d)
+	p := merge(d, resourcePlan(d), pp, a.keep)
 	if p == nil {
 		return false
 	}
@@ -352,7 +353,9 @@ func (a *assembler) addDiff(d *dt.ResourceDiff, composite *plan.ResourceRef) boo
 
 	// Redacted after the duplicate check, so two Secrets differing only in
 	// their redacted values are not mistaken for one change.
-	p.Before, p.After = redactViews(p.Before, p.After, p.Changes)
+	if pp != nil {
+		p.Before, p.After = redactViews(p.Before, p.After, pp.Changes)
+	}
 	p.Changes = plan.RedactSecretChanges(d.Gvk, p.Changes)
 	a.plans = append(a.plans, p)
 
@@ -385,6 +388,26 @@ func merge(d *dt.ResourceDiff, p, pp *plan.ResourcePlan, keep func(*unstructured
 		p.Action = pp.Action
 		p.Changes = unionChanges(pp.Changes, p.Changes)
 		p.ReplacePaths = pp.ReplacePaths
+	case len(pp.Changes) > 0:
+		// A no-op's changes matter only for their sensitive paths (see
+		// dropUpdate). Diff the redacted views, so the engine's changes hide
+		// them too, and hide each change overlapping one, in case the views
+		// miss it. Without those views any value could be sensitive, so hide
+		// them all.
+		before, after := redactViews(p.Before, p.After, pp.Changes)
+		hidden := before == nil && after == nil
+		if !hidden {
+			p.Changes = fieldChanges(before, after)
+		}
+		sensitive := sensitivePaths(pp.Changes)
+		for _, c := range p.Changes {
+			hidden := hidden || overlaps(sensitive, c.Path)
+			for _, v := range []*plan.Value{c.Actual, c.Planned} {
+				if v != nil && (hidden || v.Value == plan.FormatValue(&plan.Value{Sensitive: true}) || v.Value == ChangedSensitive) {
+					*v = plan.Value{Sensitive: true}
+				}
+			}
+		}
 	}
 
 	// An equal diff is kept only for its provider plan; when that finds no
@@ -404,11 +427,16 @@ func merge(d *dt.ResourceDiff, p, pp *plan.ResourcePlan, keep func(*unstructured
 func unionChanges(provider, engine []plan.FieldChange) []plan.FieldChange {
 	out := slices.Clone(provider)
 	for _, e := range engine {
-		if !slices.ContainsFunc(provider, func(c plan.FieldChange) bool { return pathCovers(c.Path, e.Path) || pathCovers(e.Path, c.Path) }) {
+		if !overlaps(provider, e.Path) {
 			out = append(out, e)
 		}
 	}
 	return out
+}
+
+// overlaps reports whether any of changes is at, under or above path.
+func overlaps(changes []plan.FieldChange, path string) bool {
+	return slices.ContainsFunc(changes, func(c plan.FieldChange) bool { return pathCovers(c.Path, path) || pathCovers(path, c.Path) })
 }
 
 // pathCovers reports whether child is parent or lies under it.

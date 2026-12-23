@@ -22,6 +22,7 @@ import (
 	"time"
 
 	diffv1alpha1 "github.com/crossplane/upjet/v2/proto/diff/v1alpha1"
+	"github.com/google/go-cmp/cmp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -82,6 +83,27 @@ func TestPlanDiffs(t *testing.T) {
 		Changes: []*diffv1alpha1.FieldChange{{Field: "spec.forProvider.cidrBlock", Actual: fieldValue("10.0.0.0/16"), Planned: fieldValue("10.1.0.0/16")}},
 	}
 
+	replace := &diffv1alpha1.PlanResponse{
+		Action: diffv1alpha1.Action_ACTION_REPLACE,
+		Changes: []*diffv1alpha1.FieldChange{
+			{Field: "spec.forProvider.cidrBlock", Actual: fieldValue("10.0.0.0/16"), Planned: fieldValue("10.1.0.0/16"), RequiresReplace: true},
+			{Field: "spec.forProvider.key", Actual: &diffv1alpha1.FieldValue{Kind: &diffv1alpha1.FieldValue_Absence{Absence: diffv1alpha1.Absence_ABSENCE_SENSITIVE}}},
+		},
+	}
+	// The live policies always allow an update: the desired ones decide.
+	withPolicies := func(t dt.DiffType, name string, policies ...string) *dt.ResourceDiff {
+		d := vpcDiff(t, name)
+		_ = unstructured.SetNestedStringSlice(d.Desired.Raw.Object, policies, "spec", "managementPolicies")
+		return d
+	}
+	observe := withPolicies(dt.DiffTypeEqual, "observe", "Observe")
+	lateInit := withPolicies(dt.DiffTypeEqual, "late-init", "Observe", "LateInitialize")
+	noUpdate := withPolicies(dt.DiffTypeEqual, "no-update", "Create", "Delete", "Observe")
+	paused := withPolicies(dt.DiffTypeEqual, "paused")
+	all := withPolicies(dt.DiffTypeEqual, "all", "*")
+	canUpdate := withPolicies(dt.DiffTypeEqual, "can-update", "Observe", "Update")
+	observeModified := withPolicies(dt.DiffTypeModified, "observe-modified", "Observe")
+
 	cm := &dt.ResourceDiff{Gvk: cmGVK, ResourceName: "cm", DiffType: dt.DiffTypeModified}
 	cm.Desired.Raw = obj(cmGVK, "cm", nil)
 	cmEqual := &dt.ResourceDiff{Gvk: cmGVK, ResourceName: "cm-eq", DiffType: dt.DiffTypeEqual}
@@ -129,6 +151,45 @@ func TestPlanDiffs(t *testing.T) {
 			rsp:    update,
 			diffs:  diffs(vpcDiff(dt.DiffTypeEqual, "a")),
 			want:   map[string]plan.Action{},
+		},
+		"UpdateNeedsPolicy": {
+			reason: "An update is planned only when the policies allow Update.",
+			rsp:    update,
+			keep:   keepAll,
+			diffs:  diffs(observe, lateInit, noUpdate, paused, all, canUpdate, observeModified),
+			want: map[string]plan.Action{
+				observe.GetDiffKey():         plan.ActionNoOp,
+				lateInit.GetDiffKey():        plan.ActionNoOp,
+				noUpdate.GetDiffKey():        plan.ActionNoOp,
+				paused.GetDiffKey():          plan.ActionNoOp,
+				all.GetDiffKey():             plan.ActionUpdate,
+				canUpdate.GetDiffKey():       plan.ActionUpdate,
+				observeModified.GetDiffKey(): plan.ActionNoOp,
+			},
+			wantCalls: 7,
+		},
+		"ReplaceNeedsPolicy": {
+			reason:    "A replacement the policies don't allow leaves only the sensitive paths, for redaction.",
+			rsp:       replace,
+			diffs:     diffs(observeModified),
+			want:      map[string]plan.Action{observeModified.GetDiffKey(): plan.ActionNoOp},
+			wantCalls: 1,
+			check: func(t *testing.T, got map[string]*plan.ResourcePlan) {
+				t.Helper()
+				p := got[observeModified.GetDiffKey()]
+				want := []plan.FieldChange{{Path: "spec.forProvider.key", Actual: &plan.Value{Sensitive: true}}}
+				if diff := cmp.Diff(want, p.Changes); diff != "" || len(p.ReplacePaths) != 0 {
+					t.Errorf("PlanDiffs(...): want no replace paths, got %v; changes -want, +got:\n%s", p.ReplacePaths, diff)
+				}
+			},
+		},
+		"CreateKept": {
+			reason:    "A create stands whatever the policies: the external resource can be missing although the managed resource exists.",
+			rsp:       &diffv1alpha1.PlanResponse{Action: diffv1alpha1.Action_ACTION_CREATE},
+			keep:      keepAll,
+			diffs:     diffs(observe),
+			want:      map[string]plan.Action{observe.GetDiffKey(): plan.ActionCreate},
+			wantCalls: 1,
 		},
 		"KeptEqualNoOp": {
 			reason:    "A kept equal diff is planned; the provider's no-op is returned for the merge to drop.",

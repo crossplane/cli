@@ -18,8 +18,11 @@ package simulate
 
 import (
 	"context"
+	"slices"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	"github.com/crossplane/cli/v2/internal/plan"
@@ -34,6 +37,9 @@ import (
 // keeps none), which leaves out the XR's own diff the engine always stores. A
 // kind no diff server serves, or whose cluster CRD is not a managed resource,
 // is not planned either, so its engine plan stands and is never approximate.
+//
+// An update or replacement is dropped, leaving the engine's changes, when the
+// resource's managementPolicies don't allow Update: Crossplane makes neither.
 func PlanDiffs(ctx context.Context, p *Planner, keep func(*unstructured.Unstructured) bool, diffs map[string]*dt.ResourceDiff) map[string]*plan.ResourcePlan {
 	plans := map[string]*plan.ResourcePlan{}
 
@@ -53,10 +59,33 @@ func PlanDiffs(ctx context.Context, p *Planner, keep func(*unstructured.Unstruct
 		// Copies, because PlanWithLive merges external tags into desired.
 		// Desired.Raw is the server-side dry run's result, and Current.Raw
 		// the live resource the engine matched, nil for a create.
-		plans[key] = p.PlanWithLive(ctx, d.Desired.Raw.DeepCopy(), d.Current.Raw.DeepCopy())
+		rp := p.PlanWithLive(ctx, d.Desired.Raw.DeepCopy(), d.Current.Raw.DeepCopy())
+		if !allowsUpdate(d.Desired.Raw) {
+			dropUpdate(rp)
+		}
+		plans[key] = rp
 	}
 
 	return plans
+}
+
+// allowsUpdate reports whether u's managementPolicies let Crossplane update its
+// external resource. Unset policies allow every action. An empty list allows
+// none: it pauses the resource.
+func allowsUpdate(u *unstructured.Unstructured) bool {
+	policies, ok, _ := unstructured.NestedStringSlice(u.Object, "spec", "managementPolicies")
+	return !ok || slices.Contains(policies, string(xpv2.ManagementActionAll)) || slices.Contains(policies, string(xpv2.ManagementActionUpdate))
+}
+
+// dropUpdate turns a planned update or replacement into a no-op. It keeps the
+// paths the provider marks sensitive, so the engine's own changes are still
+// redacted. It leaves a create alone, even when the policies don't allow
+// Create.
+func dropUpdate(rp *plan.ResourcePlan) {
+	if rp.Action != plan.ActionUpdate && rp.Action != plan.ActionReplace {
+		return
+	}
+	rp.Action, rp.Changes, rp.ReplacePaths = plan.ActionNoOp, sensitivePaths(rp.Changes), nil
 }
 
 func isChange(a plan.Action) bool {

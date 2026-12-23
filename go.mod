@@ -48,6 +48,7 @@ require (
 	github.com/oapi-codegen/oapi-codegen/v2 v2.9.0
 	github.com/pkg/errors v0.9.1
 	github.com/posener/complete v1.2.3
+	github.com/posener/complete/v2 v2.1.0
 	github.com/sergi/go-diff v1.4.5
 	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/spf13/afero v1.16.1

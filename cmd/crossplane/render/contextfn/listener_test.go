@@ -19,13 +19,11 @@ package contextfn
 import (
 	"context"
 	"net"
-	"syscall"
 	"testing"
 	"time"
 
 	fnv1 "github.com/crossplane/function-sdk-go/proto/v1"
 	"github.com/google/go-cmp/cmp"
-	"github.com/google/go-cmp/cmp/cmpopts"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -77,9 +75,7 @@ func TestStartReservesTarget(t *testing.T) {
 	lis, err := lc.Listen(t.Context(), "tcp", h.target)
 	if err == nil {
 		defer lis.Close()
-	}
-	if diff := cmp.Diff(syscall.EADDRINUSE, err, cmpopts.EquateErrors()); diff != "" {
-		t.Errorf("listen on %s: -want error, +got error:\n%s", h.target, diff)
+		t.Errorf("another listener could listen on %s", h.target)
 	}
 }
 

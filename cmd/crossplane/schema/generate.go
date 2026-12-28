@@ -30,7 +30,7 @@ import (
 	"github.com/crossplane/cli/v2/apis/dev/v1alpha1"
 	"github.com/crossplane/cli/v2/internal/config"
 	"github.com/crossplane/cli/v2/internal/dependency"
-	"github.com/crossplane/cli/v2/internal/schemas/generator"
+	"github.com/crossplane/cli/v2/internal/project"
 	"github.com/crossplane/cli/v2/internal/terminal"
 	clixpkg "github.com/crossplane/cli/v2/internal/xpkg"
 
@@ -58,7 +58,8 @@ func (c *generateCmd) Help() string {
 
 // Run executes the generate command.
 func (c *generateCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter, cfg *config.Config) error {
-	if err := errors.Join((&v1alpha1.ProjectSchemas{Languages: c.Languages}).Validate()...); err != nil {
+	schemas := &v1alpha1.ProjectSchemas{Languages: c.Languages}
+	if err := errors.Join(schemas.Validate()...); err != nil {
 		return err
 	}
 
@@ -83,17 +84,11 @@ func (c *generateCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter, cfg
 	}
 
 	// The manager needs a project; an empty defaulted one is never written.
-	proj := &v1alpha1.Project{}
+	proj := &v1alpha1.Project{Spec: v1alpha1.ProjectSpec{Schemas: schemas}}
 	proj.Default()
 	m := dependency.NewManager(proj, afero.NewOsFs(),
 		dependency.WithSchemaFS(afero.NewBasePathFs(afero.NewOsFs(), outDir)),
-		dependency.WithSchemaGenerators(generator.Filter(
-			generator.AllLanguages(
-				generator.WithGoModelAccessors(cfg.Features.GenerateGoModelAccessors),
-				generator.WithGoRuntimeObjects(cfg.Features.GenerateGoRuntimeObjects),
-			),
-			c.Languages,
-		)),
+		dependency.WithSchemaGenerators(project.SchemaGenerators(proj, cfg)),
 		dependency.WithXpkgClient(client),
 	)
 

@@ -49,6 +49,17 @@ var boolKeys = map[string]boolSetter{
 	"features.generateGoRequiredObjectFields": func(c *config.Config, v bool) { c.Features.GenerateGoRequiredObjectFields = v },
 }
 
+type stringSetter func(c *config.Config, v string)
+
+// stringKeys maps supported dotted config keys to setter functions for keys
+// holding free-form string values. Adding a new string key is a single entry
+// here.
+//
+//nolint:gochecknoglobals // This is a constant.
+var stringKeys = map[string]stringSetter{
+	"trace.output": func(c *config.Config, v string) { c.Trace.Output = v },
+}
+
 func (c *setCmd) AfterApply() error {
 	c.fs = afero.NewOsFs()
 	return nil
@@ -61,13 +72,21 @@ func (c *setCmd) Run(path ConfigPath) error {
 		return errors.New("cannot determine config file path; pass --config or set CROSSPLANE_CONFIG")
 	}
 
-	setter, ok := boolKeys[c.Key]
-	if !ok {
+	var apply func(cfg *config.Config)
+
+	switch {
+	case boolKeys[c.Key] != nil:
+		setter := boolKeys[c.Key]
+		v, err := strconv.ParseBool(c.Value)
+		if err != nil {
+			return errors.Wrapf(err, "invalid bool value %q for key %s", c.Value, c.Key)
+		}
+		apply = func(cfg *config.Config) { setter(cfg, v) }
+	case stringKeys[c.Key] != nil:
+		setter := stringKeys[c.Key]
+		apply = func(cfg *config.Config) { setter(cfg, c.Value) }
+	default:
 		return errors.Errorf("unknown config key %q (supported: %s)", c.Key, knownKeysList())
-	}
-	v, err := strconv.ParseBool(c.Value)
-	if err != nil {
-		return errors.Wrapf(err, "invalid bool value %q for key %s", c.Value, c.Key)
 	}
 
 	cfg, err := config.Load(c.fs, p)
@@ -75,14 +94,17 @@ func (c *setCmd) Run(path ConfigPath) error {
 		return errors.Wrap(err, "cannot load config")
 	}
 
-	setter(cfg, v)
+	apply(cfg)
 
 	return config.Save(c.fs, p, cfg)
 }
 
 func knownKeysList() string {
-	keys := make([]string, 0, len(boolKeys))
+	keys := make([]string, 0, len(boolKeys)+len(stringKeys))
 	for k := range boolKeys {
+		keys = append(keys, k)
+	}
+	for k := range stringKeys {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)

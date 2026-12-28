@@ -47,6 +47,7 @@ import (
 	renderxr "github.com/crossplane/cli/v2/cmd/crossplane/render/xr"
 	"github.com/crossplane/cli/v2/cmd/crossplane/resource"
 	"github.com/crossplane/cli/v2/cmd/crossplane/schema"
+	"github.com/crossplane/cli/v2/cmd/crossplane/test"
 	"github.com/crossplane/cli/v2/cmd/crossplane/version"
 	"github.com/crossplane/cli/v2/cmd/crossplane/xpkg"
 	"github.com/crossplane/cli/v2/cmd/crossplane/xr"
@@ -96,6 +97,7 @@ type cli struct {
 	Project     project.Cmd     `cmd:"" help:"Work with control plane Projects."                                        maturity:"beta"`
 	Resource    resource.Cmd    `cmd:"" help:"Work with Crossplane resources."                                          maturity:"beta"`
 	Schema      schema.Cmd      `cmd:"" help:"Generate language bindings (schemas) for packages and APIs."              maturity:"alpha"`
+	Test        test.Cmd        `cmd:"" help:"Work with Crossplane test suite files."                                   maturity:"alpha"`
 	Version     version.Cmd     `cmd:"" help:"Print the client and server version information for the current context."`
 	XPKG        xpkg.Cmd        `cmd:"" help:"Work with Crossplane packages."`
 	XR          xr.Cmd          `cmd:"" help:"Work with Crossplane Composite Resources (XRs)."                          maturity:"alpha"`

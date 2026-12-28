@@ -108,10 +108,12 @@ in
         go generate -tags generate .
 
         echo "Comparing against committed source..."
-        if ! diff -rq proto ${self}/proto > /dev/null 2>&1; then
-          echo "ERROR: Generated code is out of date. Run 'nix run .#generate' and commit."
-          exit 1
-        fi
+        for dir in proto apis cluster/crds; do
+          if ! diff -rq "$dir" "${self}/$dir" > /dev/null 2>&1; then
+            echo "ERROR: Generated code in $dir is out of date. Run 'nix run .#generate' and commit."
+            exit 1
+          fi
+        done
 
         runHook postCheck
       '';

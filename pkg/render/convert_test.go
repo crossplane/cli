@@ -21,9 +21,13 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
+	kunstructured "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource/unstructured/composed"
 	ucomposite "github.com/crossplane/crossplane-runtime/v2/pkg/resource/unstructured/composite"
+
+	renderv1alpha1 "github.com/crossplane/cli/v2/proto/render/v1alpha1"
 )
 
 func TestFilterObservedXR(t *testing.T) {
@@ -134,6 +138,68 @@ func TestFilterObservedXR(t *testing.T) {
 			got := filterObservedXR(tc.args.observed, tc.args.xr)
 			if diff := cmp.Diff(tc.want, keys(got)); diff != "" {
 				t.Errorf("\n%s\nfilterObservedXR(...): -want, +got:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}
+
+func TestParseCompositeResponse(t *testing.T) {
+	type args struct {
+		out *renderv1alpha1.CompositeOutput
+	}
+	type want struct {
+		results []kunstructured.Unstructured
+		err     error
+	}
+
+	result := func(severity, reason, message string) kunstructured.Unstructured {
+		return kunstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "render.crossplane.io/v1beta1",
+			"kind":       "Result",
+			"severity":   severity,
+			"reason":     reason,
+			"message":    message,
+		}}
+	}
+
+	cases := map[string]struct {
+		reason string
+		args   args
+		want   want
+	}{
+		"SortsResultsByTypeReasonMessage": {
+			reason: "Composite reconciler events should be converted into results sorted by type, then reason, then message.",
+			args: args{
+				out: &renderv1alpha1.CompositeOutput{
+					Events: []*renderv1alpha1.Event{
+						{Type: "Warning", Reason: "SelectComposition", Message: "warning a"},
+						{Type: "Normal", Reason: "SelectComposition", Message: "selected composition"},
+						{Type: "Normal", Reason: "ComposeResources", Message: "message b"},
+						{Type: "Warning", Reason: "ComposeResources", Message: "warning b"},
+						{Type: "Normal", Reason: "ComposeResources", Message: "message a"},
+					},
+				},
+			},
+			want: want{
+				results: []kunstructured.Unstructured{
+					result("Normal", "ComposeResources", "message a"),
+					result("Normal", "ComposeResources", "message b"),
+					result("Normal", "SelectComposition", "selected composition"),
+					result("Warning", "ComposeResources", "warning b"),
+					result("Warning", "SelectComposition", "warning a"),
+				},
+			},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got, err := ParseCompositeResponse(tc.args.out)
+			if diff := cmp.Diff(tc.want.err, err, cmpopts.EquateErrors()); diff != "" {
+				t.Errorf("\n%s\nParseCompositeResponse(...): -want err, +got err:\n%s", tc.reason, diff)
+			}
+			if diff := cmp.Diff(tc.want.results, got.Results); diff != "" {
+				t.Errorf("\n%s\nParseCompositeResponse(...): -want results, +got results:\n%s", tc.reason, diff)
 			}
 		})
 	}

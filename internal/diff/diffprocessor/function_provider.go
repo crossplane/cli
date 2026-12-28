@@ -197,6 +197,68 @@ func (p *ImageConfigFunctionProvider) Cleanup(ctx context.Context) error {
 	return p.inner.Cleanup(ctx)
 }
 
+// A PackageMaterializer makes a function package runnable locally, returning
+// a replacement reference present in the local Docker daemon, or "" for a
+// package it has nothing for, which keeps its normal pull path.
+type PackageMaterializer interface {
+	Materialize(ctx context.Context, pkg string) (string, error)
+}
+
+// MaterializingFunctionProvider wraps another FunctionProvider and replaces
+// each function's package with the reference a PackageMaterializer loads
+// into the local Docker daemon, so the render can run functions whose images
+// no reachable registry serves, e.g. a project's embedded functions, which
+// exist only in a `crossplane project run` dev control plane's local
+// registry.
+type MaterializingFunctionProvider struct {
+	inner  FunctionProvider
+	m      PackageMaterializer
+	logger logging.Logger
+}
+
+// NewMaterializingFunctionProvider wraps inner, replacing the package of
+// every function m materializes.
+func NewMaterializingFunctionProvider(inner FunctionProvider, m PackageMaterializer, logger logging.Logger) FunctionProvider {
+	return &MaterializingFunctionProvider{
+		inner:  inner,
+		m:      m,
+		logger: logger,
+	}
+}
+
+// GetFunctionsForComposition delegates to the wrapped provider and replaces
+// the package of each returned function the materializer has an image for.
+func (p *MaterializingFunctionProvider) GetFunctionsForComposition(ctx context.Context, comp *apiextensionsv1.Composition) ([]pkgv1.Function, error) {
+	fns, err := p.inner.GetFunctionsForComposition(ctx, comp)
+	if err != nil {
+		return nil, err
+	}
+
+	for i := range fns {
+		replacement, err := p.m.Materialize(ctx, fns[i].Spec.Package)
+		if err != nil {
+			return nil, errors.Wrapf(err, "cannot materialize the package of function %q locally", fns[i].GetName())
+		}
+
+		if replacement == "" {
+			continue
+		}
+
+		p.logger.Debug("Replacing function package with a locally materialized image",
+			"function", fns[i].GetName(),
+			"from", fns[i].Spec.Package,
+			"to", replacement)
+		fns[i].Spec.Package = replacement
+	}
+
+	return fns, nil
+}
+
+// Cleanup delegates to the wrapped provider.
+func (p *MaterializingFunctionProvider) Cleanup(ctx context.Context) error {
+	return p.inner.Cleanup(ctx)
+}
+
 // EnvMaxRecvMessageSize is the container env var the render containers get to
 // raise a function's gRPC max receive size. It is intentionally unprefixed and
 // function-agnostic, mirroring the SDK-wide TLS_SERVER_CERTS_DIR convention

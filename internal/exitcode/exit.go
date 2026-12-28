@@ -14,8 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package exitcode holds the usage exit status and the ExitError the commands
-// share.
+// Package exitcode holds the exit statuses and the ExitError the commands share.
 package exitcode
 
 import "errors"
@@ -24,6 +23,17 @@ import "errors"
 // not export it, so it is mirrored here for the flag errors main finds
 // before Parse.
 const ExitCodeUsage = 80
+
+// The exit statuses that the commands that check something share, such as the
+// simulate, diff and test commands. A command exits 0 if it found nothing, and 1 if
+// it could not run.
+const (
+	// ExitCodeInvalid is an input that fails validation, such as a schema.
+	ExitCodeInvalid = 2
+
+	// ExitCodeFound is a result that the command found, such as changes.
+	ExitCodeFound = 3
+)
 
 // ExitError is an error that sets the command's exit status; it implements
 // kong.ExitCoder. With a nil Err it reports a result that is not an error,

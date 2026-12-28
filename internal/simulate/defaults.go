@@ -62,18 +62,18 @@ func lookupCRD(ctx context.Context, rmapper meta.RESTMapper, crds CRDs, gvk sche
 // approximate fallback diffs the result against the live resource, which the
 // API server defaulted on admission, and applying the manifest would default
 // it again, so fields a manifest omits but the CRD defaults (deletionPolicy,
-// managementPolicies, ...) are not removals and must not plan as ones. Like
-// gather, this is best effort: a kind without a readable CRD simply diffs
-// undefaulted.
-func applyCRDDefaults(ctx context.Context, rmapper meta.RESTMapper, crds CRDs, desired *unstructured.Unstructured) *unstructured.Unstructured {
+// managementPolicies, ...) are not removals and must not plan as ones.
+// If reading the CRD or applying its defaults fails, applyCRDDefaults
+// returns desired and the error. A missing CRD is not an error.
+func applyCRDDefaults(ctx context.Context, rmapper meta.RESTMapper, crds CRDs, desired *unstructured.Unstructured) (*unstructured.Unstructured, error) {
 	crd, err := lookupCRD(ctx, rmapper, crds, desired.GroupVersionKind())
 	if err != nil || crd == nil {
-		return desired
+		return desired, err
 	}
 
 	defaulted := desired.DeepCopy()
 	if err := xrpkg.ApplyCRDDefaults(defaulted.Object, desired.GetAPIVersion(), *crd); err != nil {
-		return desired
+		return desired, err
 	}
-	return defaulted
+	return defaulted, nil
 }

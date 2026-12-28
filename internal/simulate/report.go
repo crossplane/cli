@@ -18,6 +18,7 @@ package simulate
 
 import (
 	"cmp"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -30,6 +31,7 @@ import (
 
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
 	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/internal/plan"
 )
 
@@ -44,6 +46,28 @@ const (
 	NoteProviderPlanSkipped = "Provider plan skipped (--skip-plan)."
 	NoteNoDiffServers       = "Provider plan not run: no provider diff server planned these resources."
 )
+
+// newCompositionNotes returns a note for each Composition in o that is
+// created and that has no composites, saying how to render one. A composite
+// that would not adopt it, filtered or rendered, still exists, so it gets
+// none. A Composition whose impact was not determined gets none: whether
+// composites exist is unknown.
+func newCompositionNotes(o *dt.CompDiffOutput) []string {
+	if o == nil {
+		return nil
+	}
+	var notes []string
+	for _, c := range o.Compositions {
+		if c.Error != nil || c.CompositionDiff == nil || c.CompositionDiff.DiffType != dt.DiffTypeAdded {
+			continue
+		}
+		if !c.RevisionImpact.Determined() || c.RevisionImpact.RepointedComposites != 0 || c.AffectedResources.Total != 0 {
+			continue
+		}
+		notes = append(notes, fmt.Sprintf("Composition %s is new; no composite resources exist to render. Pass a composite resource or claim file with --resource-file to preview what it would create.", c.Name))
+	}
+	return notes
+}
 
 // FromXRReport maps an xr or project diff run onto a Result: one plan per
 // resource diff (the XR's own included), each grouped under its input XR or
@@ -164,7 +188,7 @@ func FromCompReport(o *dt.CompDiffOutput, plans *ProviderPlans, keep func(*unstr
 // rendered against its pinned revision because that calls a changed function)
 // keeps the status of its simulation. Other filtered composites are skipped.
 func compositeResult(impact dt.XRImpact) CompositeResult {
-	c := CompositeResult{Ref: resourceRef(impact.ObjectReference), Pinned: impact.Pinned || impact.FilterReason == dt.FilterReasonManualPolicy}
+	c := CompositeResult{Ref: resourceRef(impact.ObjectReference), Pinned: impact.Pinned || impact.FilterReason == dt.FilterReasonManualPolicy, Supplied: impact.Supplied}
 	if impact.ComposedBy != nil {
 		ref := resourceRef(*impact.ComposedBy)
 		c.ComposedBy = &ref
@@ -252,35 +276,20 @@ func (a *assembler) addComposite(c CompositeResult, h dt.CompositeHealth) {
 	a.composed = append(a.composed, h.Composed)
 }
 
-// unhealthy sets each composite's Unhealthy: what it composed that is not
-// healthy and has no plan in the run, matched across API versions. A
-// resource with a plan shows its health there.
-//
-// A nested composite with an entry and health of its own, as a composition
-// run gives one of a diffed composition's type, shows its health on that
-// entry and lists what it composes itself; its parent lists neither. So a
-// resource is listed under the most deeply nested composite entry that
-// composes it, once.
-func (a *assembler) unhealthy() {
-	planned := map[string]bool{}
+// unhealthy sets each composite's Unhealthy from run.Owned, which already
+// lists each unhealthy resource under the most deeply nested composite entry
+// that composes it, once. It drops each resource with a plan in the run,
+// matched across API versions: that resource shows its health on its plan.
+func (a *assembler) unhealthy(run health.Run) {
+	planned := map[objref.Key]bool{}
 	for _, p := range a.plans {
-		planned[health.Key(p.APIVersion, p.Kind, p.Namespace, p.Name)] = true
+		planned[objref.KeyOf(p.APIVersion, p.Kind, p.Namespace, p.Name)] = true
 	}
 
-	entries := make([]health.Entry, len(a.composed))
-	for i, composed := range a.composed {
-		c := a.composites[i]
-		entries[i] = health.Entry{Key: healthKey(c.Ref), HasHealth: c.Health != nil}
-		for _, r := range composed {
-			entries[i].Composes = append(entries[i].Composes, health.Key(r.APIVersion, r.Kind, r.Namespace, r.Name))
-		}
-	}
-	ownedElsewhere := health.OwnedElsewhere(entries)
-
-	for i, composed := range a.composed {
-		for _, r := range composed {
-			id := health.Key(r.APIVersion, r.Kind, r.Namespace, r.Name)
-			if !r.Health.Unhealthy() || planned[id] || ownedElsewhere[i][id] {
+	for i, owned := range run.Owned {
+		for _, j := range owned {
+			r := a.composed[i][j]
+			if planned[objref.KeyOf(r.APIVersion, r.Kind, r.Namespace, r.Name)] {
 				continue
 			}
 			u := UnhealthyResource{Ref: resourceRef(r.ObjectReference), Health: r.Health}
@@ -291,6 +300,19 @@ func (a *assembler) unhealthy() {
 			a.composites[i].Unhealthy = append(a.composites[i].Unhealthy, u)
 		}
 	}
+}
+
+// run builds the run's health from every composite, what it composed, and
+// the plans.
+func (a *assembler) run() health.Run {
+	cs := make([]health.Composite, len(a.composites))
+	for i, c := range a.composites {
+		cs[i] = health.Composite{Key: healthKey(c.Ref), Health: c.Health}
+		for _, r := range a.composed[i] {
+			cs[i].Composed = append(cs[i].Composed, health.Item{ID: objref.KeyOf(r.APIVersion, r.Kind, r.Namespace, r.Name), Health: r.Health})
+		}
+	}
+	return health.Build(cs, planItems(a.plans))
 }
 
 // addDiffs adds a plan per diff, in the structured renderer's canonical order.
@@ -421,8 +443,10 @@ func (a *assembler) addRunErrors(all, owned []dt.OutputError) {
 }
 
 func (a *assembler) result(warnings []dt.OutputWarning) Result {
-	a.unhealthy()
+	run := a.run()
+	a.unhealthy(run)
 	res := NewResult(a.plans, a.composites, a.errors)
+	res.run = &run
 	if a.provider == nil {
 		res.Notes = []string{noteProviderPlanNotRun}
 	}

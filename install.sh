@@ -11,6 +11,7 @@ OS=${OS:-"${os}"}
 ARCH=${ARCH:-"${arch}"}
 OS_ARCH=""
 COMPRESSED=${COMPRESSED:-"False"}
+VERIFY_SHA=${VERIFY_SHA:-"False"}
 
 BIN=${BIN:-crossplane}
 
@@ -41,6 +42,31 @@ unsupported_arch() {
 	arch="$2"
 	echo "Crossplane does not support $os / $arch at this time."
 	exit 1
+}
+
+# verify_sha256 verifies that the given file matches the checksum in the
+# .sha256 file, which contains only the 64-char checksum (no filename).
+verify_sha256() {
+	downloaded_file="$1"
+	checksum_file="$2"
+	if [ ! -f "$downloaded_file" ] || [ ! -f "$checksum_file" ]; then
+		echo "SHA256 verification failed: missing downloaded file or checksum file."
+		exit 1
+	fi
+	expected=$(tr -d '\n\r ' <"$checksum_file" | head -c 64)
+	if [ -z "$expected" ] || [ ${#expected} -ne 64 ]; then
+		echo "SHA256 verification failed: invalid checksum file."
+		exit 1
+	fi
+	line="${expected}  ${downloaded_file}"
+	if command -v sha256sum >/dev/null 2>&1; then
+		echo "$line" | sha256sum --check
+	elif command -v shasum >/dev/null 2>&1; then
+		echo "$line" | shasum -a 256 --check
+	else
+		echo "SHA256 verification failed: need sha256sum or shasum."
+		exit 1
+	fi
 }
 
 case $OS in
@@ -84,6 +110,7 @@ Linux)
 esac
 
 _compr=$(echo "$COMPRESSED" | tr '[:upper:]' '[:lower:]')
+_verify=$(echo "$VERIFY_SHA" | tr '[:upper:]' '[:lower:]')
 
 if [ "${_compr}" = "true" ]; then
 	url_dir="bundle"
@@ -102,13 +129,33 @@ if ! curl -sfL "${url}" -o "${url_file}"; then
 	exit 1
 fi
 
+if [ "${_verify}" = "true" ]; then
+	url_sha256="${url_file}.sha256"
+	if ! curl -sfL "${url}.sha256" -o "${url_sha256}"; then
+		echo "Failed to download ${url_sha256} for verification."
+		exit 1
+	fi
+	verify_sha256 "${url_file}" "${url_sha256}"
+fi
+
 if [ "${_compr}" = "true" ]; then
 	if ! tar xzf "${url_file}"; then
 		echo "Failed to unpack the Crossplane CLI compressed file."
 		exit 1
 	fi
-	rm "${BIN}.sha256" "${url_file}"
+	if [ "${_verify}" = "true" ]; then
+		# Verify the extracted binary, then remove tarball and all .sha256 files
+		verify_sha256 "${BIN}" "${BIN}.sha256"
+		rm -f "${BIN}.sha256" "${url_file}.sha256" "${url_file}"
+	else
+		rm -f "${BIN}.sha256" "${url_file}"
+	fi
+else
+	if [ "${_verify}" = "true" ]; then
+		rm -f "${url_file}.sha256"
+	fi
 fi
+
 if [ "${BIN}" != "crossplane" ]; then
 	if ! mv "${BIN}" crossplane; then
 		echo "Failed to rename the Crossplane CLI binary: \"${BIN}\"."

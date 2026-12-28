@@ -27,6 +27,8 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
+
+	"github.com/crossplane/cli/v2/internal/containerruntime/fake"
 )
 
 type mockContainerStarter struct {
@@ -134,6 +136,85 @@ func TestStartAndAttach(t *testing.T) {
 			}
 			if diff := cmp.Diff(tc.want.err, err, cmpopts.EquateErrors()); diff != "" {
 				t.Errorf("%s\nstartAndAttach(...): -want error, +got error:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}
+
+func TestGetContainerByName(t *testing.T) {
+	t.Parallel()
+
+	type args struct {
+		cs   []container.Summary
+		name string
+	}
+	type want struct {
+		id    string
+		found bool
+	}
+
+	cases := map[string]struct {
+		reason string
+		args   args
+		want   want
+	}{
+		"ExactMatch": {
+			reason: "A container whose name matches exactly must be returned.",
+			args: args{
+				cs:   []container.Summary{{ID: "a", Names: []string{"/registry"}}},
+				name: "registry",
+			},
+			want: want{id: "a", found: true},
+		},
+		"SubstringMatchIgnored": {
+			reason: "The daemon's name filter matches substrings, so a container whose name merely contains the requested name must not be returned.",
+			args: args{
+				cs:   []container.Summary{{ID: "a", Names: []string{"/dev-registry"}}},
+				name: "registry",
+			},
+			want: want{found: false},
+		},
+		"ExactMatchAmongSubstringMatches": {
+			reason: "The exact match must be returned even when the daemon's substring filter listed other containers first.",
+			args: args{
+				cs: []container.Summary{
+					{ID: "a", Names: []string{"/dev-registry"}},
+					{ID: "b", Names: []string{"/registry"}},
+				},
+				name: "registry",
+			},
+			want: want{id: "b", found: true},
+		},
+		"Empty": {
+			reason: "No containers means no match.",
+			args:   args{name: "registry"},
+			want:   want{found: false},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			cli := &fake.Client{
+				MockContainerList: func(_ context.Context, _ client.ContainerListOptions) (client.ContainerListResult, error) {
+					return client.ContainerListResult{Items: tc.args.cs}, nil
+				},
+			}
+
+			c, found, err := GetContainerByName(t.Context(), cli, tc.args.name, true)
+			if err != nil {
+				t.Fatalf("%s\nGetContainerByName(...): %v", tc.reason, err)
+			}
+			if diff := cmp.Diff(tc.want.found, found); diff != "" {
+				t.Errorf("%s\nGetContainerByName(...) found: -want, +got:\n%s", tc.reason, diff)
+			}
+			gotID := ""
+			if c != nil {
+				gotID = c.ID
+			}
+			if diff := cmp.Diff(tc.want.id, gotID); diff != "" {
+				t.Errorf("%s\nGetContainerByName(...) container ID: -want, +got:\n%s", tc.reason, diff)
 			}
 		})
 	}

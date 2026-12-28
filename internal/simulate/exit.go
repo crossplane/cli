@@ -16,13 +16,15 @@ limitations under the License.
 
 package simulate
 
+import "github.com/crossplane/cli/v2/internal/exitcode"
+
 // Exit statuses of the simulate commands.
 const (
 	// ExitCodeSchemaValidation means only schema validation failed.
-	ExitCodeSchemaValidation = 2
+	ExitCodeSchemaValidation = exitcode.ExitCodeInvalid
 	// ExitCodeChanges is the status a simulate command exits with when the
 	// simulation succeeded and found changes.
-	ExitCodeChanges = 3
+	ExitCodeChanges = exitcode.ExitCodeFound
 	// ExitCodeFailing is the bit a simulate command's exit status carries
 	// when the simulation succeeded and a resource was failing (Synced=False)
 	// before apply. It composes with ExitCodeChanges: a run that finds

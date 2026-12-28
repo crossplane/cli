@@ -189,18 +189,16 @@ func (p *Planner) planWithLive(ctx context.Context, desired, live *unstructured.
 	// removed.
 	plan.MergeExternalTags(desired, live)
 
-	// The fallback diffs desired against live verbatim, but live was
-	// defaulted by the API server on admission and applying the manifest
-	// would default it again. So defaulted fields the manifest omits must not
-	// plan as removals, and a plan's After is always the defaulted desired
-	// state, whichever path planned it.
-	defaulted := applyCRDDefaults(ctx, p.rmapper, p.crds, desired)
+	// Plan against the resource as the API server would admit it. The diff
+	// server resolves providerConfigRef from desired, and the fallback must
+	// not report omitted fields the CRD defaults as removals.
+	desired, defaultErr := applyCRDDefaults(ctx, p.rmapper, p.crds, desired)
 
 	fallback := func(reason string) *plan.ResourcePlan {
 		if onFallback != nil {
 			onFallback()
 		}
-		return plan.Fallback(defaulted, live, a, reason)
+		return plan.Fallback(desired, live, a, reason)
 	}
 
 	gvk := desired.GroupVersionKind()
@@ -225,11 +223,11 @@ func (p *Planner) planWithLive(ctx context.Context, desired, live *unstructured.
 		}
 		rp := plan.NewResourcePlan(desired)
 		rp.Error = fmt.Sprintf("diff server cannot plan: %s", err)
+		if defaultErr != nil {
+			rp.Error += fmt.Sprintf(" (CRD defaults were not applied: %s)", defaultErr)
+		}
 		return rp
 	}
-	// Plan sends desired as written; its After is the defaulted view, and the
-	// views hide what the provider marks sensitive, as the changes do.
-	rp.After = plan.CleanView(defaulted)
 	rp.Before, rp.After = redactViews(rp.Before, rp.After, rp.Changes)
 	return rp
 }
@@ -314,21 +312,44 @@ func newObjectStoreCache() *objectStoreCache {
 }
 
 // gather returns the cluster objects the diff server needs to resolve
-// the desired resource: today the ProviderConfig it references. The diff
+// the desired resource: today the ProviderConfigs it and its live counterpart
+// reference. The diff
 // server is offline and only sees what travels in the request, so anything it
 // must resolve is fetched here, with the user's own kubeconfig and RBAC. The
 // ProviderConfig's credentials Secret deliberately stays out: the server runs
 // offline with placeholder credentials and never needs the real ones.
+//
+// Both the desired resource's reference and, when the resource exists, the
+// live one's are gathered, desired first. Kind and name the desired manifest
+// omits are defaulted as the CRD would default them. The live reference is
+// sent too because it is the one currently in effect, and may hold a
+// non-default value the manifest omits, which the server may resolve instead.
+// One object is sent when both resolve to the same ProviderConfig.
 // Gathering is best effort: a missing object simply stays out of the store,
 // and the server reports precisely what it could not resolve.
 func (c *objectStoreCache) gather(ctx context.Context, kubeClient client.Client, rmapper meta.RESTMapper, defaultNamespace string, desired, live *unstructured.Unstructured) []*structpb.Struct {
-	// Read the reference from the live resource when one exists: the API
-	// server has already applied the CRD's defaults there, so its kind and
-	// name are authoritative. The desired manifest may omit both.
-	src := desired
+	srcs := []*unstructured.Unstructured{desired}
 	if live != nil {
-		src = live
+		srcs = append(srcs, live)
 	}
+
+	var store []*structpb.Struct
+	seen := map[objectStoreKey]bool{}
+	for _, src := range srcs {
+		ck, ok := providerConfigKey(rmapper, defaultNamespace, desired, src)
+		if !ok || seen[ck] {
+			continue
+		}
+		seen[ck] = true
+		store = append(store, c.fetch(ctx, kubeClient, ck)...)
+	}
+	return store
+}
+
+// providerConfigKey resolves the ProviderConfig that src's providerConfigRef
+// names, or false when no group serves its kind. Scope and group come from the
+// desired resource, which shares its type with the live one.
+func providerConfigKey(rmapper meta.RESTMapper, defaultNamespace string, desired, src *unstructured.Unstructured) (objectStoreKey, bool) {
 	name, _, _ := unstructured.NestedString(src.Object, "spec", "providerConfigRef", "name")
 	if name == "" {
 		name = "default"
@@ -347,7 +368,7 @@ func (c *objectStoreCache) gather(ctx context.Context, kubeClient client.Client,
 
 	mapping := providerConfigMapping(rmapper, desired.GroupVersionKind().Group, kind)
 	if mapping == nil {
-		return nil
+		return objectStoreKey{}, false
 	}
 
 	key := client.ObjectKey{Name: name}
@@ -357,16 +378,20 @@ func (c *objectStoreCache) gather(ctx context.Context, kubeClient client.Client,
 			key.Namespace = defaultNamespace
 		}
 	}
+	return objectStoreKey{gvk: mapping.GroupVersionKind, key: key}, true
+}
 
-	ck := objectStoreKey{gvk: mapping.GroupVersionKind, key: key}
+// fetch returns the cached store for ck, fetching it on a miss and caching
+// found and NotFound results. Other errors are not cached.
+func (c *objectStoreCache) fetch(ctx context.Context, kubeClient client.Client, ck objectStoreKey) []*structpb.Struct {
 	if store, ok := c.cache[ck]; ok {
 		return store
 	}
 
 	var store []*structpb.Struct
 	pc := &unstructured.Unstructured{}
-	pc.SetGroupVersionKind(mapping.GroupVersionKind)
-	switch err := kubeClient.Get(ctx, key, pc); {
+	pc.SetGroupVersionKind(ck.gvk)
+	switch err := kubeClient.Get(ctx, ck.key, pc); {
 	case err == nil:
 		if s, err := structpb.NewStruct(pc.Object); err == nil {
 			store = []*structpb.Struct{s}

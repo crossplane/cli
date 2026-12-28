@@ -49,7 +49,6 @@ import (
 	"github.com/crossplane/cli/v2/internal/project/controlplane"
 	"github.com/crossplane/cli/v2/internal/project/functions"
 	"github.com/crossplane/cli/v2/internal/project/projectfile"
-	"github.com/crossplane/cli/v2/internal/schemas/generator"
 	"github.com/crossplane/cli/v2/internal/schemas/manager"
 	"github.com/crossplane/cli/v2/internal/schemas/runner"
 	"github.com/crossplane/cli/v2/internal/terminal"
@@ -73,11 +72,11 @@ type RunCmd struct {
 	Provider          string        `help:"Dev control plane provider to run the project on. Defaults to the provider in the project's runtime configuration, or the built-in kind provider."`
 	CrossplaneVersion string        `help:"Version of Crossplane to install."`
 	Internal          *bool         `help:"Use internal addresses in the exported kubeconfig. Enable if running crossplane project in a container. This overrides the corresponding configuration in the project file."`
-	KindConfig        string        `help:"The path to the KinD configuration which should be used to create the local development cluster. This overrides the corresponding configuration in the project file."`
+	KindConfig        string        `help:"The path to the KinD configuration to use to create the local development cluster. This overrides the corresponding configuration in the project file."`
 	RegistryDir       string        `help:"Directory for local registry images."`
-	CABundle          string        `env:"CROSSPLANE_CA_BUNDLE"                                                                                                                                                         help:"Path to a PEM-encoded CA bundle the dev control plane trusts in addition to its defaults, such as the certificate of a TLS-intercepting proxy. Overrides the project's runtime configuration." name:"ca-bundle" type:"existingfile"`
-	ClusterAdmin      bool          `default:"true"                                                                                                                                                                     help:"Grant Crossplane the cluster-admin role."                                                                                                                                                      negatable:""`
-	DefaultMRAP       bool          `default:"true"                                                                                                                                                                     help:"Install the default wildcard ManagedResourceActivationPolicy in the dev control plane."                                                                                                        negatable:""`
+	CABundle          string        `env:"CROSSPLANE_CA_BUNDLE"                                                                                                                                                         help:"Path to a PEM-encoded CA bundle the dev control plane trusts as well as its defaults, such as the certificate of a TLS-intercepting proxy. Overrides the project's runtime configuration." name:"ca-bundle" type:"existingfile"`
+	ClusterAdmin      bool          `default:"true"                                                                                                                                                                     help:"Grant Crossplane the cluster-admin role."                                                                                                                                                  negatable:""`
+	DefaultMRAP       bool          `default:"true"                                                                                                                                                                     help:"Install the default wildcard ManagedResourceActivationPolicy in the dev control plane."                                                                                                    negatable:""`
 	Timeout           time.Duration `default:"5m"                                                                                                                                                                       help:"Max wait for project readiness."`
 	InitResources     []string      `help:"Resources to apply before installing."                                                                                                                                       type:"path"`
 	ExtraResources    []string      `help:"Resources to apply after installing."                                                                                                                                        type:"path"`
@@ -216,14 +215,7 @@ func (c *RunCmd) Run(logger logging.Logger, sp terminal.SpinnerPrinter, cfg *con
 	}
 
 	schemasFS := afero.NewBasePathFs(c.projFS, c.proj.Spec.Paths.Schemas)
-	generators := generator.Filter(
-		generator.AllLanguages(
-			generator.WithGoModelAccessors(cfg.Features.GenerateGoModelAccessors),
-			generator.WithGoRuntimeObjects(cfg.Features.GenerateGoRuntimeObjects),
-			generator.WithGoRequiredObjectFields(cfg.Features.GenerateGoRequiredObjectFields),
-		),
-		c.proj.Spec.Schemas.GetLanguages(),
-	)
+	generators := project.SchemaGenerators(c.proj, cfg)
 	schemaRunner := runner.NewRealSchemaRunner(runner.WithImageConfig(c.proj.Spec.ImageConfigs))
 	schemaMgr := manager.New(schemasFS, generators, schemaRunner)
 	client, err := clixpkg.NewClient(clixpkg.WithCacheDir(afero.NewOsFs(), cmp.Or(c.CacheDir, dependency.DefaultCacheDir())), clixpkg.WithImageConfigs(c.proj.Spec.ImageConfigs))

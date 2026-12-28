@@ -1,0 +1,9 @@
+apiVersion: pc.example.org/v1alpha1
+kind: ClusterProviderConfig
+metadata:
+  name: old-config
+---
+apiVersion: pc.example.org/v1alpha1
+kind: ClusterProviderConfig
+metadata:
+  name: new-config

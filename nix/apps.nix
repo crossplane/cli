@@ -143,6 +143,66 @@ in
     );
   };
 
+  # Lint the generated CLI reference docs with Vale, like the validate-docs job
+  # in .github/workflows/ci.yml. The Vale config and styles live in
+  # crossplane/docs, so this clones it (set DOCS_DIR to use a checkout you
+  # already have) and generates the reference into it. Needs network access.
+  docs-lint = _: {
+    type = "app";
+    meta.description = "Generate the command reference docs and lint them with Vale";
+    program = pkgs.lib.getExe (
+      pkgs.writeShellApplication {
+        name = "crossplane-cli-docs-lint";
+        runtimeInputs = [
+          pkgs.coreutils
+          pkgs.git
+          pkgs.unstable.go_1_27
+          pkgs.vale
+        ];
+        inheritPath = false;
+        text = ''
+          export CGO_ENABLED=0
+
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+
+          docs="''${DOCS_DIR:-}"
+          if [ -z "$docs" ]; then
+            echo "Cloning crossplane/docs..."
+            docs="$work/docs"
+            git clone --quiet --depth 1 https://github.com/crossplane/docs.git "$docs"
+          fi
+          out="$docs/content/cli/master/command-reference.md"
+
+          # Use a throwaway config, so enabling alpha features (CI does too, to
+          # document the alpha commands) doesn't touch the user's own config.
+          export CROSSPLANE_CONFIG="$work/config.yaml"
+          go run ./cmd/crossplane config set features.enableAlpha true
+
+          echo "Generating the command reference..."
+          go run ./cmd/crossplane generate-docs -o "$out"
+
+          # CI (validate-docs) fails on warnings as well as errors, and the shared
+          # Vale config sets MinAlertLevel = warning. Vale itself only exits
+          # non-zero on errors, so fail on any reported alert to match CI. Extra
+          # Vale flags (e.g. --minAlertLevel=suggestion) can be passed through,
+          # but --output must stay "line" for the check below, so it comes last
+          # and wins over any --output passed in.
+          conf="$docs/utils/vale/.vale.ini"
+          vale --config="$conf" sync
+          alerts="$work/vale.out"
+          status=0
+          vale --config="$conf" "$@" --output=line "$out" > "$alerts" || status=$?
+          cat "$alerts"
+          if [ -s "$alerts" ]; then
+            status=1
+          fi
+          exit "$status"
+        '';
+      }
+    );
+  };
+
   # Run code generation.
   generate = _: {
     type = "app";

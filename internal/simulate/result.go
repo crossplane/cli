@@ -29,6 +29,7 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 
 	"github.com/crossplane/cli/v2/internal/health"
+	"github.com/crossplane/cli/v2/internal/objref"
 	"github.com/crossplane/cli/v2/internal/plan"
 	"github.com/crossplane/cli/v2/internal/plural"
 )
@@ -84,6 +85,10 @@ type CompositeResult struct {
 	// with any other status it was simulated anyway, under --include-pinned
 	// or rendered against its pinned revision (see Detail).
 	Pinned bool `json:"pinned,omitempty"`
+	// Supplied marks a composite from --resource-file rather than
+	// discovered from the cluster. One the cluster lacks would be created by
+	// applying it, so it is not counted in RevisionImpact.RepointedComposites.
+	Supplied bool `json:"supplied,omitempty"`
 	// Composition is the Composition whose change reaches this composite,
 	// set only for a composition simulate run.
 	Composition *plan.ResourceRef `json:"composition,omitempty"`
@@ -150,8 +155,10 @@ type CompositionResult struct {
 	RevisionImpact *RevisionImpact  `json:"revisionImpact,omitempty"`
 	// ImpactAnalysisSkipped means the composites that would adopt the
 	// Composition's revision were deliberately not simulated, so no
-	// changed, unchanged or error verdict exists for them. Composites the
-	// revision would not reach are still listed in Result.Composites.
+	// changed, unchanged or error verdict exists for them, except composites
+	// from --resource-file (CompositeResult.Supplied), which are rendered
+	// regardless. Composites the revision would not reach are still listed in
+	// Result.Composites.
 	ImpactAnalysisSkipped bool `json:"impactAnalysisSkipped,omitempty"`
 }
 
@@ -181,6 +188,10 @@ type Result struct {
 	// Notes are statements about how the result was produced, e.g. that the
 	// provider plans did not run.
 	Notes []string `json:"notes,omitempty"`
+
+	// run is the run's health the assembler resolved Unhealthy from; nil
+	// for a Result it didn't build.
+	run *health.Run
 }
 
 // NewResult assembles the Result for the given plans and
@@ -207,54 +218,55 @@ func (r Result) Deferred() int {
 // state, from Composites and Plans. A resource counts once, under the state
 // its first live copy reports, matched across API versions.
 func (r Result) Health() plan.HealthSummary {
-	c := r.healthTally().Counts()
+	c := r.healthRun().Counts
 	return plan.HealthSummary{Composites: c.UnhealthyComposites, Failing: c.Failing, NotReady: c.NotReady, Paused: c.Paused}
 }
 
-// healthTally adds r's composites and resources to a health.Tally. A
-// composite with no health of its own here (one not simulated) isn't added as
-// a composite, so it counts as a resource where its parent lists it, if
-// anywhere.
-func (r Result) healthTally() *health.Tally {
-	t := &health.Tally{}
-	for _, c := range r.Composites {
-		if c.Health != nil {
-			t.Composite(healthKey(c.Ref), c.Health)
-		}
+// healthRun returns the run's health: the Run the assembler stored, else one
+// built from Composites and Plans. Each Unhealthy list is already resolved,
+// which Build leaves as it is, so this matches the Run the assembler built
+// them from. A composite with no health of its own here (one not simulated)
+// isn't added as a composite, so it counts as a resource where its parent
+// lists it, if anywhere.
+func (r Result) healthRun() health.Run {
+	if r.run != nil {
+		return *r.run
 	}
-	for _, p := range r.Plans {
-		t.Resource(healthKey(p.ResourceRef()), p.Health)
-	}
-	for _, c := range r.Composites {
+	composites := make([]health.Composite, len(r.Composites))
+	for i, c := range r.Composites {
+		composites[i] = health.Composite{Key: healthKey(c.Ref), Health: c.Health}
 		for _, u := range c.Unhealthy {
-			t.Resource(healthKey(u.Ref), u.Health)
+			composites[i].Composed = append(composites[i].Composed, health.Item{ID: healthKey(u.Ref), Health: u.Health})
 		}
 	}
-	return t
+	return health.Build(composites, planItems(r.Plans))
+}
+
+// planItems returns plans as the resources a run shows itself.
+func planItems(plans []*plan.ResourcePlan) []health.Item {
+	items := make([]health.Item, len(plans))
+	for i, p := range plans {
+		items[i] = health.Item{ID: healthKey(p.ResourceRef()), Health: p.Health}
+	}
+	return items
 }
 
 // Failing reports whether a composite or any resource in r is failing, which
 // sets exit bit 4.
 func (r Result) Failing() bool {
-	failing := func(h *health.Health) bool { return h != nil && h.State == health.Failing }
-	for _, c := range r.Composites {
-		if failing(c.Health) || slices.ContainsFunc(c.Unhealthy, func(u UnhealthyResource) bool { return failing(u.Health) }) {
-			return true
-		}
-	}
-	return slices.ContainsFunc(r.Plans, func(p *plan.ResourcePlan) bool { return failing(p.Health) })
+	return r.healthRun().Failing
 }
 
 // HealthLine returns the Health: line summarizing r, or "" when nothing in
 // it is unhealthy. Its XRs are the composites with health of their own, each
 // once.
 func (r Result) HealthLine() string {
-	return health.SummaryLine(r.healthTally().Counts())
+	return health.SummaryLine(r.healthRun().Counts)
 }
 
-// healthKey identifies ref across API versions, as health.Key does.
-func healthKey(ref plan.ResourceRef) string {
-	return health.Key(ref.APIVersion, ref.Kind, ref.Namespace, ref.Name)
+// healthKey identifies ref across API versions.
+func healthKey(ref plan.ResourceRef) objref.Key {
+	return objref.KeyOf(ref.APIVersion, ref.Kind, ref.Namespace, ref.Name)
 }
 
 // MarshalJSON writes the result with summary, composites and compositions
@@ -355,7 +367,7 @@ type planRenderer struct {
 
 // Render writes the result to w in the human-readable plan format.
 func (pr planRenderer) Render(w io.Writer, r Result) error {
-	impacts := revisionImpactLines(r.Compositions)
+	impacts := revisionImpactLines(r.Compositions, r.Composites)
 	if len(r.Composites) == 0 && !slices.ContainsFunc(r.Plans, func(p *plan.ResourcePlan) bool { return p.Composite != nil }) {
 		for _, p := range r.Plans {
 			plan.RenderPlan(w, p, impacts[p.ResourceRef()], pr.fullMessages)
@@ -383,8 +395,15 @@ func (pr planRenderer) Render(w io.Writer, r Result) error {
 // revisionImpactLines returns, per Composition, the line saying whether
 // applying it creates a CompositionRevision and how many composites would
 // adopt it, and whether their impact went unanalyzed. A Composition with
-// neither to say has no line.
-func revisionImpactLines(comps []CompositionResult) map[plan.ResourceRef]string {
+// neither to say has no line. A skip names the composites from
+// --resource-file that were rendered regardless.
+func revisionImpactLines(comps []CompositionResult, composites []CompositeResult) map[plan.ResourceRef]string {
+	supplied := map[plan.ResourceRef]int{}
+	for _, c := range composites {
+		if c.Supplied && c.Composition != nil && c.Status != CompositeSkipped && c.Status != CompositeDeferred {
+			supplied[*c.Composition]++
+		}
+	}
 	lines := map[plan.ResourceRef]string{}
 	for _, c := range comps {
 		var parts []string
@@ -395,7 +414,11 @@ func revisionImpactLines(comps []CompositionResult) map[plan.ResourceRef]string 
 		default:
 			parts = append(parts, "Applying this creates no new CompositionRevision.")
 		}
-		if c.ImpactAnalysisSkipped {
+		switch n := supplied[c.Ref]; {
+		case !c.ImpactAnalysisSkipped:
+		case n > 0:
+			parts = append(parts, fmt.Sprintf("Impact analysis skipped for the cluster's composites; %s from --resource-file rendered.", plural.Format(n, "composite", "composites")))
+		default:
 			parts = append(parts, "Impact analysis skipped.")
 		}
 		if len(parts) > 0 {
@@ -508,7 +531,7 @@ func unhealthyBlock(unhealthy []UnhealthyResource, plans []*plan.ResourcePlan, f
 	if len(unhealthy) == 0 {
 		return nil
 	}
-	listed := map[string]string{}
+	listed := map[objref.Key]string{}
 	for _, p := range plans {
 		listed[healthKey(p.ResourceRef())] = displayName(p.ResourceRef())
 	}
@@ -550,6 +573,9 @@ func compositeHeader(c CompositeResult, ref plan.ResourceRef) string {
 	}
 	if c.Pinned && c.Detail == "" && c.Status != CompositeDeferred {
 		h += " (pinned)"
+	}
+	if c.Supplied {
+		h += " (from --resource-file)"
 	}
 	return h
 }

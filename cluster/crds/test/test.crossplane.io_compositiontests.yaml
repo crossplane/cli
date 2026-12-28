@@ -1,0 +1,287 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+  name: compositiontests.test.crossplane.io
+spec:
+  group: test.crossplane.io
+  names:
+    categories:
+    - crossplane
+    kind: CompositionTest
+    listKind: CompositionTestList
+    plural: compositiontests
+    singular: compositiontest
+  scope: Cluster
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          CompositionTest describes a suite of composition test cases: each renders an
+          XR against a Composition through a function pipeline. Paths in
+          spec.tests[*].inputs are resolved relative to the directory containing the
+          CompositionTest YAML file, so test fixtures stay portable.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: CompositionTestSpec defines a CompositionTest.
+            properties:
+              tests:
+                description: |-
+                  Tests are the composition test cases defined by this test suite
+                  file. Each test case has its own inputs and is executed
+                  independently.
+                items:
+                  description: |-
+                    CompositionTestCase is one composition test case within a
+                    CompositionTest's spec.tests list.
+                  properties:
+                    inputs:
+                      description: Inputs are the inputs handed to the render pipeline
+                        for this test case.
+                      properties:
+                        composition:
+                          description: |-
+                            Composition is the Composition used to render the XR. The
+                            Composition must use mode Pipeline.
+                          properties:
+                            path:
+                              description: |-
+                                Path is the path to a resource manifest. Resolved relative to the
+                                directory containing the enclosing test file. Mutually exclusive
+                                with Raw.
+                              type: string
+                              x-kubernetes-validations:
+                              - message: must not be blank
+                                rule: self.trim() != ''
+                            raw:
+                              description: |-
+                                Raw is an inline representation of the resource. Its content is not
+                                checked by the schema, but by loading it. Mutually exclusive with Path.
+                              type: object
+                              x-kubernetes-embedded-resource: true
+                              x-kubernetes-preserve-unknown-fields: true
+                          type: object
+                          x-kubernetes-validations:
+                          - message: exactly one of raw or path must be set
+                            rule: has(self.raw) != has(self.path)
+                        contextFiles:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            ContextFiles are the keys of the context of the Function pipeline, each with
+                            the path to a file that has its value, as JSON or YAML. Paths are resolved relative to the
+                            directory containing the enclosing test file. Optional.
+                          minProperties: 1
+                          type: object
+                          x-kubernetes-validations:
+                          - message: keys and paths must not be blank
+                            rule: self.all(k, k.trim() != '' && self[k].trim() !=
+                              '')
+                        functionCredentials:
+                          description: FunctionCredentials are the credentials to
+                            use for the Functions. Optional.
+                          properties:
+                            path:
+                              description: |-
+                                Path is the path to a resource manifest or a directory of manifests.
+                                Resolved relative to the directory containing the enclosing test
+                                file. Mutually exclusive with Raw.
+                              type: string
+                              x-kubernetes-validations:
+                              - message: must not be blank
+                                rule: self.trim() != ''
+                            raw:
+                              description: |-
+                                Raw is an inline list of resources, each of which must be an object.
+                                Mutually exclusive with Path.
+                              items:
+                                type: object
+                                x-kubernetes-preserve-unknown-fields: true
+                              minItems: 1
+                              type: array
+                          type: object
+                          x-kubernetes-validations:
+                          - message: exactly one of raw or path must be set
+                            rule: has(self.raw) != has(self.path)
+                        functions:
+                          description: |-
+                            Functions are the Composition Functions used by the Composition's
+                            pipeline. Optional when every pipeline step references its function by
+                            OCI reference, or when run in a project, as for render.
+                          properties:
+                            path:
+                              description: |-
+                                Path is the path to a resource manifest or a directory of manifests.
+                                Resolved relative to the directory containing the enclosing test
+                                file. Mutually exclusive with Raw.
+                              type: string
+                              x-kubernetes-validations:
+                              - message: must not be blank
+                                rule: self.trim() != ''
+                            raw:
+                              description: |-
+                                Raw is an inline list of resources, each of which must be an object.
+                                Mutually exclusive with Path.
+                              items:
+                                type: object
+                                x-kubernetes-preserve-unknown-fields: true
+                              minItems: 1
+                              type: array
+                          type: object
+                          x-kubernetes-validations:
+                          - message: exactly one of raw or path must be set
+                            rule: has(self.raw) != has(self.path)
+                        observedResources:
+                          description: ObservedResources is the observed state of
+                            the composed resources. Optional.
+                          properties:
+                            path:
+                              description: |-
+                                Path is the path to a resource manifest or a directory of manifests.
+                                Resolved relative to the directory containing the enclosing test
+                                file. Mutually exclusive with Raw.
+                              type: string
+                              x-kubernetes-validations:
+                              - message: must not be blank
+                                rule: self.trim() != ''
+                            raw:
+                              description: |-
+                                Raw is an inline list of resources, each of which must be an object.
+                                Mutually exclusive with Path.
+                              items:
+                                type: object
+                                x-kubernetes-preserve-unknown-fields: true
+                              minItems: 1
+                              type: array
+                          type: object
+                          x-kubernetes-validations:
+                          - message: exactly one of raw or path must be set
+                            rule: has(self.raw) != has(self.path)
+                        requiredResources:
+                          description: |-
+                            RequiredResources are the resources that the Function pipeline asks for
+                            (required resources). Optional.
+                          properties:
+                            path:
+                              description: |-
+                                Path is the path to a resource manifest or a directory of manifests.
+                                Resolved relative to the directory containing the enclosing test
+                                file. Mutually exclusive with Raw.
+                              type: string
+                              x-kubernetes-validations:
+                              - message: must not be blank
+                                rule: self.trim() != ''
+                            raw:
+                              description: |-
+                                Raw is an inline list of resources, each of which must be an object.
+                                Mutually exclusive with Path.
+                              items:
+                                type: object
+                                x-kubernetes-preserve-unknown-fields: true
+                              minItems: 1
+                              type: array
+                          type: object
+                          x-kubernetes-validations:
+                          - message: exactly one of raw or path must be set
+                            rule: has(self.raw) != has(self.path)
+                        requiredSchemas:
+                          description: |-
+                            RequiredSchemas is the path to a directory of JSON files with OpenAPI schemas
+                            for the Functions. Resolved relative to the directory containing the enclosing
+                            test file. Optional.
+                          type: string
+                          x-kubernetes-validations:
+                          - message: must not be blank
+                            rule: self.trim() != ''
+                        xr:
+                          description: XR is the Composite Resource (XR) to render.
+                          properties:
+                            path:
+                              description: |-
+                                Path is the path to a resource manifest. Resolved relative to the
+                                directory containing the enclosing test file. Mutually exclusive
+                                with Raw.
+                              type: string
+                              x-kubernetes-validations:
+                              - message: must not be blank
+                                rule: self.trim() != ''
+                            raw:
+                              description: |-
+                                Raw is an inline representation of the resource. Its content is not
+                                checked by the schema, but by loading it. Mutually exclusive with Path.
+                              type: object
+                              x-kubernetes-embedded-resource: true
+                              x-kubernetes-preserve-unknown-fields: true
+                          type: object
+                          x-kubernetes-validations:
+                          - message: exactly one of raw or path must be set
+                            rule: has(self.raw) != has(self.path)
+                        xrd:
+                          description: |-
+                            XRD is the CompositeResourceDefinition that defines the XR's
+                            schema and properties. Optional.
+                          properties:
+                            path:
+                              description: |-
+                                Path is the path to a resource manifest. Resolved relative to the
+                                directory containing the enclosing test file. Mutually exclusive
+                                with Raw.
+                              type: string
+                              x-kubernetes-validations:
+                              - message: must not be blank
+                                rule: self.trim() != ''
+                            raw:
+                              description: |-
+                                Raw is an inline representation of the resource. Its content is not
+                                checked by the schema, but by loading it. Mutually exclusive with Path.
+                              type: object
+                              x-kubernetes-embedded-resource: true
+                              x-kubernetes-preserve-unknown-fields: true
+                          type: object
+                          x-kubernetes-validations:
+                          - message: exactly one of raw or path must be set
+                            rule: has(self.raw) != has(self.path)
+                      required:
+                      - composition
+                      - xr
+                      type: object
+                    name:
+                      description: Name is the human-readable name of this test case.
+                      type: string
+                      x-kubernetes-validations:
+                      - message: must not be blank
+                        rule: self.trim() != ''
+                  required:
+                  - inputs
+                  - name
+                  type: object
+                minItems: 1
+                type: array
+            required:
+            - tests
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

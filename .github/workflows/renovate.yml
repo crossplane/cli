@@ -19,7 +19,7 @@ env:
   # The Renovate version, used by both the config validator and the bot itself
   # (see renovate-version below), so validation can't disagree with what runs.
   # Renovate keeps this current - see the customManager in renovate.json5.
-  RENOVATE_VERSION: "45.14.1"
+  RENOVATE_VERSION: "45.25.3"
 
 jobs:
   renovate:
@@ -43,7 +43,7 @@ jobs:
           private-key: ${{ secrets.RENOVATE_GITHUB_APP_PRIVATE_KEY }}
 
       - name: Self-hosted Renovate
-        uses: renovatebot/github-action@6ade2f452bcca36cb9f578a9ca21cb1f16894fa5 # v48.0.1
+        uses: renovatebot/github-action@0f8f1d776438c9c3eac685549bef128e74fc332d # v48.0.2
         env:
           RENOVATE_REPOSITORIES: ${{ github.repository }}
           # Use GitHub API to create commits

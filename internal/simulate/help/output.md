@@ -15,12 +15,12 @@ The `-o` flag picks the output format:
   in the changes.
   Each composite has a `status`: `changed`, `unchanged`, `error`, `deferred`,
   `skipped`, or `unknown` when the engine reports a status this version
-  doesn't recognize. That status is the simulated outcome. Separately,
-  `health` reports the live object's state before apply: `health.state` is
+  doesn't recognize. That status is the simulated outcome; `health`, by
+  contrast, reports the live object's state before apply: `health.state` is
   `failing` (its Synced condition is False), `notReady` (its Ready condition
   is False), `paused` (it carries the `crossplane.io/paused: "true"`
   annotation, whatever its conditions), or `healthy`, with the `synced` and
-  `ready` conditions it was read from. A claim's `health` is its backing
+  `ready` conditions the CLI read it from. A claim's `health` is its backing
   composite resource's. A composite or plan has no `health` when there is no
   live object, as for a create, or, for a composite, when it wasn't
   simulated (`error`, `skipped`, `deferred`). Each composite also lists under

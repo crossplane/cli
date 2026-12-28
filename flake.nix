@@ -146,6 +146,7 @@
           test = apps.test { };
           integration-test = apps.integration-test { };
           lint = apps.lint { };
+          docs-lint = apps.docs-lint { };
           generate = apps.generate { };
           tidy = apps.tidy { };
           tidy-go-templates = apps.tidy-go-templates { };

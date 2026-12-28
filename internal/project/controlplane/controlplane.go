@@ -421,7 +421,7 @@ func EnsureLocalDevControlPlane(ctx context.Context, opts ...Option) (DevControl
 	}
 
 	// Create docker registry storage of the specified type (bind-mount or volume).
-	destDir := "/registry-data"
+	destDir := project.LocalRegistryDataDir
 	var storage docker.Storage
 	switch cfg.storageType {
 	case v1alpha1.StorageTypeBindMount:

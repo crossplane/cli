@@ -17,6 +17,9 @@ limitations under the License.
 package render
 
 import (
+	"cmp"
+	"slices"
+
 	fnv1 "github.com/crossplane/function-sdk-go/proto/v1"
 	"github.com/crossplane/function-sdk-go/resource"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -120,8 +123,17 @@ func ParseCompositeResponse(out *renderv1alpha1.CompositeOutput) (CompositionOut
 		cds = append(cds, *cd)
 	}
 
-	results := make([]kunstructured.Unstructured, 0, len(out.GetEvents()))
-	for _, ev := range out.GetEvents() {
+	events := slices.Clone(out.GetEvents())
+	slices.SortFunc(events, func(a, b *renderv1alpha1.Event) int {
+		return cmp.Or(
+			cmp.Compare(a.GetType(), b.GetType()),
+			cmp.Compare(a.GetReason(), b.GetReason()),
+			cmp.Compare(a.GetMessage(), b.GetMessage()),
+		)
+	})
+
+	results := make([]kunstructured.Unstructured, 0, len(events))
+	for _, ev := range events {
 		results = append(results, kunstructured.Unstructured{Object: map[string]any{
 			"apiVersion": "render.crossplane.io/v1beta1",
 			"kind":       "Result",

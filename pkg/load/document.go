@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,13 +37,18 @@ type Document struct {
 	// Source is the file the document was read from, or StdinSource.
 	Source string
 
-	// StartLine is the 1-based line in Source where Raw starts.
+	// StartLine is the 1-based line in Source where Raw starts. It is 0 for a
+	// document with an Err, which is about all of Source and has no line.
 	StartLine int
 
 	// Raw is the document's bytes, comments included. Line endings are
 	// normalised to a single "\n", so lines in Raw map 1:1 to lines in Source
 	// starting at StartLine.
 	Raw []byte
+
+	// Err is why Source could not be read, or has nothing to read. It is set only
+	// for a loader created with ReportUnreadable, and the document has no Raw.
+	Err error
 }
 
 // A DocumentLoader loads YAML documents without decoding them, keeping where
@@ -55,8 +61,10 @@ type DocumentLoader interface {
 type DocumentLoaderOption func(*documentLoaderOptions)
 
 type documentLoaderOptions struct {
-	stdin   io.Reader
-	shallow bool
+	stdin      io.Reader
+	shallow    bool
+	unreadable bool
+	required   bool
 }
 
 // WithStdin sets the reader the source "-" reads from. The default is
@@ -71,6 +79,43 @@ func WithStdin(r io.Reader) DocumentLoaderOption {
 // files in subdirectories, such as the fixtures of tests.
 func WithoutRecursion() DocumentLoaderOption {
 	return func(o *documentLoaderOptions) { o.shallow = true }
+}
+
+// ReportUnreadable makes the loader return what it cannot read as a document of
+// its own, with the error in Err, and go on with the other sources, instead of
+// failing on the first one. It is for a command that reports on each source, such
+// as a linter. The error is the one of the system, such as "stat x: no such file
+// or directory". A source that cannot be split into documents gives only the
+// error, not the documents before it.
+//
+// Every source gives at least one document: a file, or standard input, with no
+// documents is one empty document (StartLine 1), and a directory with no YAML
+// files is one document with a NoYAMLFilesError.
+func ReportUnreadable() DocumentLoaderOption {
+	return func(o *documentLoaderOptions) { o.unreadable = true }
+}
+
+// RequireSources makes the loader fail on a source that was named and cannot be
+// opened, such as one that does not exist or has no permission, which is a mistake
+// of the arguments, such as a typo. With ReportUnreadable, what is found inside a
+// directory, and what is wrong in a file that could be opened, are still returned
+// as documents. Standard input is not a path, and is not checked.
+func RequireSources() DocumentLoaderOption {
+	return func(o *documentLoaderOptions) { o.required = true }
+}
+
+// NoYAMLFilesError is the Err for a directory with no YAML files, with
+// ReportUnreadable.
+type NoYAMLFilesError struct {
+	// SubdirectoriesSkipped says that the files may be in subdirectories, which
+	// were not searched because of WithoutRecursion.
+	SubdirectoriesSkipped bool
+}
+
+// Error says that there are no YAML files. The directory is the Source of the
+// document, not part of the message.
+func (e *NoYAMLFilesError) Error() string {
+	return "no YAML files found"
 }
 
 // NewDocumentLoader returns a DocumentLoader for input. It accepts the same
@@ -104,13 +149,17 @@ func NewExactDocumentLoader(sources []string, opts ...DocumentLoaderOption) (Doc
 			stdinUsed = true
 		}
 		l, err := newDocumentLoader(source, o.stdin)
-		if err != nil {
-			if len(sources) == 1 {
-				return nil, err
-			}
+		switch {
+		case err != nil && o.unreadable && !o.required:
+			l = &documentLoader{source: source, inaccessible: []Document{{Source: source, Err: systemError(err)}}}
+		case err != nil && len(sources) == 1:
+			return nil, err
+		case err != nil:
 			return nil, errors.Wrapf(err, "cannot create loader for %q", source)
 		}
 		l.shallow = o.shallow
+		l.unreadable = o.unreadable
+		l.required = o.required
 		loaders = append(loaders, l)
 	}
 	return multiDocumentLoader(loaders), nil
@@ -121,6 +170,15 @@ type documentLoader struct {
 	dir     bool
 	stdin   io.Reader
 	shallow bool
+
+	// unreadable is ReportUnreadable. inaccessible is the document, with the
+	// error, of a source that cannot be accessed.
+	unreadable   bool
+	inaccessible []Document
+
+	// required is RequireSources: what the system does not let be opened, in the
+	// source itself, fails the loader.
+	required bool
 }
 
 func newDocumentLoader(source string, stdin io.Reader) (*documentLoader, error) {
@@ -151,40 +209,117 @@ func (m multiDocumentLoader) Load() ([]Document, error) {
 
 func (l *documentLoader) load() ([]Document, error) {
 	switch {
+	case l.inaccessible != nil:
+		return l.inaccessible, nil
 	case l.source == StdinSource:
 		docs, err := SplitDocuments(StdinSource, l.stdin)
+		if l.unreadable {
+			return reportUnreadable(StdinSource, docs, err), nil
+		}
 		return docs, errors.Wrap(err, "cannot load YAML stream from stdin")
 	case l.dir:
-		var docs []Document
-		err := filepath.Walk(l.source, func(path string, info os.FileInfo, err error) error {
-			// Skip subdirectories even if Walk could not read their contents.
-			if info != nil && info.IsDir() && l.shallow && path != l.source {
-				return filepath.SkipDir
-			}
-			if err != nil {
-				return err
-			}
-			if !isYamlFile(info) {
-				return nil
-			}
-			d, err := readDocuments(path)
-			if err != nil {
-				return err
-			}
-			docs = append(docs, d...)
-			return nil
-		})
-		return docs, errors.Wrap(err, "cannot read folder")
+		return l.loadDirectory()
 	default:
-		docs, err := readDocuments(l.source)
+		docs, err := l.readFile(l.source, true)
 		return docs, errors.Wrap(err, "cannot read file")
 	}
 }
 
+// loadDirectory returns the documents of the files in the directory that was
+// named, and in its subdirectories unless the loader is shallow.
+func (l *documentLoader) loadDirectory() ([]Document, error) {
+	// Walk does not open a directory that is a symbolic link, so a named directory
+	// that cannot be read would be a directory with no YAML files.
+	if l.required {
+		f, err := os.Open(l.source)
+		if err != nil {
+			return nil, errors.Wrap(err, "cannot read folder")
+		}
+
+		_ = f.Close()
+	}
+
+	var (
+		docs    []Document
+		skipped bool // there are subdirectories that were not searched
+	)
+	root := l.source
+	// Walk does not follow a symbolic link, not even the one that it starts at. With
+	// a separator at the end of it, the system resolves it as the directory that it
+	// is a link to, as it did when the loader was created.
+	if fi, err := os.Lstat(root); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		root += string(filepath.Separator)
+	}
+
+	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		// Skip subdirectories even if Walk could not read their contents.
+		if info != nil && info.IsDir() && l.shallow && path != root {
+			skipped = true
+			return filepath.SkipDir
+		}
+		if err != nil {
+			if l.unreadable {
+				docs = append(docs, Document{Source: path, Err: systemError(err)})
+				return nil
+			}
+			return err
+		}
+		if !isYamlFile(info) {
+			return nil
+		}
+		d, err := l.readFile(path, false)
+		if err != nil {
+			return err
+		}
+		docs = append(docs, d...)
+		return nil
+	})
+	if err == nil && l.unreadable && len(docs) == 0 {
+		return []Document{{Source: l.source, Err: &NoYAMLFilesError{SubdirectoriesSkipped: skipped}}}, nil
+	}
+	return docs, errors.Wrap(err, "cannot read folder")
+}
+
+// readFile returns the documents of a file, or with ReportUnreadable, what that
+// option says for a file that cannot be read or has none. Named says that the file
+// is a source, and not one that was found inside a directory.
+func (l *documentLoader) readFile(path string, named bool) ([]Document, error) {
+	docs, err := readDocuments(path)
+
+	var notOpened *cannotOpenError
+	if l.unreadable && (!named || !l.required || !errors.As(err, &notOpened)) {
+		return reportUnreadable(path, docs, err), nil
+	}
+
+	return docs, err
+}
+
+// reportUnreadable returns the documents of a file or of standard input, or one
+// document with the error, or one empty document, as ReportUnreadable says.
+func reportUnreadable(source string, docs []Document, err error) []Document {
+	switch {
+	case err != nil:
+		return []Document{{Source: source, Err: systemError(err)}}
+	case len(docs) == 0:
+		return []Document{{Source: source, StartLine: 1}}
+	}
+
+	return docs
+}
+
+// cannotOpenError is the error of a file that the system does not let be opened, to
+// tell it from the errors of what is in the file.
+type cannotOpenError struct{ err error }
+
+func (e *cannotOpenError) Error() string { return e.err.Error() }
+func (e *cannotOpenError) Unwrap() error { return e.err }
+
 func readDocuments(path string) ([]Document, error) {
-	f, err := os.Open(filepath.Clean(path))
+	// The path as it was named, as the stat of the loader has it: cleaning it would
+	// change where a symbolic link followed by .. goes.
+	f, err := os.Open(path) //nolint:gosec // The path is what the user asked to read.
 	if err != nil {
-		return nil, errors.Wrap(err, "cannot open file")
+		return nil, &cannotOpenError{errors.Wrap(err, "cannot open file")}
 	}
 	defer f.Close() //nolint:errcheck // Only open for reading.
 
@@ -263,4 +398,15 @@ func readLine(r *bufio.Reader) ([]byte, error) {
 			return buf.Bytes(), err
 		}
 	}
+}
+
+// systemError returns the error of the system in err, such as "open x: permission
+// denied", without the wrappers of the loader. Another error is returned as its cause.
+func systemError(err error) error {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return pathErr
+	}
+
+	return errors.Cause(err)
 }

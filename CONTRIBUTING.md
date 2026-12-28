@@ -105,6 +105,23 @@ guidelines. This repository includes a CI check that generates documentation and
 runs `vale` using the configuration from [crossplane/docs] to ensure that our
 generated documentation does not trigger any warnings or errors.
 
+You can run the same check locally with the `docs-lint` Nix app. It clones
+[crossplane/docs], generates the command reference into it, and runs `vale`
+against it. Like CI, it fails on warnings as well as errors. Any extra
+arguments are passed through to `vale`.
+
+```shell
+./nix.sh run .#docs-lint
+```
+
+To lint against a docs checkout you already have, set `DOCS_DIR` to its path.
+`nix.sh` mounts it into the container, and the command reference is generated
+into it.
+
+```shell
+DOCS_DIR=../docs ./nix.sh run .#docs-lint
+```
+
 It is sometimes unavoidable to have help text that triggers vale warnings or
 errors. For example, the heading for the help section about the `crossplane
 config` command includes the word "config" outside a code block, causing vale to

@@ -10,12 +10,12 @@ or from Configuration, Provider, or Function package metadata (`crossplane.yaml`
 When `-f` isn't set, it uses `crossplane-project.yaml` in the current directory if present,
 otherwise `crossplane.yaml`.
 
-For package metadata, the xpkg dependencies listed in `spec.dependsOn` are cached.
-Schemas are written to the directory given by `--schemas-dir`, relative
+For package metadata, the command caches the xpkg dependencies listed in `spec.dependsOn`.
+It writes schemas to the directory given by `--schemas-dir`, relative
 to the file (default `schemas`).
 For a project file, `--schemas-dir` overrides `paths.schemas`.
 
-Schemas are generated for all supported languages unless `--schema-languages`
+The command generates schemas for all supported languages unless `--schema-languages`
 lists a subset (`go`, `json`, `kcl`, `python`, `rust`).
 For a project file, the flag overrides `spec.schemas.languages`.
 

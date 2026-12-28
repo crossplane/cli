@@ -40,9 +40,9 @@ dependency update-cache` regenerate schemas when the contents change.
 The command can also add a dependency to package metadata (`crossplane.yaml`) of a Configuration, Provider, or Function.
 When `-f` isn't set, it uses `crossplane-project.yaml` in the current directory if present,
 otherwise `crossplane.yaml`.
-Package metadata only supports runtime xpkg dependencies, which are added to `spec.dependsOn`.
+Package metadata only supports runtime xpkg dependencies, which the command adds to `spec.dependsOn`.
 Kubernetes, Crossplane, CRD (including local), and `--api-only` dependencies require a project file.
-Use `--schemas-dir` to choose where schemas are generated (default `schemas`), and
+Use `--schemas-dir` to choose the output directory for schemas (default `schemas`), and
 `--schema-languages` to generate only some languages (default all).
 
 ## Examples

@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	xpfieldpath "github.com/crossplane/crossplane-runtime/v2/pkg/fieldpath"
@@ -124,8 +125,9 @@ type ResourcePlan struct {
 	// project simulate both are the cleaned views the cluster diff compares,
 	// with ignored paths, status and server-managed metadata removed, so they
 	// agree with Changes; both are nil when the cluster diff found the
-	// resource unchanged. A Secret's data and stringData values, and the
-	// paths the provider marks sensitive, are redacted (see RedactSecret).
+	// resource unchanged. Secret values, including those of a Secret inside
+	// another resource, and the paths the provider marks sensitive are
+	// redacted (see RedactSecret).
 	Before *unstructured.Unstructured `json:"before,omitempty"`
 	After  *unstructured.Unstructured `json:"after,omitempty"`
 
@@ -223,98 +225,131 @@ func isCoreSecret(gvk schema.GroupVersionKind) bool {
 	return gvk.Group == "" && gvk.Kind == "Secret"
 }
 
-// RedactSecretChanges returns changes with the values of a core Secret's data
-// and stringData fields marked sensitive, as a copy. Changes to any other kind
-// are returned as is. It works on field changes, not the object, because
-// diffing two redacted Secrets would hide that a value changed.
-func RedactSecretChanges(gvk schema.GroupVersionKind, changes []FieldChange) []FieldChange {
-	if !isCoreSecret(gvk) {
-		return changes
+// eachSecretField calls fn with the path of each data and stringData field of
+// every core Secret in v. It looks for a Secret's apiVersion and kind at any
+// depth, so it finds the one in a provider-kubernetes Object's manifest without
+// knowing about Objects.
+func eachSecretField(v any, at xpfieldpath.Segments, fn func(path xpfieldpath.Segments, secret map[string]any, field string)) {
+	switch t := v.(type) {
+	case map[string]any:
+		apiVersion, _ := t["apiVersion"].(string)
+		kind, _ := t["kind"].(string)
+		secret := isCoreSecret(schema.FromAPIVersionAndKind(apiVersion, kind))
+		for k, e := range t {
+			// Built directly, as cursor.field does, to keep the key verbatim.
+			path := append(slices.Clip(at), xpfieldpath.Segment{Type: xpfieldpath.SegmentField, Field: k})
+			switch {
+			case !secret:
+				eachSecretField(e, path, fn)
+			case slices.Contains(secretFields(), k):
+				fn(path, t, k)
+			}
+		}
+	case []any:
+		for i, e := range t {
+			eachSecretField(e, append(slices.Clip(at), xpfieldpath.Segment{Type: xpfieldpath.SegmentIndex, Index: uint(i)}), fn)
+		}
+	}
+}
+
+// RedactSecretChanges returns a copy of changes, made to an object of kind gvk,
+// with core Secret values marked sensitive. us are the object's views, searched
+// for Secrets inside it. When a change's value holds a whole Secret, only that
+// Secret's values are redacted. It works on field changes because diffing two
+// redacted Secrets would hide that a value changed.
+func RedactSecretChanges(gvk schema.GroupVersionKind, changes []FieldChange, us ...*unstructured.Unstructured) []FieldChange {
+	var fields []string
+	if isCoreSecret(gvk) {
+		fields = secretFields()
+	}
+	for _, u := range us {
+		if u != nil {
+			eachSecretField(u.Object, nil, func(path xpfieldpath.Segments, _ map[string]any, _ string) {
+				fields = append(fields, path.String())
+			})
+		}
+	}
+
+	redact := func(v *Value, sensitive bool) *Value {
+		if v == nil {
+			return nil
+		}
+		if sensitive {
+			return &Value{Sensitive: true}
+		}
+		out := *v
+		out.Value = redactSecrets(v.Value)
+		return &out
 	}
 
 	out := slices.Clone(changes)
 	for i, c := range out {
-		if !isSecretValue(c.Path) {
-			continue
-		}
-		if c.Actual != nil {
-			out[i].Actual = &Value{Sensitive: true}
-		}
-		if c.Planned != nil {
-			out[i].Planned = &Value{Sensitive: true}
-		}
+		sensitive := slices.ContainsFunc(fields, func(field string) bool {
+			rest, ok := strings.CutPrefix(c.Path, field)
+			return ok && (rest == "" || rest[0] == '.' || rest[0] == '[')
+		})
+		out[i].Actual, out[i].Planned = redact(c.Actual, sensitive), redact(c.Planned, sensitive)
 	}
 
 	return out
 }
 
-func isSecretValue(path string) bool {
-	for _, field := range secretFields() {
-		if rest, ok := strings.CutPrefix(path, field); ok && (rest == "" || rest[0] == '.' || rest[0] == '[') {
-			return true
-		}
-	}
-
-	return false
-}
-
-// SecretPaths returns the path of each data and stringData key of each core
-// Secret in us, for RedactPaths, and of a data or stringData field that isn't
-// a map. Other objects, and nil, have none.
+// SecretPaths returns the path of each data and stringData key of every core
+// Secret in us, at any depth, for RedactPaths. A data or stringData field that
+// isn't a map is returned whole. Objects without a Secret, and nil, have none.
 func SecretPaths(us ...*unstructured.Unstructured) []string {
 	var out []string
 	for _, u := range us {
-		if u == nil || !isCoreSecret(u.GroupVersionKind()) {
+		if u == nil {
 			continue
 		}
-		for _, field := range secretFields() {
-			v, ok := u.Object[field]
+		eachSecretField(u.Object, nil, func(path xpfieldpath.Segments, secret map[string]any, field string) {
+			m, ok := secret[field].(map[string]any)
 			if !ok {
-				continue
-			}
-			m, ok := v.(map[string]any)
-			if !ok {
-				out = append(out, field)
-				continue
+				out = append(out, path.String())
+				return
 			}
 			for k := range m {
-				out = append(out, xpfieldpath.Segments{xpfieldpath.Field(field), xpfieldpath.Field(k)}.String())
+				out = append(out, append(slices.Clip(path), xpfieldpath.Field(k)).String())
 			}
-		}
+		})
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
 }
 
-// RedactSecret returns u with each data and stringData value replaced by the
-// sensitive-value marker when u is a core Secret, as a copy; any other object
-// is returned as is. Keys are kept, so a consumer still sees which keys exist.
+// RedactSecret returns u with the sensitive-value marker in place of each data
+// and stringData value of every core Secret in it, u itself included. Keys are
+// kept, so a consumer still sees which keys exist. u is not modified.
 func RedactSecret(u *unstructured.Unstructured) *unstructured.Unstructured {
 	if u == nil {
 		return nil
 	}
-	if !isCoreSecret(u.GroupVersionKind()) {
-		return u
+	obj, _ := redactSecrets(u.Object).(map[string]any)
+	return &unstructured.Unstructured{Object: obj}
+}
+
+// redactSecrets returns v, or a redacted copy when it holds a core Secret.
+func redactSecrets(v any) any {
+	found := false
+	eachSecretField(v, nil, func(xpfieldpath.Segments, map[string]any, string) { found = true })
+	if !found {
+		return v
 	}
 
 	sensitive := FormatValue(&Value{Sensitive: true})
-	out := u.DeepCopy()
-	for _, field := range secretFields() {
-		v, ok := out.Object[field]
-		if !ok {
-			continue
-		}
-		m, ok := v.(map[string]any)
+	out := runtime.DeepCopyJSONValue(v)
+	eachSecretField(out, nil, func(_ xpfieldpath.Segments, secret map[string]any, field string) {
+		m, ok := secret[field].(map[string]any)
 		if !ok {
 			// Malformed: redact the whole field rather than leak it.
-			out.Object[field] = sensitive
-			continue
+			secret[field] = sensitive
+			return
 		}
 		for k := range m {
 			m[k] = sensitive
 		}
-	}
-
+	})
 	return out
 }
 

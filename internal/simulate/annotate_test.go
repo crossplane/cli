@@ -24,9 +24,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/sergi/go-diff/diffmatchpatch"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	sigsyaml "sigs.k8s.io/yaml"
@@ -519,6 +521,43 @@ func TestAnnotateSecret(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestWrappedSecretRedacted pins that a changed Object never prints the values
+// of the Secret in its manifest, but still shows which one changed.
+func TestWrappedSecretRedacted(t *testing.T) {
+	object := func(v string) map[string]any {
+		return map[string]any{"spec": map[string]any{"forProvider": map[string]any{"manifest": map[string]any{
+			"apiVersion": "v1", "kind": "Secret",
+			"metadata": map[string]any{"name": "creds"},
+			"data":     map[string]any{"tls.crt": v, "same": "SAMESECRET"},
+		}}}}
+	}
+	d := objDiff(t, "creds", dt.DiffTypeModified, object("OLDSECRET"), object("NEWSECRET"))
+
+	text := render(t, report(d), nil, noColor())
+	if !strings.Contains(text, ChangedSensitive) {
+		t.Errorf("render(): want %q:\n%s", ChangedSensitive, text)
+	}
+
+	// With no diff server for the kind, the planner uses the fallback.
+	planner := NewPlanner(nil, meta.NewDefaultRESTMapper(nil), noCRDs(t), "default", &fakeRouter{}, time.Second)
+	fallback := planner.PlanWithLive(t.Context(), d.Desired.Raw.DeepCopy(), d.Current.Raw.DeepCopy())
+
+	plans := append(fromImpacts(nil, impact(xrRef, d)), fallback)
+	for _, p := range plans {
+		want := []plan.FieldChange{{Path: "spec.forProvider.manifest.data[tls.crt]", Actual: sensitive(), Planned: sensitive()}}
+		if diff := cmp.Diff(want, p.Changes); diff != "" {
+			t.Errorf("Changes: -want, +got:\n%s", diff)
+		}
+	}
+	b, err := json.Marshal(plans)
+	if err != nil {
+		t.Fatalf("Marshal(): %v", err)
+	}
+	if out := text + string(b); strings.Contains(out, "SECRET") {
+		t.Errorf("output contains a secret value:\n%s", out)
 	}
 }
 

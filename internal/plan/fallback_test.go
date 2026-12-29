@@ -578,6 +578,23 @@ func TestRedactSecret(t *testing.T) {
 			in:     secret("raw", nil),
 			want:   secret("(sensitive value)", nil),
 		},
+		"Wrapped": {
+			reason: "A Secret another resource wraps is redacted, in a list too; its siblings are not.",
+			in: mr(map[string]any{
+				"manifest": secret(map[string]any{"a.b": "x"}, nil).Object,
+				"items": []any{
+					map[string]any{"apiVersion": "v1", "kind": "ConfigMap", "data": map[string]any{"k": "v"}},
+					secret(nil, map[string]any{"k": "x"}).Object,
+				},
+			}),
+			want: mr(map[string]any{
+				"manifest": secret(map[string]any{"a.b": "(sensitive value)"}, nil).Object,
+				"items": []any{
+					map[string]any{"apiVersion": "v1", "kind": "ConfigMap", "data": map[string]any{"k": "v"}},
+					secret(nil, map[string]any{"k": "(sensitive value)"}).Object,
+				},
+			}),
+		},
 	}
 
 	for name, tc := range cases {
@@ -601,10 +618,14 @@ func TestRedactSecretChanges(t *testing.T) {
 	secret := schema.GroupVersionKind{Version: "v1", Kind: "Secret"}
 	sens := &Value{Sensitive: true}
 	val := func(s string) *Value { return &Value{Value: s} }
+	wrapped := func(v string) map[string]any {
+		return map[string]any{"apiVersion": "v1", "kind": "Secret", "data": map[string]any{"k": v}}
+	}
 
 	cases := map[string]struct {
 		reason string
 		gvk    schema.GroupVersionKind
+		us     []*unstructured.Unstructured
 		in     []FieldChange
 		want   []FieldChange
 	}{
@@ -632,12 +653,31 @@ func TestRedactSecretChanges(t *testing.T) {
 			in:     []FieldChange{{Path: "data.k", Actual: val("a")}},
 			want:   []FieldChange{{Path: "data.k", Actual: val("a")}},
 		},
+		"Wrapped": {
+			reason: "Changes to a wrapped Secret's values become sensitive, whichever view holds it.",
+			us:     []*unstructured.Unstructured{nil, mr(map[string]any{"manifest": wrapped("b")})},
+			in: []FieldChange{
+				{Path: "spec.manifest.data.k", Actual: val("a"), Planned: val("b")},
+				{Path: "spec.manifest.metadata.name", Planned: val("b")},
+				{Path: "spec.other.data.k", Planned: val("b")},
+			},
+			want: []FieldChange{
+				{Path: "spec.manifest.data.k", Actual: sens, Planned: sens},
+				{Path: "spec.manifest.metadata.name", Planned: val("b")},
+				{Path: "spec.other.data.k", Planned: val("b")},
+			},
+		},
+		"WholeSecret": {
+			reason: "A change whose value holds a Secret, as when a list changes length, keeps it redacted.",
+			in:     []FieldChange{{Path: "spec.items", Actual: &Value{Value: []any{}}, Planned: &Value{Value: []any{wrapped("b")}}}},
+			want:   []FieldChange{{Path: "spec.items", Actual: &Value{Value: []any{}}, Planned: &Value{Value: []any{wrapped("(sensitive value)")}}}},
+		},
 	}
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			before := slices.Clone(tc.in)
-			got := RedactSecretChanges(tc.gvk, tc.in)
+			got := RedactSecretChanges(tc.gvk, tc.in, tc.us...)
 			if diff := cmp.Diff(tc.want, got); diff != "" {
 				t.Errorf("\n%s\nRedactSecretChanges(...): -want, +got:\n%s", tc.reason, diff)
 			}

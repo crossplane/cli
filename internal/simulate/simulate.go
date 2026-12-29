@@ -198,7 +198,9 @@ func (p *Planner) planWithLive(ctx context.Context, desired, live *unstructured.
 		if onFallback != nil {
 			onFallback()
 		}
-		return plan.Fallback(desired, live, a, reason)
+		rp := plan.Fallback(desired, live, a, reason)
+		rp.Changes = plan.RedactSecretChanges(desired.GroupVersionKind(), rp.Changes, desired, live)
+		return rp
 	}
 
 	gvk := desired.GroupVersionKind()
@@ -229,6 +231,7 @@ func (p *Planner) planWithLive(ctx context.Context, desired, live *unstructured.
 		return rp
 	}
 	rp.Before, rp.After = redactViews(rp.Before, rp.After, rp.Changes)
+	rp.Changes = plan.RedactSecretChanges(gvk, rp.Changes, desired, live)
 	return rp
 }
 

@@ -46,9 +46,9 @@ const (
 // provider plan from plans (see ProviderPlans.For and annotateDiff), for the
 // -o diff renderer. It never mutates r: the result is a shallow copy with
 // cloned groups and diff maps, and each annotated diff is a copy with new
-// LineDiffs. A core Secret's data and stringData values are redacted with or
-// without plans. Otherwise empty plans return an equivalent copy, which
-// renders exactly as r does.
+// LineDiffs. The data and stringData values of a core Secret, even one inside
+// another resource, are redacted with or without plans. Otherwise empty plans
+// return an equivalent copy, which renders exactly as r does.
 func AnnotateXRReport(r *dt.XRReport, plans *ProviderPlans) *dt.XRReport {
 	if r == nil {
 		return nil
@@ -145,8 +145,8 @@ func annotateDiffs(diffs map[string]*dt.ResourceDiff, plans *ProviderPlans) (map
 // "  # forces replacement". A diff whose sensitive values can't be redacted
 // keeps its header but its body is one "# diff hidden" line. Other provider
 // changes, such as defaults, show only in -o plan. Whatever pp is, each data
-// and stringData value of a core Secret is sensitive, in an added, modified
-// or removed diff.
+// and stringData value of a core Secret, even one inside another resource, is
+// sensitive in an added, modified or removed diff.
 func annotateDiff(d *dt.ResourceDiff, pp *plan.ResourcePlan) *dt.ResourceDiff {
 	// A Secret's values are redacted with or without a plan.
 	var secret []plan.FieldChange

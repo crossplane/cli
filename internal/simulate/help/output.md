@@ -10,7 +10,8 @@ The `-o` flag picks the output format:
   for a delete), and neither when the cluster diff found the resource
   unchanged, such as drift only the provider plan found. Both are without
   status, server-managed metadata and ignored paths, and with Secret values
-  redacted. For a resource the provider planned,
+  redacted, even for a Secret inside another resource, such as a
+  provider-kubernetes `Object`. For a resource the provider planned,
   `after` is the manifest sent to it; values the provider computes appear only
   in the changes.
   Each composite has a `status`: `changed`, `unchanged`, `error`, `deferred`,
@@ -34,9 +35,9 @@ The `-o` flag picks the output format:
   (`unhealthyComposites`), and the other resources that are `failing`,
   `notReady` or `paused`, each once.
 - `diff` prints a line diff of each changed resource's manifest. Every
-  Secret value, and any value a provider marks sensitive, reads
-  `(sensitive value)`; a value the provider computes on apply reads
-  `(known after apply)`; and a field that forces replacement ends
+  Secret value, even inside another resource, and any value a provider marks
+  sensitive, reads `(sensitive value)`; a value the provider computes on apply
+  reads `(known after apply)`; and a field that forces replacement ends
   `# forces replacement`.
 
 The `--timeout` flag, 2m by default, bounds the time spent simulating one

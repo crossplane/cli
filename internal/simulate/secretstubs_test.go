@@ -229,6 +229,51 @@ func TestUnchangedSecretRefStubs(t *testing.T) {
 		}
 	})
 
+	t.Run("NoStubWhenSameSecretAlsoHasWholeSecretRef", func(t *testing.T) {
+		kube := fake.NewClientBuilder().WithScheme(sc).Build()
+		stores := newObjectStoreCache()
+
+		// Whole-Secret ref in desired excludes that Secret, while unrelated Secret still gets a stub.
+		desired := makeCluster(clusterGVK, "", map[string]any{
+			"forProvider": map[string]any{
+				"masterPasswordSecretRef": map[string]any{"name": "shared-creds", "namespace": "prod", "key": "password"},
+				"allCredsSecretRef":       map[string]any{"name": "shared-creds", "namespace": "prod"},
+				"otherPasswordSecretRef":  map[string]any{"name": "other-creds", "namespace": "prod", "key": "pw"},
+			},
+		})
+		live := makeCluster(clusterGVK, "", map[string]any{
+			"forProvider": map[string]any{
+				"masterPasswordSecretRef": map[string]any{"name": "shared-creds", "namespace": "prod", "key": "password"},
+				"otherPasswordSecretRef":  map[string]any{"name": "other-creds", "namespace": "prod", "key": "pw"},
+			},
+		})
+		stubs := secretStubs(stores.gather(ctx, kube, rm, "default", desired, live))
+		if len(stubs) != 1 {
+			t.Fatalf("whole-secret in desired: want 1 stub (other-creds only), got %d", len(stubs))
+		}
+		if md := stubs[0].AsMap()["metadata"].(map[string]any); md["name"] != "other-creds" {
+			t.Errorf("whole-secret in desired: got stub %v, want other-creds", md)
+		}
+
+		// Whole-Secret ref only in live (e.g. initProvider) also excludes that Secret.
+		desiredLiveWhole := makeCluster(clusterGVK, "", map[string]any{
+			"forProvider": map[string]any{
+				"masterPasswordSecretRef": map[string]any{"name": "shared-creds", "namespace": "prod", "key": "password"},
+			},
+		})
+		liveWhole := makeCluster(clusterGVK, "", map[string]any{
+			"forProvider": map[string]any{
+				"masterPasswordSecretRef": map[string]any{"name": "shared-creds", "namespace": "prod", "key": "password"},
+			},
+			"initProvider": map[string]any{
+				"allCredsSecretRef": map[string]any{"name": "shared-creds", "namespace": "prod"},
+			},
+		})
+		if got := secretStubs(stores.gather(ctx, kube, rm, "default", desiredLiveWhole, liveWhole)); len(got) != 0 {
+			t.Errorf("whole-secret in live: want 0 stubs, got %d", len(got))
+		}
+	})
+
 	t.Run("PlanWithLiveAlsoSendsStub", func(t *testing.T) {
 		desired := makeCluster(clusterGVK, "", map[string]any{
 			"initProvider": map[string]any{

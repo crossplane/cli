@@ -44,7 +44,10 @@ type secretKeyRef struct {
 // unchanged secret references cleanly instead of reporting false drift.
 //
 // Changed references, creates (live == nil), and whole-Secret references
-// (without a key) are omitted so they remain unresolved.
+// (without a key) are omitted so they remain unresolved. If a resource also
+// has a whole-Secret reference to the same Secret (in desired or live), that
+// Secret is excluded entirely so a partial stub does not resolve the
+// whole-Secret reference with synthetic data.
 func unchangedSecretRefStubs(rmapper meta.RESTMapper, defaultNamespace string, desired, live *unstructured.Unstructured) []*structpb.Struct {
 	if desired == nil || live == nil {
 		return nil
@@ -52,12 +55,22 @@ func unchangedSecretRefStubs(rmapper meta.RESTMapper, defaultNamespace string, d
 
 	fallbackNS := resourceNamespace(rmapper, defaultNamespace, desired, live)
 	bySecret := map[client.ObjectKey]map[string]struct{}{}
+	wholeSecrets := map[client.ObjectKey]struct{}{}
 	for _, section := range []string{"forProvider", "initProvider"} {
 		dSec, okD, _ := unstructured.NestedMap(desired.Object, "spec", section)
 		lSec, okL, _ := unstructured.NestedMap(live.Object, "spec", section)
 		if okD && okL {
 			collectUnchangedSecretRefs(dSec, lSec, fallbackNS, bySecret)
 		}
+		if okD {
+			collectWholeSecretRefs(dSec, fallbackNS, wholeSecrets)
+		}
+		if okL {
+			collectWholeSecretRefs(lSec, fallbackNS, wholeSecrets)
+		}
+	}
+	for k := range wholeSecrets {
+		delete(bySecret, k)
 	}
 	if len(bySecret) == 0 {
 		return nil
@@ -183,4 +196,52 @@ func parseSecretKeyRef(v any, fallbackNS string) (secretKeyRef, bool) {
 		return secretKeyRef{}, false
 	}
 	return secretKeyRef{namespace: ns, name: name, key: key}, true
+}
+
+func collectWholeSecretRefs(v any, fallbackNS string, out map[client.ObjectKey]struct{}) {
+	switch cur := v.(type) {
+	case map[string]any:
+		for k, val := range cur {
+			if isSecretRefField(k) {
+				collectWholeSecretRefValue(val, fallbackNS, out)
+				continue
+			}
+			collectWholeSecretRefs(val, fallbackNS, out)
+		}
+	case []any:
+		for _, elem := range cur {
+			collectWholeSecretRefs(elem, fallbackNS, out)
+		}
+	}
+}
+
+func collectWholeSecretRefValue(v any, fallbackNS string, out map[client.ObjectKey]struct{}) {
+	if objKey, ok := parseWholeSecretRef(v, fallbackNS); ok {
+		out[objKey] = struct{}{}
+		return
+	}
+	s, ok := v.([]any)
+	if !ok {
+		return
+	}
+	for _, elem := range s {
+		collectWholeSecretRefValue(elem, fallbackNS, out)
+	}
+}
+
+func parseWholeSecretRef(v any, fallbackNS string) (client.ObjectKey, bool) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return client.ObjectKey{}, false
+	}
+	name, _ := m["name"].(string)
+	key, _ := m["key"].(string)
+	ns, _ := m["namespace"].(string)
+	if ns == "" {
+		ns = fallbackNS
+	}
+	if name == "" || key != "" || ns == "" {
+		return client.ObjectKey{}, false
+	}
+	return client.ObjectKey{Namespace: ns, Name: name}, true
 }

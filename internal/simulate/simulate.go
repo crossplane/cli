@@ -343,6 +343,7 @@ func (c *objectStoreCache) gather(ctx context.Context, kubeClient client.Client,
 		seen[ck] = true
 		store = append(store, c.fetch(ctx, kubeClient, ck)...)
 	}
+	store = append(store, unchangedSecretRefStubs(rmapper, defaultNamespace, desired, live)...)
 	return store
 }
 

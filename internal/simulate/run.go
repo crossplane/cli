@@ -128,6 +128,7 @@ func (c *Runner) planOptions(sigCtx context.Context, k *kong.Context, logger log
 
 	c.keep = ProviderManaged(sigCtx, rmapper, crds)
 	c.xrPlanner = NewXRPlanner(NewPlanner(kubeClient, rmapper, crds, ns, router, c.Timeout), c.keep, ensure)
+	c.xrPlanner.ignore = c.IgnorePaths
 	return []dp.ProcessorOption{dp.WithAfterXRDiff(c.xrPlanner.AfterXRDiff), dp.WithKeepEqualDiffs(c.keep)}, nil
 }
 

@@ -26,9 +26,11 @@ import (
 	"time"
 
 	diffv1alpha1 "github.com/crossplane/upjet/v2/proto/diff/v1alpha1"
+	"github.com/google/go-cmp/cmp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/structpb"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -199,6 +201,28 @@ func TestXRPlanner(t *testing.T) {
 		}
 	})
 
+	t.Run("IgnoredChangeIsNoNews", func(t *testing.T) {
+		tagged := &funcPlanClient{rsp: &diffv1alpha1.PlanResponse{
+			Action: diffv1alpha1.Action_ACTION_UPDATE,
+			Changes: []*diffv1alpha1.FieldChange{{
+				Field:   "spec.forProvider.tags.example.org/revision",
+				Planned: &diffv1alpha1.FieldValue{Kind: &diffv1alpha1.FieldValue_Value{Value: structpb.NewStringValue("b")}},
+			}},
+		}}
+		d := added(vpc("a", "10.0.0.0/16"))
+		d.DiffType = dt.DiffTypeEqual
+
+		x := NewXRPlanner(NewPlanner(fake.NewClientBuilder().WithScheme(s).Build(), rm, noCRDs(t), "default", &fakeRouter{client: tagged}, time.Second),
+			func(*unstructured.Unstructured) bool { return true }, nil)
+		x.ignore = []string{"spec.forProvider.tags[example.org/revision]"}
+		if err := x.AfterXRDiff(context.Background(), map[string]*dt.ResourceDiff{d.GetDiffKey(): d}); err != nil {
+			t.Fatalf("AfterXRDiff(...): unexpected error %v", err)
+		}
+		if pp := x.ProviderPlans().For(d); pp == nil || pp.Action != plan.ActionNoOp {
+			t.Errorf("want a no-op plan, got %+v", pp)
+		}
+	})
+
 	t.Run("EmptyPlansNonNil", func(t *testing.T) {
 		if NewXRPlanner(planner, nil, nil).ProviderPlans().Plans == nil {
 			t.Errorf("Plans() = nil, want an empty non-nil map")
@@ -311,4 +335,96 @@ func TestXRPlannerRepeatedKey(t *testing.T) {
 			t.Errorf("AfterXRDiff(b) = %v, want b planned since a merged nothing", err)
 		}
 	})
+}
+
+func TestIgnoreChanges(t *testing.T) {
+	const tags = "spec.forProvider.tags"
+
+	cases := map[string]struct {
+		reason string
+		action plan.Action
+		ignore string
+		// changes and replace are the paths the provider reports; those in
+		// replace force replacement.
+		changes, replace []string
+		wantAction       plan.Action
+		want             []string
+	}{
+		"MapKey": {
+			reason:     "A bracketed key matches however the provider writes it, and nothing is left to update.",
+			action:     plan.ActionUpdate,
+			ignore:     tags + "[example.org/revision]",
+			changes:    []string{tags + ".example.org/revision", tags + "[example.org/revision]"},
+			wantAction: plan.ActionNoOp,
+		},
+		"LongerKey": {
+			reason:     "Ignoring one map key doesn't ignore a key that starts with it.",
+			action:     plan.ActionUpdate,
+			ignore:     tags + "[example]",
+			changes:    []string{tags + ".example.org/revision"},
+			wantAction: plan.ActionUpdate,
+			want:       []string{tags + ".example.org/revision"},
+		},
+		"Child": {
+			reason:     "Ignoring a field ignores what is under it, but not fields sharing its prefix.",
+			action:     plan.ActionUpdate,
+			ignore:     tags,
+			changes:    []string{tags + ".a", tags + "[0].b", tags + "All.a"},
+			wantAction: plan.ActionUpdate,
+			want:       []string{tags + "All.a"},
+		},
+		"Replace": {
+			reason:     "A change that forces replacement is never hidden.",
+			action:     plan.ActionReplace,
+			ignore:     tags,
+			changes:    []string{tags + ".a"},
+			replace:    []string{tags + ".b"},
+			wantAction: plan.ActionReplace,
+			want:       []string{tags + ".b"},
+		},
+		"Create": {
+			reason:     "A create stays a create with every change ignored.",
+			action:     plan.ActionCreate,
+			ignore:     tags,
+			changes:    []string{tags + ".a"},
+			wantAction: plan.ActionCreate,
+		},
+		"StillInView": {
+			reason:     "A change stays while the views hold its value, as it may be what redacts it.",
+			action:     plan.ActionUpdate,
+			ignore:     "spec.forProvider.password",
+			changes:    []string{"spec.forProvider.password"},
+			wantAction: plan.ActionUpdate,
+			want:       []string{"spec.forProvider.password"},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			p := &plan.ResourcePlan{Action: tc.action}
+			for _, path := range tc.changes {
+				p.Changes = append(p.Changes, plan.FieldChange{Path: path, Planned: &plan.Value{Value: "b"}})
+			}
+			for _, path := range tc.replace {
+				p.Changes = append(p.Changes, plan.FieldChange{Path: path, Planned: &plan.Value{Value: "b"}, RequiresReplace: true})
+			}
+			d := &dt.ResourceDiff{}
+			d.Desired.Clean = &unstructured.Unstructured{Object: map[string]any{
+				"spec": map[string]any{"forProvider": map[string]any{"password": "hunter2"}},
+			}}
+
+			ignoreChanges(p, d, []string{tc.ignore})
+
+			var got []string
+			for _, c := range p.Changes {
+				got = append(got, c.Path)
+			}
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("\n%s\nignoreChanges(...): -want paths, +got paths:\n%s", tc.reason, diff)
+			}
+			if p.Action != tc.wantAction {
+				t.Errorf("\n%s\nignoreChanges(...): want action %q, got %q", tc.reason, tc.wantAction, p.Action)
+			}
+		})
+	}
 }

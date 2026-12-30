@@ -221,6 +221,11 @@ func TestRedactPaths(t *testing.T) {
 			args:   args{nil, spec(map[string]any{"tags": tags("a", "v")}), []string{`spec.tags[key="a"].key`, `spec.tags[key="a"].value`}},
 			want:   want{desired: spec(map[string]any{"tags": tags(s, s)})},
 		},
+		"KeyedByRedactedValueBothSides": {
+			reason: "Redacting the key a list item is found by doesn't hide that a later path's value changed.",
+			args:   args{spec(map[string]any{"tags": tags("a", "v")}), spec(map[string]any{"tags": tags("a", "w")}), []string{`spec.tags[key="a"].key`, `spec.tags[key="a"].value`}},
+			want:   want{current: spec(map[string]any{"tags": tags(s, s)}), desired: spec(map[string]any{"tags": tags(s, c)})},
+		},
 		"DottedAndNestedSameSide": {
 			reason: "A dotted key and nesting both matching on one side fail closed.",
 			args:   args{nil, spec(map[string]any{"tags": map[string]any{"a.b": "x", "a": map[string]any{"b": "y"}}}), []string{"spec.tags.a.b"}},

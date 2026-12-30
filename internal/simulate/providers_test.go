@@ -90,10 +90,14 @@ func TestPlanDiffs(t *testing.T) {
 			{Field: "spec.forProvider.key", Actual: &diffv1alpha1.FieldValue{Kind: &diffv1alpha1.FieldValue_Absence{Absence: diffv1alpha1.Absence_ABSENCE_SENSITIVE}}},
 		},
 	}
-	// The live policies always allow an update: the desired ones decide.
+	setPolicies := func(u *unstructured.Unstructured, policies ...string) {
+		_ = unstructured.SetNestedStringSlice(u.Object, policies, "spec", "managementPolicies")
+	}
+	// withPolicies sets the desired policies. The live ones stay unset, which
+	// allows an update.
 	withPolicies := func(t dt.DiffType, name string, policies ...string) *dt.ResourceDiff {
 		d := vpcDiff(t, name)
-		_ = unstructured.SetNestedStringSlice(d.Desired.Raw.Object, policies, "spec", "managementPolicies")
+		setPolicies(d.Desired.Raw, policies...)
 		return d
 	}
 	observe := withPolicies(dt.DiffTypeEqual, "observe", "Observe")
@@ -103,6 +107,10 @@ func TestPlanDiffs(t *testing.T) {
 	all := withPolicies(dt.DiffTypeEqual, "all", "*")
 	canUpdate := withPolicies(dt.DiffTypeEqual, "can-update", "Observe", "Update")
 	observeModified := withPolicies(dt.DiffTypeModified, "observe-modified", "Observe")
+	observeToAll := withPolicies(dt.DiffTypeModified, "observe-to-all", "*")
+	setPolicies(observeToAll.Current.Raw, "Observe")
+	allToObserve := withPolicies(dt.DiffTypeModified, "all-to-observe", "Observe")
+	setPolicies(allToObserve.Current.Raw, "*")
 
 	cm := &dt.ResourceDiff{Gvk: cmGVK, ResourceName: "cm", DiffType: dt.DiffTypeModified}
 	cm.Desired.Raw = obj(cmGVK, "cm", nil)
@@ -168,6 +176,16 @@ func TestPlanDiffs(t *testing.T) {
 			},
 			wantCalls: 7,
 		},
+		"DesiredPoliciesDecide": {
+			reason: "When the policies change, the desired ones decide, not the live ones.",
+			rsp:    update,
+			diffs:  diffs(observeToAll, allToObserve),
+			want: map[string]plan.Action{
+				observeToAll.GetDiffKey(): plan.ActionUpdate,
+				allToObserve.GetDiffKey(): plan.ActionNoOp,
+			},
+			wantCalls: 2,
+		},
 		"ReplaceNeedsPolicy": {
 			reason:    "A replacement the policies don't allow leaves only the sensitive paths, for redaction.",
 			rsp:       replace,
@@ -177,18 +195,21 @@ func TestPlanDiffs(t *testing.T) {
 			check: func(t *testing.T, got map[string]*plan.ResourcePlan) {
 				t.Helper()
 				p := got[observeModified.GetDiffKey()]
-				want := []plan.FieldChange{{Path: "spec.forProvider.key", Actual: &plan.Value{Sensitive: true}}}
-				if diff := cmp.Diff(want, p.Changes); diff != "" || len(p.ReplacePaths) != 0 {
-					t.Errorf("PlanDiffs(...): want no replace paths, got %v; changes -want, +got:\n%s", p.ReplacePaths, diff)
+				want := plan.ResourcePlan{
+					Action:  plan.ActionNoOp,
+					Changes: []plan.FieldChange{{Path: "spec.forProvider.key", Actual: &plan.Value{Sensitive: true}}},
+				}
+				if diff := cmp.Diff(want, plan.ResourcePlan{Action: p.Action, Changes: p.Changes, ReplacePaths: p.ReplacePaths}); diff != "" {
+					t.Errorf("PlanDiffs(...): -want, +got:\n%s", diff)
 				}
 			},
 		},
 		"CreateKept": {
-			reason:    "A create stands whatever the policies: the external resource can be missing although the managed resource exists.",
+			reason:    "A create the policies allow stands without Update: the external resource can be missing although the managed resource exists.",
 			rsp:       &diffv1alpha1.PlanResponse{Action: diffv1alpha1.Action_ACTION_CREATE},
 			keep:      keepAll,
-			diffs:     diffs(observe),
-			want:      map[string]plan.Action{observe.GetDiffKey(): plan.ActionCreate},
+			diffs:     diffs(noUpdate),
+			want:      map[string]plan.Action{noUpdate.GetDiffKey(): plan.ActionCreate},
 			wantCalls: 1,
 		},
 		"KeptEqualNoOp": {

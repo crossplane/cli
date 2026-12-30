@@ -420,6 +420,33 @@ func TestProviderPlanMerge(t *testing.T) {
 			wantPlans:  []*plan.ResourcePlan{cm(plan.ResourcePlan{Action: plan.ActionUpdate, Changes: labelChange, DryRun: forbidden})},
 			wantStatus: CompositeChanged,
 		},
+		"ModifiedDroppedUpdateStaysRedacted": {
+			reason: "The engine's changes stand when the provider's are dropped, with the sensitive one redacted though the provider indexes its item by hash.",
+			diff: rdiff(cmGVK, "cm", dt.DiffTypeModified,
+				map[string]any{"spec": map[string]any{"deletionPolicy": "Orphan", "rule": []any{map[string]any{"password": "old"}}}},
+				map[string]any{"spec": map[string]any{"deletionPolicy": "Delete", "rule": []any{map[string]any{"password": "new"}}}}),
+			plans: map[string]*plan.ResourcePlan{key: {
+				Action: plan.ActionNoOp, Changes: []plan.FieldChange{{Path: "spec.rule[12345].password", Actual: sensitive()}},
+			}},
+			wantPlans: []*plan.ResourcePlan{cm(plan.ResourcePlan{
+				Action: plan.ActionUpdate, Changes: []plan.FieldChange{policyChange, {Path: "spec.rule[0].password", Actual: sensitive(), Planned: sensitive()}},
+			})},
+			wantStatus: CompositeChanged,
+		},
+		"ModifiedDroppedUpdateUnredactable": {
+			reason: "When a sensitive path can't be redacted, the engine's changes stay listed with every value hidden.",
+			diff:   policy,
+			plans: map[string]*plan.ResourcePlan{key: {
+				Action: plan.ActionNoOp, Changes: []plan.FieldChange{{Path: "spec.forProvider[", Actual: sensitive()}},
+			}},
+			wantPlans: []*plan.ResourcePlan{cm(plan.ResourcePlan{
+				Action: plan.ActionUpdate, Changes: []plan.FieldChange{
+					{Path: "spec.deletionPolicy", Actual: sensitive(), Planned: sensitive()},
+					{Path: "spec.forProvider.size", Actual: sensitive(), Planned: sensitive()},
+				},
+			})},
+			wantStatus: CompositeChanged,
+		},
 		"EqualProviderUpdateUpgradesComposite": {
 			reason:     "Cloud drift on an MR the cluster finds equal is an update, and makes its unchanged composite changed.",
 			diff:       equal,
@@ -512,6 +539,17 @@ func TestPlanObjects(t *testing.T) {
 			}},
 			wantBefore: obj(cmGVK, "cm", data("(sensitive value)")),
 			wantAfter:  obj(cmGVK, "cm", data("(sensitive value, changed)")),
+		},
+		"DroppedUpdateSensitive": {
+			reason: "A sensitive path is redacted when the provider's changes are dropped, even if the engine's changes don't list it.",
+			diff: rdiff(cmGVK, "cm", dt.DiffTypeModified,
+				map[string]any{"data": map[string]any{"k": "secret", "x": "old"}},
+				map[string]any{"data": map[string]any{"k": "secret", "x": "new"}}),
+			plans: map[string]*plan.ResourcePlan{rdiff(cmGVK, "cm", dt.DiffTypeModified, nil, nil).GetDiffKey(): {
+				Action: plan.ActionNoOp, Changes: []plan.FieldChange{{Path: "data.k", Actual: sensitive()}},
+			}},
+			wantBefore: obj(cmGVK, "cm", map[string]any{"data": map[string]any{"k": "(sensitive value)", "x": "old"}}),
+			wantAfter:  obj(cmGVK, "cm", map[string]any{"data": map[string]any{"k": "(sensitive value)", "x": "new"}}),
 		},
 		"ProviderPlanned": {
 			reason: "A provider plan replaces the changes but keeps the engine's objects.",

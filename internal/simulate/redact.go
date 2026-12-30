@@ -62,6 +62,11 @@ func redactPaths(current, desired *unstructured.Unstructured, paths []string) (*
 		}
 		return &slot{v: u.Object}
 	}
+	type location struct {
+		path string
+		pair *[2]*slot
+	}
+	var locations []location
 	for _, p := range paths {
 		segs, err := fieldpath.Parse(p)
 		if err != nil {
@@ -88,12 +93,29 @@ func redactPaths(current, desired *unstructured.Unstructured, paths []string) (*
 			}
 		}
 		for _, at := range order {
-			if err := replace(pairs[at][0], pairs[at][1]); err != nil {
-				return nil, nil, errors.Wrapf(err, "cannot redact %q", p)
-			}
+			locations = append(locations, location{path: p, pair: pairs[at]})
+		}
+	}
+	// Replace only after locating every path: a later path may find its item
+	// by a key an earlier one replaces.
+	for _, l := range locations {
+		if err := replace(l.pair[0], l.pair[1]); err != nil {
+			return nil, nil, errors.Wrapf(err, "cannot redact %q", l.path)
 		}
 	}
 	return cur, des, nil
+}
+
+// sensitivePaths returns a bare sensitive change for each path changes mark
+// sensitive, on either side: enough to redact the path, and nothing else.
+func sensitivePaths(changes []plan.FieldChange) []plan.FieldChange {
+	var out []plan.FieldChange
+	for _, c := range changes {
+		if (c.Actual != nil && c.Actual.Sensitive) || (c.Planned != nil && c.Planned.Sensitive) {
+			out = append(out, plan.FieldChange{Path: c.Path, Actual: &plan.Value{Sensitive: true}})
+		}
+	}
+	return out
 }
 
 // redactViews redacts the paths changes mark sensitive, on either side, from

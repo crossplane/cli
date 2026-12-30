@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	diffv1alpha1 "github.com/crossplane/upjet/v2/proto/diff/v1alpha1"
+	"github.com/google/go-cmp/cmp"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -37,6 +38,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	dp "github.com/crossplane/cli/v2/internal/diff/diffprocessor"
+	"github.com/crossplane/cli/v2/internal/plan"
 	"github.com/crossplane/cli/v2/internal/simulate"
 	"github.com/crossplane/cli/v2/internal/testutils/integration"
 	"github.com/crossplane/cli/v2/internal/testutils/integration/simharness"
@@ -95,7 +97,9 @@ func TestSimulateProviderPlan(t *testing.T) {
 		fn     func(*diffv1alpha1.PlanRequest) (*diffv1alpha1.PlanResponse, error)
 		skip   string
 		// ownCRD makes the composed kind's CRD provider-installed.
-		ownCRD   bool
+		ownCRD bool
+		// policies are the live composed resource's managementPolicies.
+		policies []string
 		xrFile   string
 		wantCode int
 		// wantOut are substrings of stdout; wantErr of stderr.
@@ -225,6 +229,46 @@ func TestSimulateProviderPlan(t *testing.T) {
 			wantCode: dp.ExitCodeDiffDetected,
 			wantOut:  []string{"XDownstreamResource", "region"},
 		},
+		"ObserveOnlyDrift": {
+			reason:   "An unchanged resource Crossplane only observes gets no plan, whatever the provider reports.",
+			xrFile:   "../../../internal/testutils/integration/testdata/diff/unmodified-xr.yaml",
+			args:     []string{"-o", "json"},
+			ownCRD:   true,
+			policies: []string{"Observe"},
+			fn:       update(region),
+			wantCode: dp.ExitCodeSuccess,
+			check: func(t *testing.T, res simulate.Result) {
+				t.Helper()
+				if got := downstreamPlans(res); len(got) != 0 || res.Summary.Update != 0 {
+					t.Errorf("want no XDownstreamResource plan and no updates, got plans %+v, summary %+v", got, res.Summary)
+				}
+			},
+		},
+		"ObserveOnlyModified": {
+			reason:   "A changed resource Crossplane only observes shows the cluster's change, not the provider's.",
+			args:     []string{"-o", "json"},
+			policies: []string{"Observe"},
+			fn: func(*diffv1alpha1.PlanRequest) (*diffv1alpha1.PlanResponse, error) {
+				return &diffv1alpha1.PlanResponse{Action: diffv1alpha1.Action_ACTION_REPLACE, Changes: []*diffv1alpha1.FieldChange{
+					{Field: "spec.forProvider.region", Actual: strValue("us-east-1"), Planned: strValue("eu-west-1"), RequiresReplace: true},
+				}}, nil
+			},
+			wantCode: dp.ExitCodeDiffDetected,
+			check: func(t *testing.T, res simulate.Result) {
+				t.Helper()
+				want := []plan.ResourcePlan{{
+					Action: plan.ActionUpdate,
+					Changes: []plan.FieldChange{{
+						Path:    "spec.forProvider.configData",
+						Actual:  &plan.Value{Value: "existing-value"},
+						Planned: &plan.Value{Value: "modified-value"},
+					}},
+				}}
+				if diff := cmp.Diff(want, downstreamPlans(res)); diff != "" {
+					t.Errorf("XDownstreamResource plans: -want, +got:\n%s", diff)
+				}
+			},
+		},
 	}
 
 	for name, tc := range cases {
@@ -242,6 +286,10 @@ func TestSimulateProviderPlan(t *testing.T) {
 			cfg, kube, ctx := cluster.Config, cluster.Client, cluster.Context
 			if tc.ownCRD {
 				ownByProviderRevision(ctx, t, kube, "xdownstreamresources.ns.nop.example.org")
+			}
+
+			if len(tc.policies) > 0 {
+				setManagementPolicies(ctx, t, kube, tc.policies)
 			}
 
 			xr := tc.xrFile
@@ -276,6 +324,18 @@ func TestSimulateProviderPlan(t *testing.T) {
 	}
 }
 
+// downstreamPlans returns what res plans for the XDownstreamResources: the
+// action, the changes and the replace paths.
+func downstreamPlans(res simulate.Result) []plan.ResourcePlan {
+	var out []plan.ResourcePlan
+	for _, p := range res.Plans {
+		if p.Kind == "XDownstreamResource" {
+			out = append(out, plan.ResourcePlan{Action: p.Action, Changes: p.Changes, ReplacePaths: p.ReplacePaths})
+		}
+	}
+	return out
+}
+
 func planJSON(t *testing.T, res simulate.Result) string {
 	t.Helper()
 	b, err := json.Marshal(res)
@@ -301,5 +361,23 @@ func ownByProviderRevision(ctx context.Context, t *testing.T, kube client.Client
 	}})
 	if err := kube.Update(ctx, crd); err != nil {
 		t.Fatalf("cannot own CRD %s: %v", crdName, err)
+	}
+}
+
+// setManagementPolicies sets the live XDownstreamResource's
+// managementPolicies, as a user other than Crossplane would.
+func setManagementPolicies(ctx context.Context, t *testing.T, kube client.Client, policies []string) {
+	t.Helper()
+
+	u := &unstructured.Unstructured{}
+	u.SetGroupVersionKind(schema.GroupVersionKind{Group: "ns.nop.example.org", Version: "v1alpha1", Kind: "XDownstreamResource"})
+	if err := kube.Get(ctx, client.ObjectKey{Namespace: "default", Name: "test-resource"}, u); err != nil {
+		t.Fatalf("cannot get XDownstreamResource: %v", err)
+	}
+	if err := unstructured.SetNestedStringSlice(u.Object, policies, "spec", "managementPolicies"); err != nil {
+		t.Fatal(err)
+	}
+	if err := kube.Update(ctx, u); err != nil {
+		t.Fatalf("cannot update XDownstreamResource: %v", err)
 	}
 }

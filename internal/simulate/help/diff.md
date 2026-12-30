@@ -1,6 +1,7 @@
 These flags tune the diff:
 
-- `--ignore-paths` leaves paths out of the diff.
+- `--ignore-paths` leaves paths out of the diff and out of the changes that
+  provider diff servers report. Changes that force replacement always show.
 - `--function-credentials` passes credentials to the functions the render runs:
   a YAML file, or the top-level YAML files of a directory, that must contain
   only Secrets.

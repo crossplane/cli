@@ -20,12 +20,14 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/fieldpath"
 
 	"github.com/crossplane/cli/v2/internal/diff/diffprocessor"
 	dt "github.com/crossplane/cli/v2/internal/diff/result"
@@ -54,6 +56,8 @@ type XRPlanner struct {
 	planner *Planner
 	keep    func(*unstructured.Unstructured) bool
 	ensure  EnsureFunc
+	// ignore holds the --ignore-paths to drop from each plan (see ignoreChanges).
+	ignore []string
 
 	plans map[string]*plan.ResourcePlan
 	// held holds the diff each plan was planned from.
@@ -111,6 +115,7 @@ func (x *XRPlanner) AfterXRDiff(ctx context.Context, diffs map[string]*dt.Resour
 	}
 
 	for key, p := range plans {
+		ignoreChanges(p, fresh[key], x.ignore)
 		x.plans[key] = p
 		x.held[key] = fresh[key]
 	}
@@ -157,4 +162,54 @@ func (p *ProviderPlans) For(d *dt.ResourceDiff) *plan.ResourcePlan {
 		return nil
 	}
 	return p.Plans[key]
+}
+
+// ignoreChanges drops changes under the --ignore-paths from p, the provider plan
+// for d. An update left with nothing to show becomes a no-op.
+//
+// It keeps changes that force replacement, and changes to fields d's views still
+// hold: the change may be all that marks such a value sensitive.
+func ignoreChanges(p *plan.ResourcePlan, d *dt.ResourceDiff, ignore []string) {
+	if len(ignore) == 0 {
+		return
+	}
+	p.Changes = slices.DeleteFunc(p.Changes, func(c plan.FieldChange) bool {
+		return !c.RequiresReplace &&
+			slices.ContainsFunc(ignore, func(i string) bool { return ignores(i, c.Path) }) &&
+			!inViews(d, c.Path)
+	})
+	visible := func(c plan.FieldChange) bool { return c.Actual != nil || c.Planned != nil }
+	if p.Action == plan.ActionUpdate && !slices.ContainsFunc(p.Changes, visible) {
+		p.Action = plan.ActionNoOp
+	}
+}
+
+// ignores reports whether the ignore path covers a provider's path.
+// Providers write tags[example.org/team] as tags.example.org/team, so an ignore path
+// ending in a bracketed key must match exactly, or tags[example] would cover it too.
+func ignores(ignore, path string) bool {
+	flat := strings.NewReplacer("[", ".", "]", "")
+	i, p := flat.Replace(ignore), flat.Replace(path)
+	if strings.HasSuffix(ignore, "]") {
+		return p == i
+	}
+	return i != "" && pathCovers(i, p)
+}
+
+// inViews reports whether d's cleaned objects have a value at path, or might.
+func inViews(d *dt.ResourceDiff, path string) bool {
+	segs, err := fieldpath.Parse(path)
+	if err != nil {
+		return true
+	}
+	for _, u := range []*unstructured.Unstructured{d.Current.Clean, d.Desired.Clean} {
+		if u == nil {
+			continue
+		}
+		s, err := locate(&slot{v: u.Object}, segs)
+		if err != nil || len(s) > 0 {
+			return true
+		}
+	}
+	return false
 }

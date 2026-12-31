@@ -603,7 +603,10 @@ func (c *Runner) renderReport(k *kong.Context, logger logging.Logger, runErr err
 // engine's renderers do. The run's other warnings went to stderr when they
 // were raised.
 func (c *Runner) renderPlan(k *kong.Context, res Result, derived []dt.OutputWarning) error {
-	r, err := NewRenderer(c.Output, c.FullMessages)
+	r, err := NewRendererWithOptions(c.Output, RenderOptions{
+		FullMessages:        c.FullMessages,
+		MinimizeComposition: c.sel.MinimizeComposition,
+	})
 	if err != nil {
 		return err
 	}
@@ -844,6 +847,9 @@ func warnIgnoredFlags(stderr io.Writer, set map[string]bool, output string, skip
 		_, _ = fmt.Fprintln(stderr, "Warning: ignoring --local-registry; a project build loads its own functions.")
 	}
 	WarnIgnoredFullMessages(stderr, set, output)
+	if set["minimize-composition"] && (output == plan.FormatJSON || output == plan.FormatYAML) {
+		_, _ = fmt.Fprintf(stderr, "Warning: ignoring --minimize-composition; -o %s always prints compositions in full.\n", output)
+	}
 }
 
 // WarnIgnoredFullMessages prints a warning to stderr if --full-messages was

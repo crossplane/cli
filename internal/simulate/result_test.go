@@ -747,3 +747,69 @@ func nestedCompReport(depth int) *dt.CompDiffOutput {
 	}
 	return &dt.CompDiffOutput{Compositions: []dt.CompositionDiff{{Name: "net", ImpactAnalysis: impacts}}}
 }
+
+func TestRenderPlanMinimizeComposition(t *testing.T) {
+	comp := plan.ResourceRef{APIVersion: "apiextensions.crossplane.io/v1", Kind: "Composition", Name: "example"}
+	noopComp := plan.ResourceRef{APIVersion: "apiextensions.crossplane.io/v1", Kind: "Composition", Name: "unchanged"}
+	cm := plan.ResourceRef{APIVersion: "v1", Kind: "ConfigMap", Name: "cm"}
+
+	r := Result{
+		Result: plan.Result{
+			Summary: plan.Summary{Update: 2, NoOp: 1},
+			Plans: []*plan.ResourcePlan{
+				{
+					APIVersion: comp.APIVersion,
+					Kind:       comp.Kind,
+					Name:       comp.Name,
+					Action:     plan.ActionUpdate,
+					Changes: []plan.FieldChange{
+						{Path: "spec.pipeline[0].input.template", Actual: &plan.Value{Value: "old"}, Planned: &plan.Value{Value: "new"}},
+					},
+				},
+				{
+					APIVersion: noopComp.APIVersion,
+					Kind:       noopComp.Kind,
+					Name:       noopComp.Name,
+					Action:     plan.ActionNoOp,
+				},
+				{
+					APIVersion: cm.APIVersion,
+					Kind:       cm.Kind,
+					Name:       cm.Name,
+					Action:     plan.ActionUpdate,
+					Changes: []plan.FieldChange{
+						{Path: "data.key", Actual: &plan.Value{Value: "a"}, Planned: &plan.Value{Value: "b"}},
+					},
+				},
+			},
+		},
+		Compositions: []CompositionResult{
+			{
+				Ref:            comp,
+				RevisionImpact: &RevisionImpact{CreatesRevision: true, RepointedComposites: 15},
+			},
+		},
+	}
+
+	var buf bytes.Buffer
+	rend, err := NewRendererWithOptions(plan.FormatPlan, RenderOptions{MinimizeComposition: true})
+	if err != nil {
+		t.Fatalf("NewRendererWithOptions(plan): unexpected error: %v", err)
+	}
+	if err := rend.Render(&buf, r); err != nil {
+		t.Fatalf("Render(plan): unexpected error: %v", err)
+	}
+	got := buf.String()
+	if !strings.Contains(got, "[~] Composition.apiextensions.crossplane.io example (update, minimized)\n    Applying this creates a new CompositionRevision, which 15 composites would adopt.\n") {
+		t.Errorf("Render(plan) missing minimized Composition header+impact, got:\n%s", got)
+	}
+	if strings.Contains(got, "template") {
+		t.Errorf("Render(plan) should omit minimized Composition field changes, got:\n%s", got)
+	}
+	if !strings.Contains(got, "[=] Composition.apiextensions.crossplane.io unchanged (no-op)\n") {
+		t.Errorf("Render(plan) should not mark unchanged Composition as minimized, got:\n%s", got)
+	}
+	if !strings.Contains(got, "~ key:") {
+		t.Errorf("Render(plan) should still render non-Composition field changes, got:\n%s", got)
+	}
+}

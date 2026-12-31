@@ -232,14 +232,30 @@ func (pr planRenderer) Render(w io.Writer, plans []*ResourcePlan) error {
 	return nil
 }
 
+// RenderOptions configures how RenderPlanWithOptions formats a plan.
+type RenderOptions struct {
+	// FullMessages prints health condition messages in full, wrapped, rather
+	// than cut to one line.
+	FullMessages bool
+	// Minimize collapses a changed resource to its header (suffixed with
+	// ", minimized"), health lines, and note, omitting the change tree.
+	Minimize bool
+}
+
 // RenderPlan prints one resource's header, its health when it is not
 // healthy, note when not empty, and change tree. A delete prints only its
 // header, health and note, Terraform-style, though it carries actual-only
 // changes. With fullMessages a health condition message prints in full,
 // wrapped, rather than cut to one line.
 func RenderPlan(w io.Writer, p *ResourcePlan, note string, fullMessages bool) {
-	_, _ = fmt.Fprintln(w, header(p))
-	for i, l := range health.Lines(p.Health, fullMessages) {
+	RenderPlanWithOptions(w, p, note, RenderOptions{FullMessages: fullMessages})
+}
+
+// RenderPlanWithOptions prints one resource's plan according to opts.
+func RenderPlanWithOptions(w io.Writer, p *ResourcePlan, note string, opts RenderOptions) {
+	minimized := opts.Minimize && p.Error == "" && p.Action != ActionNoOp
+	_, _ = fmt.Fprintln(w, headerWithOptions(p, minimized))
+	for i, l := range health.Lines(p.Health, opts.FullMessages) {
 		indent := "    "
 		if i > 0 {
 			indent += "    "
@@ -254,6 +270,10 @@ func RenderPlan(w io.Writer, p *ResourcePlan, note string, fullMessages bool) {
 		_, _ = fmt.Fprintln(w)
 		return
 	}
+	if minimized {
+		_, _ = fmt.Fprintln(w)
+		return
+	}
 	if p.Approximate {
 		_, _ = fmt.Fprintf(w, "    (approximate: %s)\n", p.FallbackReason)
 	}
@@ -263,9 +283,9 @@ func RenderPlan(w io.Writer, p *ResourcePlan, note string, fullMessages bool) {
 	_, _ = fmt.Fprintln(w)
 }
 
-// header returns the per-resource line, e.g.
+// headerWithOptions returns the per-resource line, e.g.
 // "[~] Key.kms.aws.upbound.io my-key (update)".
-func header(p *ResourcePlan) string {
+func headerWithOptions(p *ResourcePlan, minimized bool) string {
 	gvk := p.GroupVersionKind()
 	name := p.Name
 	if p.Namespace != "" {
@@ -274,6 +294,8 @@ func header(p *ResourcePlan) string {
 	what := string(p.Action)
 	if p.Error != "" {
 		what = "error"
+	} else if minimized {
+		what += ", minimized"
 	}
 	return fmt.Sprintf("%s %s.%s %s (%s)", symbol(p), gvk.Kind, gvk.Group, name, what)
 }

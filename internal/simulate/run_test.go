@@ -861,6 +861,28 @@ func TestWarnIgnoredFlags(t *testing.T) {
 			output: "yaml",
 			warn:   "ignoring --full-messages; -o yaml",
 		},
+		"MinimizeCompositionPlan": {
+			reason: "--minimize-composition applies to plan output.",
+			args:   []string{"--minimize-composition"},
+			output: "plan",
+		},
+		"MinimizeCompositionDiff": {
+			reason: "--minimize-composition applies to diff output.",
+			args:   []string{"--minimize-composition"},
+			output: "diff",
+		},
+		"MinimizeCompositionJSON": {
+			reason: "json always carries compositions in full, so --minimize-composition is ignored with a warning.",
+			args:   []string{"--minimize-composition"},
+			output: "json",
+			warn:   "ignoring --minimize-composition; -o json",
+		},
+		"MinimizeCompositionYAML": {
+			reason: "yaml always carries compositions in full, so --minimize-composition is ignored with a warning.",
+			args:   []string{"--minimize-composition"},
+			output: "yaml",
+			warn:   "ignoring --minimize-composition; -o yaml",
+		},
 		"LocalRegistryProject": {
 			reason:  "A project build loads its own functions, so --local-registry is ignored with a warning.",
 			project: true,

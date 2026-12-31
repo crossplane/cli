@@ -310,15 +310,34 @@ type Renderer interface {
 	Render(w io.Writer, r Result) error
 }
 
+// RenderOptions configures how NewRendererWithOptions formats a Result.
+type RenderOptions struct {
+	// FullMessages prints health condition messages in full, wrapped, rather
+	// than cut to one line.
+	FullMessages bool
+	// MinimizeComposition collapses each changed Composition to its header,
+	// health lines, and revision impact note in plan format.
+	MinimizeComposition bool
+}
+
 // NewRenderer returns the Renderer for the given output format: one of
 // plan.FormatPlan, plan.FormatJSON or plan.FormatYAML.
 // With fullMessages the plan format prints health condition messages in full,
 // wrapped, rather than cut to one line; the structured formats always carry
 // them in full.
 func NewRenderer(format string, fullMessages bool) (Renderer, error) {
+	return NewRendererWithOptions(format, RenderOptions{FullMessages: fullMessages})
+}
+
+// NewRendererWithOptions returns the Renderer for the given output format
+// configured with opts.
+func NewRendererWithOptions(format string, opts RenderOptions) (Renderer, error) {
 	switch format {
 	case plan.FormatPlan:
-		return planRenderer{fullMessages: fullMessages}, nil
+		return planRenderer{
+			fullMessages:        opts.FullMessages,
+			minimizeComposition: opts.MinimizeComposition,
+		}, nil
 	case plan.FormatJSON:
 		return jsonRenderer{}, nil
 	case plan.FormatYAML:
@@ -363,6 +382,8 @@ func (yamlRenderer) Render(w io.Writer, r Result) error {
 type planRenderer struct {
 	// fullMessages prints health condition messages in full.
 	fullMessages bool
+	// minimizeComposition collapses each changed Composition to one line.
+	minimizeComposition bool
 }
 
 // Render writes the result to w in the human-readable plan format.
@@ -370,7 +391,7 @@ func (pr planRenderer) Render(w io.Writer, r Result) error {
 	impacts := revisionImpactLines(r.Compositions, r.Composites)
 	if len(r.Composites) == 0 && !slices.ContainsFunc(r.Plans, func(p *plan.ResourcePlan) bool { return p.Composite != nil }) {
 		for _, p := range r.Plans {
-			plan.RenderPlan(w, p, impacts[p.ResourceRef()], pr.fullMessages)
+			plan.RenderPlanWithOptions(w, p, impacts[p.ResourceRef()], pr.planOptions(p))
 		}
 	} else {
 		pr.renderGrouped(w, r, impacts)
@@ -390,6 +411,14 @@ func (pr planRenderer) Render(w io.Writer, r Result) error {
 		}
 	}
 	return nil
+}
+
+func (pr planRenderer) planOptions(p *plan.ResourcePlan) plan.RenderOptions {
+	gvk := p.GroupVersionKind()
+	return plan.RenderOptions{
+		FullMessages: pr.fullMessages,
+		Minimize:     pr.minimizeComposition && gvk.Group == "apiextensions.crossplane.io" && gvk.Kind == "Composition",
+	}
 }
 
 // revisionImpactLines returns, per Composition, the line saying whether
@@ -443,7 +472,7 @@ func (pr planRenderer) renderGrouped(w io.Writer, r Result, impacts map[plan.Res
 	}
 	for _, p := range r.Plans {
 		if p.Composite == nil {
-			plan.RenderPlan(w, p, impacts[p.ResourceRef()], pr.fullMessages)
+			plan.RenderPlanWithOptions(w, p, impacts[p.ResourceRef()], pr.planOptions(p))
 			continue
 		}
 		ref := *p.Composite

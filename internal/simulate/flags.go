@@ -86,7 +86,7 @@ type CompositionFlags struct {
 	Namespace           string   `help:"Only simulate composite resources in this namespace. Defaults to all namespaces."                                                                                     predictor:"namespace"                short:"n"`
 	Name                []string `help:"Only simulate the composite resource with this [namespace/]name. Repeatable or comma-separated. A bare name pairs with --namespace, or is cluster scoped without it." sep:","`
 	IncludePinned       bool     `help:"Render every composite resource pinned by a Manual update policy against the new Composition."`
-	MinimizeComposition bool     `help:"Collapse each changed Composition to one line in -o diff output."`
+	MinimizeComposition bool     `help:"Collapse each changed Composition to one line in -o plan and -o diff output."`
 	AnalyzeOn           string   `default:"any-change"                                                                                                                                                        enum:"spec-change,any-change,always" help:"Smallest Composition change that triggers impact analysis: spec-change, any-change (default) or always."`
 }
 

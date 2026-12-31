@@ -223,7 +223,7 @@ func buildFilters(root string, skips []string) []parser.FilterFn {
 	copy(opts, defaultFns)
 
 	for i, s := range skips {
-		opts[i+len(defaultFns)] = parser.SkipPath(s, root)
+		opts[i+len(defaultFns)] = parser.SkipPathInRoot(s, root)
 	}
 
 	return opts
